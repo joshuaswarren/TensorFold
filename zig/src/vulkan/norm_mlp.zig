@@ -300,7 +300,7 @@ test "normPlan derives the geometry and refuses torn rows, wrong gamma, bad eps 
     try testing.expectError(error.Invalid, normPlan(4 * 8, 4 * 8, 8, 4, 8, std.math.inf(f32)));
     try testing.expectError(error.Invalid, normPlan(0, 0, 8, 0, 8, 1e-6));
     try testing.expectError(error.TooLarge, normPlan(1 << 32, 1 << 32, 1 << 32, 1, 1 << 32, 1e-6)); // width past u32
-    try testing.expectError(error.TooLarge, normPlan(1 << 32, 1 << 32, 1 << 16, 1 << 16, 1 << 16, 1e-6)); // rows*width past u32
+    try testing.expectError(error.TooLarge, normPlan(1 << 32, 1 << 32, 1 << 16, 1 << 16, 1 << 16, 1e-6)); // past u32
 }
 
 test "the four-wide gate refuses ragged element counts" {

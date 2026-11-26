@@ -183,10 +183,9 @@ pub const Pipeline = struct {
         api.vkCmdDispatch(cmd, groups[0], groups[1], groups[2]);
     }
 
-    /// Records one dispatch, after a barrier only on a conflict; submits at half a batch or at a copy or fill.
-    pub fn run(p: *const Pipeline, cmds: *commands.Commands, push: []const u8, groups: [3]u32, timeout_ns: u64) Error!void {
-        var reads: [max_bindings]hazard.Range = undefined;
-        var writes: [max_bindings]hazard.Range = undefined;
+    /// Splits bound ranges into reads and writes; an unbound pipeline's ranges are undefined, so refuse first.
+    fn hazardSplit(p: *const Pipeline, reads: *[max_bindings]hazard.Range, writes: *[max_bindings]hazard.Range) Error!struct { reads: []hazard.Range, writes: []hazard.Range } {
+        if (!p.bound) return error.BadBindings;
         var n_reads: usize = 0;
         var n_writes: usize = 0;
         for (p.ranges[0..p.layout.bindings], 0..) |r, i| {
@@ -198,13 +197,21 @@ pub const Pipeline = struct {
                 n_reads += 1;
             }
         }
+        return .{ .reads = reads[0..n_reads], .writes = writes[0..n_writes] };
+    }
+
+    /// Records one dispatch, after a barrier only on a conflict; submits at half a batch or at a copy or fill.
+    pub fn run(p: *const Pipeline, cmds: *commands.Commands, push: []const u8, groups: [3]u32, timeout_ns: u64) Error!void {
+        var reads: [max_bindings]hazard.Range = undefined;
+        var writes: [max_bindings]hazard.Range = undefined;
+        const split = try p.hazardSplit(&reads, &writes);
         const cmd = try cmds.begin();
-        if (cmds.hazards.conflicts(reads[0..n_reads], writes[0..n_writes])) {
+        if (cmds.hazards.conflicts(split.reads, split.writes)) {
             commands.dispatchBarrier(p.dev, cmd);
             cmds.hazards.clear();
         }
         try p.dispatchOnly(cmd, push, groups);
-        cmds.hazards.add(reads[0..n_reads], writes[0..n_writes]);
+        cmds.hazards.add(split.reads, split.writes);
         cmds.pending += 1;
         if (cmds.pending >= batch_flush) try cmds.submit(timeout_ns);
     }
@@ -361,4 +368,23 @@ test "device limits refuse bindings, push bytes, workgroups and group counts pas
     try std.testing.expectError(error.TooManyBindings, fits(l, .{ .bindings = max_bindings + 1, .push_bytes = 120, .writes = 1 << 10 }, .{ 256, 1, 1 }));
     l.maxPerStageDescriptorStorageBuffers = 8;
     try std.testing.expectError(error.TooManyBindings, fits(l, .{ .bindings = max_bindings, .push_bytes = 120, .writes = 1 << 9 }, .{ 256, 1, 1 }));
+}
+
+test "hazardSplit refuses an unbound pipeline before reading its ranges" {
+    var p: Pipeline = .{
+        .dev = @ptrFromInt(0x5000),
+        .layout = .{ .bindings = 3, .push_bytes = 0, .writes = 0b010 },
+        .local = .{ 32, 1, 1 },
+    };
+    var reads: [max_bindings]hazard.Range = undefined;
+    var writes: [max_bindings]hazard.Range = undefined;
+    try std.testing.expectError(error.BadBindings, p.hazardSplit(&reads, &writes));
+    p.bound = true;
+    p.ranges[0] = .{ .buffer = 0x10, .start = 0, .end = 64 };
+    p.ranges[1] = .{ .buffer = 0x20, .start = 0, .end = 128 };
+    p.ranges[2] = .{ .buffer = 0x30, .start = 0, .end = 256 };
+    const split = try p.hazardSplit(&reads, &writes);
+    try std.testing.expectEqual(2, split.reads.len);
+    try std.testing.expectEqual(1, split.writes.len);
+    try std.testing.expectEqual(0x20, split.writes[0].buffer);
 }

@@ -402,7 +402,7 @@ test "the eighths fill is bf16-exact and tie-rich, and greedyRef and the fixture
     try testing.expectEqual(try fx.referenceBits(bits), want);
     var best = -std.math.inf(f32);
     for (wide) |v| best = @max(best, v);
-    try testing.expectEqual(@as(u32, @intCast(std.mem.indexOfScalar(f32, wide, best).?)), want); // the tie's lowest index
+    try testing.expectEqual(@as(u32, @intCast(std.mem.indexOfScalar(f32, wide, best).?)), want); // lowest index
 }
 
 test "the nonfinite plant covers every row, keeps the loser rows' winner, and names the first offender" {
