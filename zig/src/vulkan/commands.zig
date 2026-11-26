@@ -196,6 +196,53 @@ pub fn recordFill(dev: *const Device, cmd: c.VkCommandBuffer, dst: Buffer, offse
     dev.api.vkCmdFillBuffer(cmd, dst.handle, offset, len, value);
 }
 
+/// Fills `len` bytes of `dst` at `offset` with `value` inside the open command buffer, with transfer barriers.
+pub fn fillInBatch(cmds: *Commands, dst: Buffer, offset: u64, len: u64, value: u32) Error!void {
+    if (dst.dev != cmds.dev or dst.kind != .device) return error.Invalid;
+    try fillRange(dst.len, offset, len);
+    const cmd = try cmds.begin();
+    const range = [_]@import("hazard.zig").Range{.{ .buffer = @intFromPtr(dst.handle), .start = offset, .end = offset + len }};
+    if (cmds.hazards.conflicts(&.{}, &range)) {
+        barrier(cmds.dev, cmd, gpu_stages, gpu_writes, gpu_stages, gpu_access);
+        cmds.hazards.clear();
+    }
+    cmds.dev.api.vkCmdFillBuffer(cmd, dst.handle, offset, len, value);
+    barrier(cmds.dev, cmd, transfer, transfer_write, gpu_stages, gpu_access);
+}
+
+/// Vulkan guarantees vkCmdUpdateBuffer inline copies up to 64 KiB, 4-byte aligned.
+pub const max_inline_update: u64 = 65536;
+
+/// Copies `bytes` inline into `dst` at `offset` inside the open command buffer without staging or submitting.
+pub fn updateInBatch(cmds: *Commands, dst: Buffer, offset: u64, bytes: []const u8) Error!void {
+    if (dst.dev != cmds.dev or dst.kind != .device) return error.Invalid;
+    if (bytes.len > max_inline_update) return error.Invalid;
+    try fillRange(dst.len, offset, bytes.len);
+    const cmd = try cmds.begin();
+    const range = [_]@import("hazard.zig").Range{.{ .buffer = @intFromPtr(dst.handle), .start = offset, .end = offset + bytes.len }};
+    if (cmds.hazards.conflicts(&.{}, &range)) {
+        barrier(cmds.dev, cmd, gpu_stages, gpu_writes, gpu_stages, gpu_access);
+        cmds.hazards.clear();
+    }
+    cmds.dev.api.vkCmdUpdateBuffer(cmd, dst.handle, offset, bytes.len, bytes.ptr);
+    barrier(cmds.dev, cmd, transfer, transfer_write, gpu_stages, gpu_access);
+}
+
+/// Zeroes every device buffer in `buffers` on-GPU in a single submission.
+pub fn zeroBuffers(cmds: *Commands, buffers: []const *Buffer, timeout_ns: u64) Error!void {
+    for (buffers) |ptr| {
+        if (ptr.dev != cmds.dev or ptr.kind != .device) return error.Invalid;
+        try fillRange(ptr.len, 0, ptr.len);
+    }
+    if (buffers.len == 0) return;
+    const cmd = try cmds.begin();
+    barrier(cmds.dev, cmd, gpu_stages, gpu_writes, gpu_stages, gpu_access);
+    cmds.hazards.clear();
+    for (buffers) |ptr| cmds.dev.api.vkCmdFillBuffer(cmd, ptr.handle, 0, ptr.len, 0);
+    barrier(cmds.dev, cmd, transfer, transfer_write, gpu_stages, gpu_access);
+    try cmds.submit(timeout_ns);
+}
+
 /// Fills `len` bytes of buffer `dst` at `offset` with `value`, after earlier dispatches and copies; submits the batch.
 pub fn fill(cmds: *Commands, dst: Buffer, offset: u64, len: u64, value: u32, timeout_ns: u64) Error!void {
     if (dst.dev != cmds.dev or dst.kind != .device) return error.Invalid;
@@ -461,4 +508,81 @@ test "staged transfers refuse foreign devices, wrong kinds, aliasing and ranges 
     var empty = staging;
     empty.len = 0;
     try std.testing.expectError(error.Invalid, operands(dev, buf, empty, 0, 4));
+}
+
+test "fillInBatch, updateInBatch and zeroBuffers batch transfer writes safely" {
+    const Calls = struct {
+        var barriers: usize = 0;
+        var dst_stages: [4]u32 = @splat(0);
+        var fills: usize = 0;
+        var updates: usize = 0;
+        var submits: usize = 0;
+        fn okCmd(_: c.VkCommandBuffer) callconv(.c) c.VkResult {
+            return c.VK_SUCCESS;
+        }
+        fn okReset(_: c.VkCommandBuffer, _: c.VkCommandBufferResetFlags) callconv(.c) c.VkResult {
+            return c.VK_SUCCESS;
+        }
+        fn okBegin(_: c.VkCommandBuffer, _: [*c]const c.VkCommandBufferBeginInfo) callconv(.c) c.VkResult {
+            return c.VK_SUCCESS;
+        }
+        fn okWait(_: c.VkDevice, _: u32, _: [*c]const c.VkFence, _: c.VkBool32, _: u64) callconv(.c) c.VkResult {
+            return c.VK_SUCCESS;
+        }
+        fn okFence(_: c.VkDevice, _: u32, _: [*c]const c.VkFence) callconv(.c) c.VkResult {
+            return c.VK_SUCCESS;
+        }
+        fn pb(_: c.VkCommandBuffer, _: c.VkPipelineStageFlags, dst: c.VkPipelineStageFlags, _: c.VkDependencyFlags, _: u32, _: [*c]const c.VkMemoryBarrier, _: u32, _: [*c]const c.VkBufferMemoryBarrier, _: u32, _: [*c]const c.VkImageMemoryBarrier) callconv(.c) void {
+            if (barriers < dst_stages.len) dst_stages[barriers] = dst;
+            barriers += 1;
+        }
+        fn fillBuf(_: c.VkCommandBuffer, _: c.VkBuffer, _: c.VkDeviceSize, _: c.VkDeviceSize, _: u32) callconv(.c) void {
+            fills += 1;
+        }
+        fn updateBuf(_: c.VkCommandBuffer, _: c.VkBuffer, _: c.VkDeviceSize, _: c.VkDeviceSize, _: ?*const anyopaque) callconv(.c) void {
+            updates += 1;
+        }
+        fn submit(_: c.VkQueue, _: u32, _: [*c]const c.VkSubmitInfo, _: c.VkFence) callconv(.c) c.VkResult {
+            submits += 1;
+            return c.VK_SUCCESS;
+        }
+    };
+    var api: @import("device.zig").DeviceApi = undefined;
+    api.vkResetCommandBuffer = Calls.okReset;
+    api.vkBeginCommandBuffer = Calls.okBegin;
+    api.vkEndCommandBuffer = Calls.okCmd;
+    api.vkCmdPipelineBarrier = Calls.pb;
+    api.vkCmdFillBuffer = Calls.fillBuf;
+    api.vkCmdUpdateBuffer = Calls.updateBuf;
+    api.vkQueueSubmit = Calls.submit;
+    api.vkWaitForFences = Calls.okWait;
+    api.vkResetFences = Calls.okFence;
+    var dev: Device = undefined;
+    dev.api = api;
+    dev.handle = @ptrFromInt(0x2000);
+    dev.queue = @ptrFromInt(0x3000);
+    var cmds: Commands = .{ .dev = &dev, .pool = undefined, .cmd = @ptrFromInt(0x1000), .fence = @ptrFromInt(0x4000) };
+    var a: Buffer = .{ .dev = &dev, .handle = @ptrFromInt(0x10), .memory = null, .len = 256, .kind = .device, .mapped = null, .coherent = false };
+    var b: Buffer = .{ .dev = &dev, .handle = @ptrFromInt(0x20), .memory = null, .len = 128, .kind = .device, .mapped = null, .coherent = false };
+    var bad: Buffer = .{ .dev = &dev, .handle = @ptrFromInt(0x30), .memory = null, .len = 6, .kind = .device, .mapped = null, .coherent = false };
+    _ = try cmds.begin();
+    cmds.hazards.add(&.{}, &.{.{ .buffer = 0x20, .start = 0, .end = 64 }});
+    try fillInBatch(&cmds, a, 0, 4, 7);
+    try std.testing.expectEqual(@as(usize, 1), Calls.fills);
+    try std.testing.expectEqual(@as(usize, 1), Calls.barriers);
+    try std.testing.expect(!cmds.hazards.empty());
+    cmds.hazards.add(&.{.{ .buffer = 0x10, .start = 0, .end = 8 }}, &.{});
+    const bytes = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8 };
+    try updateInBatch(&cmds, a, 0, &bytes);
+    try std.testing.expectEqual(@as(usize, 1), Calls.updates);
+    try std.testing.expectEqual(@as(usize, 3), Calls.barriers);
+    try std.testing.expectEqual(gpu_stages, Calls.dst_stages[1]);
+    try std.testing.expect(cmds.hazards.empty());
+    try std.testing.expectEqual(@as(usize, 0), Calls.submits);
+    try std.testing.expectError(error.Invalid, updateInBatch(&cmds, a, 0, @as([*]const u8, @ptrFromInt(0x4000))[0 .. max_inline_update + 4]));
+    try std.testing.expectError(error.Misaligned, zeroBuffers(&cmds, &.{ &a, &bad }, 0));
+    try std.testing.expectEqual(@as(usize, 1), Calls.fills);
+    try zeroBuffers(&cmds, &.{ &a, &b }, 0);
+    try std.testing.expectEqual(@as(usize, 3), Calls.fills);
+    try std.testing.expectEqual(@as(usize, 1), Calls.submits);
 }

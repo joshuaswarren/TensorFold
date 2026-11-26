@@ -14,7 +14,7 @@ pub const Error = runtime.Error || error{ BadSpirv, NoLocalSize, TooManyBindings
 pub const max_bindings = 10;
 
 /// Dispatches recorded into one submission, so a descriptor set per dispatch; run submits at half of it.
-pub const batch_max: u32 = 256;
+pub const batch_max: u32 = 1024;
 const batch_flush: u32 = batch_max / 2;
 
 /// The shader's set 0: storage buffers 0..bindings-1, its push bytes, and a mask of the bindings it writes.
