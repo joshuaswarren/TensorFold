@@ -246,7 +246,7 @@ pub const Model = struct {
             .logits = try m.alloc(round_rows * c.vocab * 2),
             .foldcnt = try m.alloc(r * 4),
         };
-        if (m.planned == null) try (DeviceBuffer{ .d = m.d, .ptr = m.s.foldcnt, .len = r * 4, .borrowed = true }).fill8(0, 0);
+        if (m.planned == null) try (DeviceBuffer{ .d = m.d, .ptr = m.s.foldcnt, .len = r * 4, .borrowed = true }).fill8(0, null);
         if (m.planned != null) return;
         const inv = inverseFrequencies(m.w.config.theta);
         try (DeviceBuffer{ .d = m.d, .ptr = m.inv, .len = inv.len * 4, .borrowed = true }).upload(0, std.mem.sliceAsBytes(&inv));

@@ -83,7 +83,7 @@ pub const Kernels = struct {
         k.route = try m[15].function("tf_lfm2m_route");
         k.route_plan = try m[8].function("tf_lfm2m_route_plan");
         k.fold_down = try cuda.experts.Affine4Experts.Fold.resolve(m[8], sms);
-        k.fold = if (std.posix.getenv("TF_MOE_FOLD")) |v| v.len > 0 and v[0] == '1' else false;
+        k.fold = if (std.c.getenv("TF_MOE_FOLD")) |v| v[0] == '1' else false;
         k.embed = try cuda.embed_rows.EmbedRows.load(d);
         errdefer k.embed.unload();
         k.norms = try cuda.norms.Norms.load(d);

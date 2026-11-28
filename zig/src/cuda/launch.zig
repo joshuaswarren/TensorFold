@@ -87,7 +87,7 @@ var launch_log_state = std.atomic.Value(i8).init(-1);
 
 fn launchLogging() bool {
     if (launch_log_state.load(.monotonic) == -1) {
-        const on: i8 = if (std.posix.getenv("TF_LAUNCHLOG") != null) 1 else 0;
+        const on: i8 = if (std.c.getenv("TF_LAUNCHLOG") != null) 1 else 0;
         launch_log_state.store(on, .monotonic);
     }
     return launch_log_state.load(.monotonic) == 1;
