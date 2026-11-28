@@ -131,8 +131,7 @@ const Pass = struct {
         const tile: usize = if (p.prompt) cuda.experts.promptTile(.affine4) else 16;
         const items = cuda.grouped.maxItems(pairs, c.experts, tile);
         const plan: cuda.grouped.Plan = .{ .members = x.members, .items = x.items, .counts = x.counts, .rank = x.rank, .hist = x.hist };
-        const fold = !p.prompt and k.foldsDecode() and p.rows <= 8 and pairs <= cuda.grouped.small and x.foldcnt != 0;
-        if (!k.fold_route) {
+        if (!k.fold_route or p.rows > 8 or pairs > cuda.grouped.small) {
             try k.routeRows(p.s, x.x, e.router, e.bias, x.picks, x.wts, null, p.rows, p.m.w.config.scale);
             try k.plan.route(p.s, x.picks, pairs, c.experts, tile, plan);
         } else {
@@ -147,7 +146,7 @@ const Pass = struct {
             try k.moe.combine(p.s, x.ey, !p.prompt, x.wts, x.r, p.rows, c.topk, c.hidden, 0);
         } else {
             try grouped.decode(p.s, .up, rows_in, e.experts, plan, x.eact, items, pairs, tile, -1);
-            if (k.fold_down_on) {
+            if (k.fold_down_on and x.foldcnt != 0) {
                 const l = e.experts;
                 const nb = l.dims / 32;
                 try k.fold_down.runDownFold(p.s, x.eact, c.moe_intermediate, l.down, l.width / 64, nb, plan, x.ey, l.dims, items * nb, x.foldcnt, x.wts, x.r);
