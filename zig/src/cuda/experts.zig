@@ -182,6 +182,29 @@ pub const Affine4Experts = struct {
         return a;
     }
 
+    /// The TF_MOE_FOLD decode epilogue: expert stage 2 with the combine folded in (w91).
+    pub const Fold = struct {
+        down_fold_fn: Function,
+        resident: usize,
+
+        pub fn resolve(decode_mod: Module, sms: usize) !Fold {
+            const f = try decode_mod.function("tf_experts_down_fold");
+            return .{ .down_fold_fn = f, .resident = @max(1, try f.occupancy(128, 0)) * sms };
+        }
+
+        /// Stage 2 + combine in one launch; `cnt` a zeroed int [rows] scratch the kernel resets itself.
+        pub fn runDownFold(e: Fold, s: Stream, x: u64, x_stride: usize, w: u64, kg: usize, nb: usize, p: Plan, out: u64, n: usize, max_units: usize, cnt: u64, wts: u64, out2: u64) !void {
+            const grid = @min((max_units + 3) / 4, e.resident);
+            if (grid < 1) return;
+            var a = argsOf(x, x_stride, 0, w, kg, nb, p, out, n);
+            a.add(cnt);
+            a.add(wts);
+            a.add(out2);
+            const cfg: launch_.Config = .{ .grid = .{ .x = @intCast(grid), .y = 1, .z = 1 }, .block = .{ .x = 128 }, .shared = 0 };
+            try launch_.launch(e.down_fold_fn, cfg, s, &a);
+        }
+    };
+
     /// The table a call reads: up takes D inputs to NI outputs, down NI to D; K in groups of 64.
     fn view(l: Layer, up: bool) struct { ptr: u64, kg: usize, n: usize } {
         return if (up) .{ .ptr = l.up, .kg = l.dims / 64, .n = l.width } else .{ .ptr = l.down, .kg = l.width / 64, .n = l.dims };

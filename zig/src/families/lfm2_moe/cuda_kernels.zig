@@ -46,6 +46,9 @@ pub const Kernels = struct {
     conv: Function,
     commit: Function,
     route: Function,
+    route_plan: Function,
+    fold_down: cuda.experts.Affine4Experts.Fold,
+    fold: bool = false,
 
     pub fn load(ctx: *const cuda.Context) !Kernels {
         const d = ctx.d;
@@ -78,6 +81,9 @@ pub const Kernels = struct {
         k.conv = try m[15].function("tf_liquid_conv_3");
         k.commit = try m[15].function("tf_liquid_commit_3");
         k.route = try m[15].function("tf_lfm2m_route");
+        k.route_plan = try m[8].function("tf_lfm2m_route_plan");
+        k.fold_down = try cuda.experts.Affine4Experts.Fold.resolve(m[8], sms);
+        k.fold = if (std.posix.getenv("TF_MOE_FOLD")) |v| v.len > 0 and v[0] == '1' else false;
         k.embed = try cuda.embed_rows.EmbedRows.load(d);
         errdefer k.embed.unload();
         k.norms = try cuda.norms.Norms.load(d);
@@ -101,6 +107,20 @@ pub const Kernels = struct {
     fn go(f: Function, s: Stream, grid: [3]usize, block: usize, smem: u32, a: *Args) !void {
         const g: cuda.Dim3 = .{ .x = @intCast(grid[0]), .y = @intCast(grid[1]), .z = @intCast(grid[2]) };
         try cuda.launch.launch(f, .{ .grid = g, .block = .{ .x = @intCast(block) }, .shared = smem }, s, a);
+    }
+
+    /// TF_MOE_FOLD decode: tf_lfm2m_route + the one-block plan in a single 1024-thread launch (w91).
+    pub fn routePlan(k: *const Kernels, s: Stream, x: u64, router: u64, bias: u64, picks: u64, wts: u64, rows: usize, scale: f32, pairs: usize, members: u64, items: u64, counts: u64) !void {
+        var a: Args = .{};
+        for ([_]u64{ x, router, bias, picks, wts }) |v| a.add(v);
+        a.add(int(rows));
+        a.add(int(c.hidden));
+        a.add(scale);
+        a.add(int(pairs));
+        a.add(int(c.experts));
+        a.add(int(16));
+        for ([_]u64{ members, items, counts }) |v| a.add(v);
+        try go(k.route_plan, s, .{ 1, 1, 1 }, 1024, 0, &a);
     }
 
     /// Short conv over bcx [rows, 3 hidden]: each row's slot and offset; a slot's [2, hidden] state every `ss`.

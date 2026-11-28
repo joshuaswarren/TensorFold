@@ -83,11 +83,22 @@ pub const Config = struct {
 };
 
 /// cuLaunchKernel for plain launches, cuLaunchKernelEx when a cluster, PDL or cooperative attribute is set.
+var launch_log_state = std.atomic.Value(i8).init(-1);
+
+fn launchLogging() bool {
+    if (launch_log_state.load(.monotonic) == -1) {
+        const on: i8 = if (std.posix.getenv("TF_LAUNCHLOG") != null) 1 else 0;
+        launch_log_state.store(on, .monotonic);
+    }
+    return launch_log_state.load(.monotonic) == 1;
+}
+
 pub fn launch(f: Function, cfg: Config, stream: Stream, args: *Args) Error!void {
     try cfg.validate();
     const d = f.d;
     const g = cfg.grid;
     const b = cfg.block;
+    if (launchLogging()) std.debug.print("L {s} g=<{d},{d},{d}>\n", .{ d.functionName(f.handle), g.x, g.y, g.z });
     if (cfg.plain()) {
         return launched(f, cfg, d.api.cuLaunchKernel(f.handle, g.x, g.y, g.z, b.x, b.y, b.z, cfg.shared, stream.handle, args.pointers(), null), "cuLaunchKernel");
     }

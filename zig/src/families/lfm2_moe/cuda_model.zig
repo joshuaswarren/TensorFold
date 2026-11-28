@@ -56,6 +56,7 @@ pub const Scratch = struct {
     snaps: u64, // bf16 [conv_layers][round_rows][2][hidden]: each window row's conv state after it
     tap: u64, // bf16 [max_taps][conv_layers][2][hidden]: the conv states after a chunk's tapped rows (a slot's layout)
     logits: u64, // bf16 [round_rows, vocab]
+    foldcnt: u64 = 0, // int32 [R]: TF_MOE_FOLD decode arrivals a row, the fold kernel resets it
 };
 
 pub const Model = struct {
@@ -243,7 +244,9 @@ pub const Model = struct {
             .snaps = try m.alloc(conv_layers * round_rows * 2 * h * 2),
             .tap = try m.alloc(max_taps * slot_elems * 2),
             .logits = try m.alloc(round_rows * c.vocab * 2),
+            .foldcnt = try m.alloc(r * 4),
         };
+        if (m.planned == null) try (DeviceBuffer{ .d = m.d, .ptr = m.s.foldcnt, .len = r * 4, .borrowed = true }).fill8(0, 0);
         if (m.planned != null) return;
         const inv = inverseFrequencies(m.w.config.theta);
         try (DeviceBuffer{ .d = m.d, .ptr = m.inv, .len = inv.len * 4, .borrowed = true }).upload(0, std.mem.sliceAsBytes(&inv));

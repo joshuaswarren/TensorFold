@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "experts.cuh"
+#include "common/glue_math.cuh"
 
 namespace tf_experts {
 
@@ -313,6 +314,169 @@ __global__ void plan_scatter_rows(const int* __restrict__ picks, int P, int E, c
                                   int per) {
   const int p = blockIdx.x * blockDim.x + threadIdx.x;
   if (p < min(P, *rows * per)) members[hist[(size_t)(p / PLAN_THREADS) * E + picks[p]] + rank[p]] = p;
+}
+
+// ---- w91 MoE per-layer launch folds (TF_MOE_FOLD=1; decode-only; bit-exact reorders of the two-kernel forms) ----
+
+constexpr int ROUTE_NT = 256;   // tf_lfm2m_route's block width
+constexpr int ROUTE_RB = 8;     // router rows a block
+constexpr int ROUTE_DMAX = 2048;
+constexpr int ROUTE_E = 64;
+constexpr int ROUTE_TOPK = 4;
+
+__device__ __forceinline__ bool fold_beats(float v, int i, float w, int j) { return v > w || (v == w && i < j); }
+
+// One warp reduces row r in fixed slot order: the exact per-element ops of tf_moe_combine (y fp32).
+__device__ __forceinline__ void fold_combine(int r, int N, const void* out, const float* WT, __nv_bfloat16* OUT) {
+  const int lane = threadIdx.x & 31;
+  for (int d = lane; d < N; d += 32) {
+    float acc = 0.0f;
+    for (int s = 0; s < ROUTE_TOPK; ++s) {
+      const size_t at = (static_cast<size_t>(r) * ROUTE_TOPK + s) * N + d;
+      acc = __fmaf_rn(WT[r * ROUTE_TOPK + s], static_cast<const float*>(out)[at], acc);
+    }
+    OUT[static_cast<size_t>(r) * N + d] = __float2bfloat16_rn(acc);
+  }
+}
+
+// Route phase of tf_lfm2m_route with hoisted barriers so one 1024-thread block can continue into the plan.
+__device__ __forceinline__ void fold_route(const __nv_bfloat16* __restrict__ X, const float* __restrict__ W,
+                                           const float* __restrict__ BIAS, int* __restrict__ PICK,
+                                           float* __restrict__ WTS, int rows, int D, float scale) {
+  __shared__ __align__(16) __nv_bfloat16 xs[ROUTE_RB][ROUTE_DMAX];
+  __shared__ float lg[ROUTE_RB][ROUTE_E];
+  const int t = threadIdx.x;
+  const int row0 = 0, n = min(ROUTE_RB, rows);
+  if (t < ROUTE_NT) {
+    const int e = t / 4, q = t % 4;
+    for (int i = t; i < n * D; i += ROUTE_NT) xs[i / D][i % D] = X[static_cast<int64_t>(row0 + i / D) * D + i % D];
+    float acc[ROUTE_RB];
+#pragma unroll
+    for (int b = 0; b < ROUTE_RB; ++b) acc[b] = 0.0f;
+    const int per = D / 4, k0 = q * per;
+    const float* w = W + static_cast<int64_t>(e) * D + k0;
+    for (int k = 0; k < per; ++k) {
+      const float wk = w[k];
+#pragma unroll
+      for (int b = 0; b < ROUTE_RB; ++b) acc[b] = __fmaf_rn(tf_glue::bf(xs[b][k0 + k]), wk, acc[b]);
+    }
+#pragma unroll
+    for (int b = 0; b < ROUTE_RB; ++b) {
+      float v = __fadd_rn(acc[b], __shfl_xor_sync(0xffffffffu, acc[b], 1));
+      v = __fadd_rn(v, __shfl_xor_sync(0xffffffffu, v, 2));
+      if (q == 0) lg[b][e] = v;
+    }
+  }
+  __syncthreads();
+  const int b = t / 32, lane = t % 32;
+  if (t < ROUTE_NT && b < n) {
+    const int64_t r = row0 + b;
+    float gate[2], sel[2];
+#pragma unroll
+    for (int h = 0; h < 2; ++h) {
+      const float l = lg[b][lane + 32 * h];
+      gate[h] = tf_glue::tf_sigmoid(l);
+      const float v = __fadd_rn(gate[h], BIAS[lane + 32 * h]);
+      sel[h] = v != v ? -INFINITY : v;
+    }
+    float total = 0.0f, mine = 0.0f;
+    int pick = 0;
+    for (int k = 0; k < ROUTE_TOPK; ++k) {
+      float bv = -INFINITY;
+      int bi = 0x7fffffff;
+#pragma unroll
+      for (int h = 0; h < 2; ++h)
+        if (fold_beats(sel[h], lane + 32 * h, bv, bi)) bv = sel[h], bi = lane + 32 * h;
+#pragma unroll
+      for (int off = 16; off > 0; off >>= 1) {
+        const float ov = __shfl_xor_sync(0xffffffffu, bv, off);
+        const int oi = __shfl_xor_sync(0xffffffffu, bi, off);
+        if (fold_beats(ov, oi, bv, bi)) bv = ov, bi = oi;
+      }
+      float p = 0.0f;
+#pragma unroll
+      for (int h = 0; h < 2; ++h)
+        if (bi == lane + 32 * h) p = gate[h], sel[h] = NAN;
+      p = __shfl_sync(0xffffffffu, p, bi % 32);
+      total = __fadd_rn(total, p);
+      if (lane == k) mine = p, pick = bi;
+    }
+    if (lane < ROUTE_TOPK) {
+      PICK[r * ROUTE_TOPK + lane] = pick;
+      WTS[r * ROUTE_TOPK + lane] = __fmul_rn(__fdiv_rn(mine, __fadd_rn(total, 1e-6f)), scale);
+    }
+  }
+}
+
+// tf_lfm2m_route + plan_kernel in one 1024-thread launch (decode: one route block, pairs <= PSMALL).
+extern "C" __global__ void __launch_bounds__(PLAN_THREADS)
+    tf_lfm2m_route_plan(const __nv_bfloat16* __restrict__ X, const float* __restrict__ W,
+                        const float* __restrict__ BIAS, int* __restrict__ PICK, float* __restrict__ WTS,
+                        int rows, int D, float scale, int P, int E, int T, int* __restrict__ members,
+                        int* __restrict__ items, int* __restrict__ counts) {
+  fold_route(X, W, BIAS, PICK, WTS, rows, D, scale);
+  __syncthreads();
+  __shared__ int pk[PSMALL];
+  __shared__ int cnt[EMAX];
+  __shared__ int off[EMAX];
+  const int tid = threadIdx.x;
+  for (int e = tid; e < EMAX; e += PLAN_THREADS) cnt[e] = 0;
+  __syncthreads();
+  for (int p = tid; p < P; p += PLAN_THREADS) {
+    const int e = PICK[p];
+    pk[p] = e;
+    atomicAdd(&cnt[e], 1);
+  }
+  __syncthreads();
+  const int o = place_items(tid < E ? cnt[tid] : 0, E, T, items, counts);
+  if (tid < E) off[tid] = o;
+  __syncthreads();
+  for (int p = tid; p < P; p += PLAN_THREADS) {
+    const int e = pk[p];
+    int rank = 0;
+    for (int q = 0; q < p; ++q) rank += pk[q] == e;
+    members[off[e] + rank] = p;
+  }
+}
+
+// expert_kernel<64,1,0,2,4> with tf_moe_combine folded in: the warp whose arrival fills a row's
+// 4*NB unit writes (threadfence + atomic chain, deterministic fixed slot order) reduces that row.
+extern "C" __global__ void __launch_bounds__(128)
+    tf_experts_down_fold(const __nv_bfloat16* __restrict__ X, int x_stride, int slots, const uint4* __restrict__ W,
+                         int KG, int NB, const int* __restrict__ items, const int* __restrict__ counts,
+                         const int* __restrict__ members, void* __restrict__ out, int N, float limit,
+                         int* __restrict__ foldcnt, const float* __restrict__ WT, __nv_bfloat16* __restrict__ OUT) {
+  const int lane = threadIdx.x & 31, gq = lane >> 2, t = lane & 3;
+  const int units = __ldg(counts) * NB;
+  for (int unit = blockIdx.x * 4 + (threadIdx.x >> 5); unit < units; unit += gridDim.x * 4) {
+    const int it = unit / NB, cb = unit - it * NB;
+    const int e = __ldg(items + 3 * it), first = __ldg(items + 3 * it + 1), cnt = __ldg(items + 3 * it + 2);
+    const bool v0 = gq < cnt, v1 = gq + 8 < cnt;
+    const int pr0 = v0 ? __ldg(members + first + gq) : 0;
+    const int pr1 = v1 ? __ldg(members + first + gq + 8) : 0;
+    const int r0 = pr0, r1 = pr1;
+    const __nv_bfloat16* x0 = X + (size_t)r0 * x_stride + t * 16;
+    const __nv_bfloat16* x1 = X + (size_t)r1 * x_stride + t * 16;
+    const uint4* blk = W + ((size_t)e * NB + cb) * (size_t)KG * (Geo<64>::BLOCK);
+    float acc[1][1][NTW][4];
+#pragma unroll
+    for (int j = 0; j < NTW; ++j) acc[0][0][j][0] = acc[0][0][j][1] = acc[0][0][j][2] = acc[0][0][j][3] = 0.f;
+    k_loop<64, 1, 2>(acc, blk, KG, lane, t, x0, x1, v0, v1);
+    epilogue<0, 1, 1>(acc, 0, out, N, cb * COLS + 2 * t, pr0, pr1, v0, v1, limit);
+    __syncwarp();
+    __threadfence();
+    if (t == 0) {
+      const int target = 4 * NB - 1;
+      if (v0) {
+        const int r = pr0 / ROUTE_TOPK;
+        if (atomicAdd(foldcnt + r, 1) == target) fold_combine(r, N, out, WT, OUT), foldcnt[r] = 0;
+      }
+      if (v1) {
+        const int r = pr1 / ROUTE_TOPK;
+        if (atomicAdd(foldcnt + r, 1) == target) fold_combine(r, N, out, WT, OUT), foldcnt[r] = 0;
+      }
+    }
+  }
 }
 
 } // namespace tf_experts

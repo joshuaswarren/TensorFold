@@ -128,22 +128,34 @@ const Pass = struct {
         const x = p.m.s;
         const k = p.k;
         const pairs = p.rows * c.topk;
-        try k.routeRows(p.s, x.x, e.router, e.bias, x.picks, x.wts, null, p.rows, p.m.w.config.scale);
         const tile: usize = if (p.prompt) cuda.experts.promptTile(.affine4) else 16;
         const items = cuda.grouped.maxItems(pairs, c.experts, tile);
         const plan: cuda.grouped.Plan = .{ .members = x.members, .items = x.items, .counts = x.counts, .rank = x.rank, .hist = x.hist };
-        try k.plan.route(p.s, x.picks, pairs, c.experts, tile, plan);
+        const fold = !p.prompt and k.fold and p.rows <= 8 and pairs <= cuda.grouped.small and x.foldcnt != 0;
+        if (fold) {
+            try k.routePlan(p.s, x.x, e.router, e.bias, x.picks, x.wts, p.rows, p.m.w.config.scale, pairs, x.members, x.items, x.counts);
+        } else {
+            try k.routeRows(p.s, x.x, e.router, e.bias, x.picks, x.wts, null, p.rows, p.m.w.config.scale);
+            try k.plan.route(p.s, x.picks, pairs, c.experts, tile, plan);
+        }
         const grouped: cuda.experts.Grouped = .{ .affine4 = &k.experts };
         const rows_in: cuda.experts.Rows = .{ .x = x.x, .stride = c.hidden, .slots = c.topk };
         const act_in: cuda.experts.Rows = .{ .x = x.eact, .stride = c.moe_intermediate };
         if (p.prompt) {
             try grouped.prompt(p.s, .up, rows_in, e.experts, plan, x.eact, items, pairs, tile, -1);
             try grouped.prompt(p.s, .down_bf16, act_in, e.experts, plan, x.ey, items, pairs, tile, -1);
+            try k.moe.combine(p.s, x.ey, !p.prompt, x.wts, x.r, p.rows, c.topk, c.hidden, 0);
         } else {
             try grouped.decode(p.s, .up, rows_in, e.experts, plan, x.eact, items, pairs, tile, -1);
-            try grouped.decode(p.s, .down_f32, act_in, e.experts, plan, x.ey, items, pairs, tile, -1);
+            if (fold) {
+                const l = e.experts;
+                const nb = l.dims / 32;
+                try k.fold_down.runDownFold(p.s, x.eact, c.moe_intermediate, l.down, l.width / 64, nb, plan, x.ey, l.dims, items * nb, x.foldcnt, x.wts, x.r);
+            } else {
+                try grouped.decode(p.s, .down_f32, act_in, e.experts, plan, x.ey, items, pairs, tile, -1);
+                try k.moe.combine(p.s, x.ey, !p.prompt, x.wts, x.r, p.rows, c.topk, c.hidden, 0);
+            }
         }
-        try k.moe.combine(p.s, x.ey, !p.prompt, x.wts, x.r, p.rows, c.topk, c.hidden, 0);
     }
 };
 
