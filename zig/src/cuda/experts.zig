@@ -196,7 +196,7 @@ pub const Affine4Experts = struct {
         pub fn runDownFold(e: Fold, s: Stream, x: u64, x_stride: usize, w: u64, kg: usize, nb: usize, p: Plan, out: u64, n: usize, max_units: usize, cnt: u64, wts: u64, out2: u64) !void {
             const grid = @min((max_units + 3) / 4, e.resident);
             if (grid < 1) return;
-            var a = argsOf(x, x_stride, 0, w, kg, nb, p, out, n);
+            var a = Affine4Experts.argsOf(x, x_stride, 0, w, kg, nb, p, out, n);
             a.add(cnt);
             a.add(wts);
             a.add(out2);
