@@ -112,6 +112,9 @@ const valid = [_]Case{
     .{ .name = "TF_QWEN35_CHUNK", .raw = "64", .n = 64 },
     .{ .name = "TF_QWEN35_CHUNK", .raw = "128", .n = 128 },
     .{ .name = "TF_QWEN35_CHUNK", .raw = "512", .n = 512 },
+    .{ .name = "TF_QWEN35_CHUNK_DECODE", .raw = "1", .n = 1 },
+    .{ .name = "TF_QWEN35_CHUNK_DECODE", .raw = "32", .n = 32 },
+    .{ .name = "TF_QWEN35_CHUNK_DECODE", .raw = "64", .n = 64 },
 };
 
 test "environment: valid forms remain raw numbers before existing consumer clamps and defaults" {

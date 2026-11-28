@@ -54,6 +54,51 @@ test "qwen35 startup: TF_QWEN35_CHUNK refuses before the checkpoint loader runs"
     try std.testing.expectError(error.InvalidChunk, chunkRows(&problem));
 }
 
+test "TF_QWEN35_CHUNK_DECODE is parsed through platform/environment.zig" {
+    const settings = @import("sys").environment;
+    try std.testing.expectEqual(@as(?u64, null), try settings.parse("TF_QWEN35_CHUNK_DECODE", null));
+    try std.testing.expectEqual(@as(?u64, 32), try settings.parse("TF_QWEN35_CHUNK_DECODE", "32"));
+    try std.testing.expectError(error.InvalidEnvironment, settings.parse("TF_QWEN35_CHUNK_DECODE", "0"));
+    try std.testing.expectError(error.InvalidEnvironment, settings.parse("TF_QWEN35_CHUNK_DECODE", "4k"));
+}
+
+// The startup refusal runs the setenv dance like the Metal engine's test does.
+test "qwen35 startup: TF_QWEN35_CHUNK_DECODE refuses before the checkpoint loader runs" {
+    const env = @import("sys").env;
+    const saved = std.c.getenv("TF_QWEN35_CHUNK_DECODE");
+    defer if (saved) |v| {
+        _ = env.setenv("TF_QWEN35_CHUNK_DECODE", std.mem.span(v), 1);
+    } else {
+        _ = env.unsetenv("TF_QWEN35_CHUNK_DECODE");
+    };
+    var problem: []const u8 = "";
+    try std.testing.expectEqual(@as(u32, 1), try chunkDecodeRows(&problem)); // unset keeps the shipped 1
+    try std.testing.expectEqual(@as(c_int, 0), env.setenv("TF_QWEN35_CHUNK_DECODE", "4k", 1));
+    try std.testing.expectError(error.InvalidChunk, chunkDecodeRows(&problem));
+    try std.testing.expectEqualStrings("TF_QWEN35_CHUNK_DECODE: rows a decode pass takes at most, 1 to 64 on Vulkan; unset for the shipped 1", problem);
+    try std.testing.expectEqual(@as(c_int, 0), env.setenv("TF_QWEN35_CHUNK_DECODE", "65", 1));
+    try std.testing.expectError(error.InvalidChunk, chunkDecodeRows(&problem));
+}
+
+/// TF_QWEN35_CHUNK_DECODE: rows a decode pass takes at most, 1 to the Vulkan kernel's 64; unset keeps the shipped 1.
+fn chunkDecodeRows(problem: *[]const u8) !u32 {
+    const settings = @import("sys").environment;
+    comptime settings.registered("TF_QWEN35_CHUNK_DECODE");
+    const why = "TF_QWEN35_CHUNK_DECODE: rows a decode pass takes at most, 1 to 64 on Vulkan; unset for the shipped 1";
+    const chunk = settings.read(usize, "TF_QWEN35_CHUNK_DECODE", 1) catch |err| {
+        if (err == error.InvalidEnvironment) {
+            problem.* = why;
+            return error.InvalidChunk;
+        }
+        return err;
+    };
+    if (chunk == 0 or chunk > fam.backend.max_prompt_rows) {
+        problem.* = why;
+        return error.InvalidChunk;
+    }
+    return @intCast(chunk);
+}
+
 pub const backends: []const []const u8 = &.{"vulkan"};
 pub const serves: []const []const u8 = &.{"--backend=vulkan"};
 pub const families: []const api.Family = &.{
@@ -196,6 +241,7 @@ const Host = struct {
     config: lanes.Config,
     clock: lanes.backend.WallClock,
     core: lanes.Engine,
+    startup: []u8 = &.{},
     host: api.LaneHost,
 
     fn close(ctx: *anyopaque) void {
@@ -205,6 +251,7 @@ const Host = struct {
         h.config.deinit(h.gpa);
         h.vk.deinit();
         h.engine.deinit();
+        if (h.startup.len > 0) h.gpa.free(h.startup);
         h.gpa.destroy(h);
     }
 };
@@ -225,6 +272,7 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
         return null;
     }
     const chunk = chunkRows(problem) catch return null;
+    const decode_chunk = chunkDecodeRows(problem) catch return null;
     if (o.lanes > 1 and o.lanes_fixed) {
         problem.* = try std.fmt.allocPrint(a, "--parallel {d}: the Vulkan engine serves one stream; serve with --parallel 1", .{o.lanes});
         return null;
@@ -262,11 +310,14 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
     h.clock = .{ .io = io };
     h.core = lanes.Engine.init(gpa, &h.config, h.vk.backend(), h.clock.clock());
     errdefer h.core.deinit();
+    h.startup = try std.fmt.allocPrint(gpa, "TF_QWEN35_CHUNK_DECODE: rows a decode pass takes at most: {d}", .{decode_chunk});
+    errdefer gpa.free(h.startup);
     h.host = api.LaneHost.init(gpa, io, &h.core, .{
         .lanes = 1,
         .context_window = @intCast(engine.capacity()),
         .prefill_step = chunk,
         .greedy_only = true,
+        .startup = h.startup,
     });
     try h.host.start();
     return .{ .engine = h.host.engine(), .close = Host.close, .ctx = h };

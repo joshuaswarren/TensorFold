@@ -5,6 +5,7 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 ## Unreleased
 
 - Qwen3.5 on Vulkan: `TF_QWEN35_CHUNK` now works on the native Vulkan engine like it does on Metal. It sets how many prompt rows one prefill pass takes, from 1 to the Vulkan kernel's 64; unset keeps the shipped 64. A malformed value refuses at startup before any weight byte is read.
+- Qwen3.5 on Vulkan: `TF_QWEN35_CHUNK_DECODE` sets how many rows a decode pass takes at most, from 1 to the Vulkan kernel's 64; unset keeps the shipped 1. A malformed value refuses at startup before any weight byte is read, and the chosen cap shows on the engine's startup line. The served Vulkan decode round takes one row per pass at this head, so the cap binds decode rounds that carry more rows.
 
 - Pull: a hub file path refused for a reserved name or a path escape now names the path and the reason, and the pull exits 1 (#3097).
 

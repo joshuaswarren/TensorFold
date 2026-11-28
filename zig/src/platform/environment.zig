@@ -62,6 +62,7 @@ pub const rules = [_]Rule{
     .{ .name = "TF_Q27_DRAFT_SLOTS", .scope = .metal, .kind = .u32, .forms = "a whole number from 0 to 4294967295 (clamped to the current stream bounds)" },
     .{ .name = "TF_HEAD_GEOMETRY", .scope = .metal, .kind = .size, .forms = "a whole nonnegative native-size geometry count" },
     .{ .name = "TF_QWEN35_CHUNK", .scope = .metal, .also = .vulkan, .kind = .size, .min = 1, .forms = "whole prompt rows a prefill pass (Metal: 1 to the served context window, default 128; Vulkan: 1 to 64, default 64)" },
+    .{ .name = "TF_QWEN35_CHUNK_DECODE", .scope = .vulkan, .kind = .size, .min = 1, .forms = "rows a decode pass takes at most, 1 to 64 (default 1: the served Vulkan decode round takes one row)" },
     .{ .name = "TF_PROMPT_ROWS", .scope = .metal, .kind = .prompt, .forms = "a multiple of 16 from 128 to 2048 for native serving" },
     .{ .name = "TF_ANE_COLUMNS", .scope = .metal, .kind = .u32, .forms = "a whole column count from 0 to 4294967295 (0 disables the share)" },
     .{ .name = "TF_FLASHNEXT_SCALE_INDEX", .scope = .metal, .kind = .flag, .forms = "0 or 1 (1: Flash Next's 4-bit expert kernels read scales and biases through a 16-bit index)" },
