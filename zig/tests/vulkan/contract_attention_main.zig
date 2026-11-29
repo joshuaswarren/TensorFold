@@ -99,6 +99,7 @@ fn probe(a: std.mem.Allocator, clock: Elapsed, vendor: ?u32, timeout: u64) !bool
     var attn = try vk.Attention.init(&dev, .{
         .rope_bf16 = &shaders.rope_bf16,
         .sdpa_rows_bf16 = &shaders.sdpa_rows_bf16,
+        .sdpa_decode_bf16 = &shaders.sdpa_decode_bf16,
         .gate_bf16 = &shaders.gate_bf16,
         .rope_f32 = &shaders.rope_f32,
         .rope_f32_kcache = &shaders.rope_f32_kcache,
@@ -122,6 +123,13 @@ fn probe(a: std.mem.Allocator, clock: Elapsed, vendor: ?u32, timeout: u64) !bool
 }
 
 fn upload16(dev: *const vk.Device, cmds: *vk.Commands, staging: vk.Buffer, shell: []const u16, timeout: u64) !vk.Buffer {
+    var b = try vk.Buffer.init(dev, .device, std.mem.sliceAsBytes(shell).len);
+    errdefer b.deinit();
+    try vk.orExit(vk.upload(cmds, b, 0, staging, std.mem.sliceAsBytes(shell), timeout));
+    return b;
+}
+
+fn upload32(dev: *const vk.Device, cmds: *vk.Commands, staging: vk.Buffer, shell: []const u32, timeout: u64) !vk.Buffer {
     var b = try vk.Buffer.init(dev, .device, std.mem.sliceAsBytes(shell).len);
     errdefer b.deinit();
     try vk.orExit(vk.upload(cmds, b, 0, staging, std.mem.sliceAsBytes(shell), timeout));
@@ -275,8 +283,8 @@ fn sdpaGate(a: std.mem.Allocator, clock: Elapsed, dev: *const vk.Device, cmds: *
         std.debug.print("FAIL sdpa case=\"{s}\": an input changed\n", .{case.name});
         return false;
     }
-    // Each row decoded alone at q_len 1 and prefix + r must bit-match its multi-row result (decode-rows-1 shape).
-    if (case.rows > 1) {
+    // Each row also dispatches the native single-query arm (no SDPA_ROWS); bits must equal the composed baseline.
+    {
         const one_len: usize = @intCast(row_elems);
         const one_shell = try a.alloc(u16, one_len + fx.tail);
         defer a.free(one_shell);
@@ -289,13 +297,54 @@ fn sdpaGate(a: std.mem.Allocator, clock: Elapsed, dev: *const vk.Device, cmds: *
         for (0..@intCast(case.rows)) |r| {
             const q_row = try q_view.slice(@intCast(r * row_elems), @intCast(row_elems));
             try vk.orExit(vk.upload(cmds, one, 0, staging, std.mem.sliceAsBytes(one_shell), timeout));
-            try vk.orExit(attn.attend(cmds, one_view, q_row, keys_view, values_view, case.prefix + @as(u64, r), 1, f.capacity, timeout));
+            try vk.orExit(attn.attendNative(cmds, one_view, q_row, keys_view, values_view, case.prefix + @as(u64, r) + 1, f.capacity, timeout));
             try fetch(cmds, staging, one, std.mem.sliceAsBytes(one_bits), timeout);
             if (std.mem.indexOfDiff(u16, one_bits, bits[@intCast(r * row_elems)..][0..one_len])) |at| {
-                std.debug.print("FAIL sdpa case=\"{s}\": row {d} decoded alone differs at element {d}\n", .{ case.name, r, at });
+                std.debug.print("FAIL sdpa case=\"{s}\": native row {d} differs from composed baseline at element {d}\n", .{ case.name, r, at });
+                return false;
+            }
+            if (case.rows > 1) {
+                try vk.orExit(vk.upload(cmds, one, 0, staging, std.mem.sliceAsBytes(one_shell), timeout));
+                try vk.orExit(attn.attend(cmds, one_view, q_row, keys_view, values_view, case.prefix + @as(u64, r), 1, f.capacity, timeout));
+                try fetch(cmds, staging, one, std.mem.sliceAsBytes(one_bits), timeout);
+                if (std.mem.indexOfDiff(u16, one_bits, bits[@intCast(r * row_elems)..][0..one_len])) |at| {
+                    std.debug.print("FAIL sdpa case=\"{s}\": row {d} decoded alone differs at element {d}\n", .{ case.name, r, at });
+                    return false;
+                }
+            }
+        }
+    }
+    // F32-query production variant (sdpa_rows_f32q); bf16-rounded readback re-uses the f64 check.
+    {
+        const q32 = try a.alloc(u32, out_len);
+        defer a.free(q32);
+        for (f.q_bits, 0..) |qb, j| q32[j] = @bitCast(cx.fromBf16(qb));
+        var qf = try upload32(dev, cmds, staging, q32, timeout);
+        defer qf.deinit();
+        const out32_shell = try a.alloc(u32, out_len + fx.tail);
+        defer a.free(out32_shell);
+        @memset(out32_shell, 0xffffffff);
+        var outf = try upload32(dev, cmds, staging, out32_shell, timeout);
+        defer outf.deinit();
+        const q32_view = try vk.tensor.View.init(&qf, .f32, 0, out_len);
+        const y32_view = try vk.tensor.View.init(&outf, .f32, 0, out_len);
+        const full32 = try a.alloc(u32, out_len + fx.tail);
+        defer a.free(full32);
+        try vk.orExit(attn.attend(cmds, y32_view, q32_view, keys_view, values_view, case.prefix, case.rows, f.capacity, timeout));
+        try fetch(cmds, staging, outf, std.mem.sliceAsBytes(full32), timeout);
+        for (full32[out_len..], 0..) |g_elem, t| {
+            if (g_elem != 0xffffffff) {
+                std.debug.print("FAIL sdpa-f32q case=\"{s}\": output tail overwritten at element {d}\n", .{ case.name, out_len + t });
                 return false;
             }
         }
+        const bits32 = try a.alloc(u16, out_len);
+        defer a.free(bits32);
+        for (full32[0..out_len], 0..) |w, j| bits32[j] = cx.toBf16(@bitCast(w));
+        _ = f.check(bits32) catch |e| {
+            std.debug.print("FAIL sdpa-f32q case=\"{s}\": {s}\n", .{ case.name, @errorName(e) });
+            return false;
+        };
     }
     std.debug.print("MILESTONE sdpa elapsed_ms={d} case=\"{s}\" rows={d} prefix={d} visible=[{d}..{d}] worst={e} of bound, " ++
         "repeats byte-identical, {s}planted outputs refused, inputs unchanged\n", .{
