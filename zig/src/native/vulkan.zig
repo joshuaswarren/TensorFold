@@ -108,6 +108,7 @@ fn bundle() fam.engine.ShaderBundle {
         .attention = .{
             .rope_bf16 = &sh.rope_bf16,
             .sdpa_rows_bf16 = &sh.sdpa_rows_bf16,
+            .sdpa_decode_bf16 = &sh.sdpa_decode_bf16,
             .gate_bf16 = &sh.gate_bf16,
             .rope_f32 = &sh.rope_f32,
             .rope_f32_kcache = &sh.rope_f32_kcache,

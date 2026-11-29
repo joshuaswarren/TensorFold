@@ -35,6 +35,7 @@ const sdpa_shared_bytes: u64 = 30720;
 pub const Shaders = struct {
     rope_bf16: []align(4) const u8,
     sdpa_rows_bf16: []align(4) const u8,
+    sdpa_decode_bf16: []align(4) const u8,
     gate_bf16: []align(4) const u8,
     rope_f32: []align(4) const u8,
     rope_f32_kcache: []align(4) const u8,
@@ -59,6 +60,7 @@ pub const Attention = struct {
     ops: *Ops,
     rope_bf16: dispatch.Pipeline,
     sdpa_bf16: dispatch.Pipeline,
+    sdpa_decode: dispatch.Pipeline,
     gate_bf16: dispatch.Pipeline,
     rope_f32: dispatch.Pipeline,
     rope_f32_kcache: dispatch.Pipeline,
@@ -76,6 +78,7 @@ pub const Attention = struct {
             .ops = ops,
             .rope_bf16 = undefined,
             .sdpa_bf16 = undefined,
+            .sdpa_decode = undefined,
             .gate_bf16 = undefined,
             .rope_f32 = undefined,
             .rope_f32_kcache = undefined,
@@ -89,6 +92,8 @@ pub const Attention = struct {
         errdefer a.rope_bf16.deinit();
         a.sdpa_bf16 = try dispatch.Pipeline.init(dev, shaders.sdpa_rows_bf16, .{ .bindings = 4, .push_bytes = params.push_bytes, .writes = 1 << 3 });
         errdefer a.sdpa_bf16.deinit();
+        a.sdpa_decode = try dispatch.Pipeline.init(dev, shaders.sdpa_decode_bf16, .{ .bindings = 4, .push_bytes = params.push_bytes, .writes = 1 << 3 });
+        errdefer a.sdpa_decode.deinit();
         a.gate_bf16 = try dispatch.Pipeline.init(dev, shaders.gate_bf16, .{ .bindings = 3, .push_bytes = gate_push_bytes, .writes = 1 << 2 });
         errdefer a.gate_bf16.deinit();
         a.rope_f32 = try dispatch.Pipeline.init(dev, shaders.rope_f32, .{ .bindings = 3, .push_bytes = params.push_bytes, .writes = 1 << 1 });
@@ -105,6 +110,7 @@ pub const Attention = struct {
     pub fn deinit(a: *Attention) void {
         a.rope_bf16.deinit();
         a.sdpa_bf16.deinit();
+        a.sdpa_decode.deinit();
         a.gate_bf16.deinit();
         a.rope_f32.deinit();
         a.rope_f32_kcache.deinit();
@@ -188,6 +194,28 @@ pub const Attention = struct {
         };
         const groups_x = std.math.cast(u32, plan.rows) orelse return error.TooLarge;
         try pipe.run(cmds, std.mem.asBytes(&p), .{ @intCast(query_heads), groups_x, 1 }, timeout_ns);
+    }
+
+    // Single-query production arm (sdpa_decode_native, no SDPA_ROWS) over matrix_k keys; byte-matches the rows arm.
+    pub fn attendNative(a: *Attention, cmds: *Commands, y: View, queries: View, cache_keys: View, cache_values: View, keys: u64, capacity: u64, timeout_ns: u64) Error!void {
+        if (keys == 0 or keys > capacity) return error.Invalid;
+        _ = try attendPlan(keys - 1, 1, capacity, queries.elements, y.elements, cache_keys.elements, cache_values.elements);
+        if (y.kind != .bf16 or queries.kind != .bf16) return error.Invalid;
+        if (cache_keys.kind != .bf16 or cache_values.kind != .bf16) return error.Invalid;
+        if (y.overlaps(queries) or y.overlaps(cache_keys) or y.overlaps(cache_values)) return error.Aliased;
+        try a.sdpa_decode.bind(&.{ queries.bind(), cache_keys.bind(), cache_values.bind(), y.bind() });
+        var p: params.Params = .{
+            .matrix_m = @intCast(query_heads),
+            .matrix_n = @intCast(kv_heads),
+            .matrix_k = @intCast(keys),
+            .flags = 0,
+            .alpha = scale,
+            .dims = 1,
+            .shape = .{ @intCast(head_dim), try ops_mod.cast32(capacity * head_dim), @intCast(head_dim), 1 },
+            .in_strides = .{ 1, try ops_mod.cast32(capacity * head_dim), @intCast(head_dim), 1 },
+            .out_strides = .{ @intCast(query_heads * head_dim), 0, 0, 0 },
+        };
+        try a.sdpa_decode.run(cmds, std.mem.asBytes(&p), .{ @intCast(query_heads), 1, 1 }, timeout_ns);
     }
 
     // Gate is bf16(ctx*bf16(sigmoid(gate))) narrow or f32(ctx*sigmoid(gate)) wide; qraw's second halves hold the gate.
