@@ -34,6 +34,7 @@ const Options = struct {
     version: ?[]const u8,
     nvcc: ?[]const u8,
     prebuilt: ?[]const u8,
+    native_fp_decode: bool,
     /// the first option given that the product does not read (a development build option, or none at all)
     other: ?[]const u8,
 
@@ -48,6 +49,7 @@ const Options = struct {
             .version = b.option([]const u8, "version", "Release version, exactly MAJOR.MINOR.PATCH"),
             .nvcc = b.option([]const u8, "nvcc", "nvcc (or a wrapper) that builds the kernel images"),
             .prebuilt = b.option([]const u8, "fatbins", "absolute directory of prebuilt <name>.fatbin files, each checked for its one SASS profile"),
+            .native_fp_decode = b.option(bool, "native-fp-decode", "PTX ISA 9.2's hardware FP4/FP8 pair decode in the kernels that carry the path (needs sm_120a; off builds the software decode)"),
             .other = null,
         };
         o.other = undeclared(b); // last: it declares only what the lines above did not
@@ -127,11 +129,11 @@ pub fn build(b: *std.Build, name: []const u8) void {
 
 /// The development `native` server for one SM, with every image built for it (nvcc) or checked (prebuilt).
 fn cudaServer(b: *std.Build, o: Options, build_options: *std.Build.Step.Options, sm: []const u8) *std.Build.Step.Compile {
-    return cudaProduct(b, o.target, o.optimize, o.nvcc, o.prebuilt, build_options, sm);
+    return cudaProduct(b, o.target, o.optimize, o.nvcc, o.prebuilt, build_options, sm, o.native_fp_decode);
 }
 
 /// The CUDA server; with neither nvcc nor prebuilt images, every image is an empty file, for a compile-only check.
-fn cudaProduct(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, nvcc: ?[]const u8, prebuilt: ?[]const u8, build_options: *std.Build.Step.Options, sm: []const u8) *std.Build.Step.Compile {
+fn cudaProduct(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, nvcc: ?[]const u8, prebuilt: ?[]const u8, build_options: *std.Build.Step.Options, sm: []const u8, native_fp_decode: bool) *std.Build.Step.Compile {
     const cuda_build = @import("cuda.zig");
     const version: ?std.Build.LazyPath = if (nvcc) |tool| blk: {
         const run = b.addSystemCommand(&.{ tool, "--version" });
@@ -144,7 +146,7 @@ fn cudaProduct(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
     const empty = b.addWriteFiles();
     for (catalog.kernels, &images) |k, *image| {
         if (nvcc) |tool| {
-            image.* = @import("cuda_fatbin.zig").fatbin(b, tool, version.?, k, sm);
+            image.* = @import("cuda_fatbin.zig").fatbin(b, tool, version.?, catalog.nativeFp(b.allocator, k, native_fp_decode), sm);
         } else if (prebuilt == null) {
             image.* = empty.add(b.fmt("{s}.fatbin", .{k.name}), "");
         } else {
@@ -174,7 +176,7 @@ pub fn windowsCompile(b: *std.Build) *std.Build.Step {
     options.addOption([]const u8, "version", @import("../../build.zig.zon").version);
     options.addOption(bool, "is_release", false);
     options.addOption(bool, "slide_test_hooks", false);
-    const exe = cudaProduct(b, target, .ReleaseSafe, null, null, options, "120");
+    const exe = cudaProduct(b, target, .ReleaseSafe, null, null, options, "120", false);
     const step = b.step("compile-native-cuda-windows", "Type-check the sm_120 Windows CUDA product (x86_64-windows-gnu), with empty kernel images");
     step.dependOn(&exe.step); // nothing asks for the binary, so the compiler checks without emitting or linking
     return step;
