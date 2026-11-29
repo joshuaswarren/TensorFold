@@ -1,0 +1,1641 @@
+{
+ "suite": {
+  "quality": 1,
+  "digest": "d21a62442423"
+ },
+ "protocol": {
+  "temperature": 0.0,
+  "top_p": 1.0,
+  "concurrency": 1,
+  "thinking": "off: chat_template_kwargs.enable_thinking"
+ },
+ "model": "Qwen3.5-2B-MLX-4bit",
+ "checkpoint": "mlx-community/Qwen3.5-2B-MLX-4bit@93760be4f1f69842a46bc13dbdc0f19e291392a3",
+ "engine": "b6e66d8fdb18a905d4c7a8ac4440b8ce79f543ba",
+ "machine": "NVIDIA GB10",
+ "seconds": 253.7,
+ "quality": {
+  "overall": {
+   "items": 228,
+   "passed": 145,
+   "unscored": 0
+  },
+  "categories": {
+   "gsm8k": {
+    "items": 100,
+    "passed": 73
+   },
+   "mmlu": {
+    "items": 100,
+    "passed": 45
+   },
+   "instructions": {
+    "items": 20,
+    "passed": 20
+   },
+   "long_context": {
+    "items": 8,
+    "passed": 7
+   }
+  }
+ },
+ "items": [
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-3",
+   "passed": false,
+   "read": "180",
+   "text": "To find the total distance, we multiply the number of sprints by the distance per sprint:\n$3 \\text{ sprints} \\times 60 \\text{ meters/sprint} = 180 \\text{ meters}$.\n\nAnswer: 180"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-5",
+   "passed": false,
+   "read": "50",
+   "text": "To calculate the total cost, we first determine the cost of the first glass and then apply the discount to the remaining glasses.\n\n1.  **First glass**: The cost is the full price, which is **$5**.\n2.  **Remaining glasses**: There are 16 glasses total. Since the first one is counted separately, there are $16 - 1 = 15$ glasses that follow the \"every second\" rule.\n3.  **Cost of remaining glasses**: The rule states these cost 60% of the original price.\n    *   Original price per glass = $5.\n    *   Discounted price per glass = $5 \\times 0.60 = $3.\n    *   Total cost for remaining glasses = $15 \\times $3 = **$45**.\n4.  **Total cost**: Add the cost of the first glass to the cost of the remaining glasses.\n    *   Total = $5 + $45 = **$50**.\n\nAnswer: 50"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-23",
+   "passed": true,
+   "read": "8",
+   "text": "To find the total distance the candle melts, we first calculate the duration of the burning time.\n\n1.  **Calculate the time difference**:\n    The candle burns from 1:00 PM to 5:00 PM.\n    From 1:00 PM to 5:00 PM is a duration of 4 hours.\n\n2.  **Calculate the total melting distance**:\n    The candle melts 2 centimeters every hour.\n    Total distance = 4 hours × 2 centimeters/hour = 8 centimeters.\n\nAnswer: 8"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-54",
+   "passed": false,
+   "read": "48",
+   "text": "To find the total number of kittens, we need to calculate the number of kittens Patchy has and Trixie has, then add them together.\n\n1.  **Trixie's kittens**: The problem states Trixie has had **12** kittens.\n2.  **Patchy's kittens**: Patchy has had thrice the number of adopted kittens as Trixie.\n    *   Calculation: $12 \\times 3 = 36$.\n3.  **Total**: Add the kittens from both cats.\n    *   Calculation: $12 + 36 = 48$.\n\nAnswer: 48"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-62",
+   "passed": false,
+   "read": "2500",
+   "text": "To calculate Marcy's annual pension after quitting, we must determine the total accumulated value of her pension at the time she quits (Year 30) and then apply the reduction percentage.\n\n**Step 1: Calculate the total pension value at Year 30.**\n*   **Years 1–20:** She receives a fixed annual pension of $50,000.\n    *   Total for this period = $50,000 \\times 20 = \\$1,000,000$.\n*   **Years 21–30:** She receives 5% of the value from the previous period.\n    *   The base value for this period is the total accumulated from Years 1–20, which is $1,000,000.\n    *   Annual amount = $1,000,000 \\times 5\\% = \\$50,000$.\n    *   Duration = 10 years (from Year 21 to Year 30).\n    *   Total for this period = $50,000 \\times 10 = \\$500,000$.\n*   **Total Accumulated Value at Year 30:**\n    *   $1,000,000 + \\$500,000 = \\$1,500,000$.\n\n**Step 2: Calculate the annual pension amount.**\n*   Marcy quits after 30 years.\n*   The rule states she gets 5% of the value of the pension *per year*.\n*   Annual Pension = $50,000 \\times 5\\% = \\$2,500$.\n\nAnswer: 2500"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-80",
+   "passed": true,
+   "read": "10",
+   "text": "**Step-by-step Solution:**\n\n1.  **Calculate the initial water for each girl:**\n    There are 2 girls, and each gets $\\frac{1}{6}$ of the total water.\n    Total water = 24 liters.\n    Water per girl = $\\frac{1}{6} \\times 24 = 4$ liters.\n\n2.  **Calculate the total water consumed by the girls:**\n    Since there are 2 girls, the total amount consumed by them is:\n    $4 \\text{ liters} + 4 \\text{ liters} = 8$ liters.\n\n3.  **Calculate the remaining water:**\n    The boy gets 6 liters.\n    Remaining water = Total initial water - Water consumed by girls - Water consumed by boy\n    Remaining water = $24 - 8 - 6 = 10$ liters.\n\nAnswer: 10"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-83",
+   "passed": true,
+   "read": "600",
+   "text": "To find the total number of thorns, we need to break down the problem step-by-step:\n\n1.  **Calculate the number of rose bushes:** Dan plants 3 bushes.\n2.  **Calculate the number of roses per bush:** Each bush has 25 roses.\n    *   $3 \\times 25 = 75$ roses.\n3.  **Calculate the number of thorns per rose:** Each rose has 8 thorns.\n4.  **Calculate the total number of thorns:** Multiply the total number of roses by the number of thorns per rose.\n    *   $75 \\times 8 = 600$.\n\nAnswer: 600"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-86",
+   "passed": true,
+   "read": "22",
+   "text": "To find the total number of rings, we need to calculate the rings for each of the three alarm rings and sum them up.\n\n1.  **First Ring**: The alarm rang **4** times.\n2.  **Second Ring**: It rang for three times as long as the first.\n    *   Calculation: $4 \\times 3 = 12$ times.\n3.  **Third Ring**: It rang for half as long as the second.\n    *   Calculation: $12 \\div 2 = 6$ times.\n\nNow, we add the rings from all three instances:\n$$4 + 12 + 6 = 22$$\n\nAnswer: 22"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-106",
+   "passed": false,
+   "read": "360",
+   "text": "To find the total inner volume, we must subtract the wall thickness from the outer dimensions of each box.\n\n**1. Calculate the outer dimensions:**\n*   Length: $5 + 1 + 1 = 7$ inches\n*   Width: $6 + 1 + 1 = 8$ inches\n*   Height: $4 + 1 + 1 = 6$ inches\n\n**2. Calculate the inner dimensions for one box:**\n*   Length: $7 - 1 - 1 = 5$ inches\n*   Width: $8 - 1 - 1 = 6$ inches\n*   Height: $6 - 1 - 1 = 4$ inches\n\n**3. Calculate the volume of one box:**\n*   Volume = $5 \\times 6 \\times 4 = 120$ cubic inches\n\n**4. Calculate the total volume for 3 boxes:**\n*   Total Volume = $120 \\times 3 = 360$ cubic inches\n\nAnswer: 360"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-118",
+   "passed": true,
+   "read": "4",
+   "text": "**Step-by-step Deduction:**\n\n1.  **Analyze the initial count:**\n    *   On the first day, 2 containers were counted.\n    *   Each container held 5 vehicles.\n    *   Total vehicles on the first day = $2 \\times 5 = 10$ vehicles.\n\n2.  **Analyze the total count on the second day:**\n    *   The total number of vehicles at the port became 30.\n\n3.  **Calculate the remaining vehicles:**\n    *   Vehicles remaining for the second day = Total vehicles - Vehicles on the first day\n    *   Remaining vehicles = $30 - 10 = 20$ vehicles.\n\n4.  **Calculate the containers for the second day:**\n    *   The problem states that all containers contain 5 vehicles.\n    *   Number of containers = Remaining vehicles / Vehicles per container\n    *   Number of containers = $20 / 5 = 4$.\n\nAnswer: 4"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-120",
+   "passed": true,
+   "read": "240",
+   "text": "To find the total number of sheets used per month, we first determine how many weeks are in a month. Assuming a standard 4-week month:\n\n1.  **Weekly usage**: Miguel uses 2 pads.\n2.  **Sheets per pad**: There are 30 sheets per pad.\n3.  **Total sheets per week**: $2 \\text{ pads} \\times 30 \\text{ sheets/pad} = 60 \\text{ sheets}$.\n4.  **Total sheets per month**: $60 \\text{ sheets/week} \\times 4 \\text{ weeks} = 240 \\text{ sheets}$.\n\nAnswer: 240"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-140",
+   "passed": true,
+   "read": "20",
+   "text": "To find the percentage of semi-automatic cars, we first need to determine the total number of cars available.\n\n1.  **Identify the known counts:**\n    *   Automatic cars: 12\n    *   Manual cars: 4\n\n2.  **Calculate the total number of cars:**\n    *   Total = Automatic + Manual + Semi-automatic\n    *   Total = 12 + 4 + Semi-automatic\n    *   Total = 16 + Semi-automatic\n\n3.  **Determine the number of semi-automatic cars:**\n    *   The problem states there are 20 available cars in total.\n    *   Therefore, Semi-automatic = Total - (Automatic + Manual)\n    *   Semi-automatic = 20 - (12 + 4)\n    *   Semi-automatic = 20 - 16\n    *   Semi-automatic = 4\n\n4.  **Calculate the percentage:**\n    *   Percentage = (Semi-automatic count / Total count) × 100\n    *   Percentage = (4 / 20) × 100\n    *   Percentage = 0.2 × 100\n    *   Percentage = 20%\n\nAnswer: 20"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-157",
+   "passed": false,
+   "read": "3900",
+   "text": "To find the total distance run by each, we calculate the number of back-and-forth trips (round trips) for each person.\n\n**1. Blake's Distance:**\nBlake runs back and forth 15 times.\nSince a round trip consists of going forward and back, the total number of segments is $15 \\times 2 = 30$.\nEach segment is 100 yards.\nTotal distance for Blake = $30 \\times 100 = 3,000$ yards.\n\n**2. Kelly's Distance:**\nKelly runs back and forth once, then repeats this pattern 34 times.\nFirst round: 1 back-and-forth trip.\nTotal number of segments = $1 + (34 \\times 2) = 1 + 68 = 69$.\nTotal distance for Kelly = $69 \\times 100 = 6,900$ yards.\n\n**3. Difference:**\nDifference = Kelly's Distance - Blake's Distance\nDifference = $6,900 - 3,000 = 3,900$ yards.\n\nAnswer: 3900"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-167",
+   "passed": true,
+   "read": "16",
+   "text": "Let Brooke's current age be $B$. Since Seth is twice as old as Brooke, Seth's current age is $2B$.\n\nIn 2 years, Brooke's age will be $B + 2$ and Seth's age will be $2B + 2$.\nAccording to the problem, the sum of their ages in 2 years is 28.\n\nSo, the equation is:\n$(B + 2) + (2B + 2) = 28$\n\nCombine like terms:\n$3B + 4 = 28$\n\nSubtract 4 from both sides:\n$3B = 24$\n\nDivide by 3:\n$B = 8$\n\nSo Brooke is 8. Seth is twice that, which is $2 \\times 8 = 16$.\n\nAnswer: 16"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-174",
+   "passed": false,
+   "read": "5700",
+   "text": "To find the total time, we first need to determine how many potatoes Billy needs to cut.\n\n1.  **Calculate the number of potatoes to cut:**\n    Billy has 60 potatoes. Since he peels and cuts them one by one, he needs to cut all 60 potatoes.\n\n2.  **Calculate the time per potato:**\n    *   Time to peel: 1 minute and a half = 90 seconds.\n    *   Time to cut: 5 seconds.\n    *   Total time per potato = 90 seconds + 5 seconds = 95 seconds.\n\n3.  **Calculate the total time:**\n    *   Total time = (Number of potatoes) × (Time per potato)\n    *   Total time = 60 × 95\n    *   Total time = 5,700 seconds.\n\n4.  **Convert to minutes (optional but helpful for context):**\n    *   5,700 seconds ÷ 60 seconds/minute = 95 minutes.\n\nAnswer: 5700"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-189",
+   "passed": true,
+   "read": "34",
+   "text": "**Step-by-step breakdown:**\n\n1.  **Cost of tickets:** $20.25\n2.  **Cost of food:** $4.50 less than tickets = $20.25 - $4.50 = $15.75\n3.  **Cost of rides:** 2 rides × $33/ride = $66\n4.  **Total cost:** $20.25 (tickets) + $15.75 (food) + $66 (rides) = $102\n5.  **Number of people:** 3 friends\n6.  **Cost per person:** $102 / 3 = $34\n\nAnswer: 34"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-205",
+   "passed": false,
+   "read": "120",
+   "text": "To find the required score, we first calculate the current average of Brinley's scores.\n\n1.  **Sum the current scores:**\n    $89 + 71 + 92 + 100 + 86 = 438$\n\n2.  **Count the number of tests:**\n    There are 5 tests so far.\n\n3.  **Calculate the current average:**\n    $438 \\div 5 = 87.6$\n\n4.  **Set up the equation for the sixth test:**\n    Let $x$ be the score on the sixth test.\n    The new average is 93.\n    The total sum of 6 scores must be $93 \\times 6$.\n    $438 + x = 93 \\times 6$\n\n5.  **Solve for $x$:**\n    $438 + x = 558$\n    $x = 558 - 438$\n    $x = 120$\n\nAnswer: 120"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-221",
+   "passed": true,
+   "read": "90",
+   "text": "**Step-by-step Solution:**\n\n1.  **Initial Amount:** The tank starts with **120 liters** of water.\n2.  **Used Amount:** Celine uses **90 liters** for her garden.\n    *   Remaining water = $120 - 90 = 30$ liters.\n3.  **Rainwater Collection:** The remaining water (30 liters) is collected from rainwater. The problem states this amount is **twice** what was left.\n    *   Rainwater collected = $30 \\times 2 = 60$ liters.\n4.  **Final Total:** Add the rainwater to the remaining water to find the total in the tank.\n    *   Total = Remaining water + Rainwater\n    *   Total = $30 + 60 = 90$ liters.\n\nAnswer: 90"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-278",
+   "passed": true,
+   "read": "40",
+   "text": "Mico and Marco's current ages sum to 20. In 10 years, both will be 10 years older. Therefore, the sum of their ages in the future will be $20 + 10 + 10 = 40$.\n\nAnswer: 40"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-297",
+   "passed": false,
+   "read": "35",
+   "text": "To find the number of crates Sam sold, we first calculate the total sales over the weekend and the weekdays, then sum them up to get the weekly total.\n\n1.  **Weekend Sales**:\n    *   Saturday: 20 crates\n    *   Sunday: 20 crates (implied by the standard weekend pattern, as no specific days are listed for Saturday or Sunday, but the problem states \"Over the weekend he sold 20 crates\", implying the total for that period).\n    *   Total Weekend = 20 + 20 = 40 crates.\n\n2.  **Weekday Sales**:\n    *   Tuesday: 15 crates\n    *   Wednesday: 12 crates\n    *   Thursday: 18 crates\n    *   Total Weekday = 15 + 12 + 18 = 45 crates.\n\n3.  **Total Weekly Sales**:\n    *   Total = Weekend Sales + Weekday Sales\n    *   Total = 40 + 45 = 85 crates.\n\n4.  **Target Comparison**:\n    *   Target = 120 crates\n    *   Actual Total = 85 crates\n    *   Difference = 120 - 85 = 35 crates.\n\nSam was 35 crates off from his target.\n\nAnswer: 35"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-310",
+   "passed": false,
+   "read": "4000",
+   "text": "**Step-by-step Solution:**\n\n1.  **Calculate the cost of business suits:**\n    There are 6 suits at $100 each.\n    $6 \\times 100 = 600$.\n\n2.  **Calculate the cost of suitcases:**\n    There are 3 suitcases at $50 each.\n    $3 \\times 50 = 150$.\n\n3.  **Calculate the cost of the flight ticket:**\n    The ticket costs $700 more than 5 times the cost of a business suit.\n    $5 \\times 100 = 500$.\n    $500 + 700 = 1200$.\n\n4.  **Calculate the total spending on business items:**\n    Total = Suits + Suitcases + Flight Ticket\n    Total = $600 + 150 + 1200 = 1950$.\n\n5.  **Determine the amount available for gifts:**\n    Total budget = $6000.\n    Amount saved = $2000.\n    Amount for gifts = Total Budget - Amount Saved\n    Amount for gifts = $6000 - 2000 = 4000$.\n\nAnswer: 4000"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-312",
+   "passed": true,
+   "read": "32",
+   "text": "1.  **Start with Quinn's age:** Quinn is 30.\n2.  **Calculate Jane's age:** Jane is 3 years younger than Quinn, so $30 - 3 = 27$.\n3.  **Calculate Trent's age:** Trent is 5 years older than Jane, so $27 + 5 = 32$.\n\nAnswer: 32"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-328",
+   "passed": true,
+   "read": "2",
+   "text": "**Step-by-step Derivation:**\n\n1.  **Understand the Rate:** The phone charges at a rate of 1 percentage point per 3 minutes. This means in every 3-minute interval, the charge increases by 1% of the total capacity.\n2.  **Determine the Total Percentage:** To go from 60% to 100% (fully charged), the phone needs to gain an additional $100\\% - 60\\% = 40\\%$ of its charge.\n3.  **Calculate the Number of Intervals:** Since each interval adds 1% of the total charge, the number of intervals required is:\n    $$ \\frac{40\\%}{1\\%} = 40 \\text{ intervals} $$\n4.  **Convert Time to Hours:** Each interval takes 3 minutes.\n    $$ 40 \\text{ intervals} \\times 3 \\text{ minutes/interval} = 120 \\text{ minutes} $$\n    Now, convert minutes to hours:\n    $$ \\frac{120}{60} = 2 \\text{ hours} $$\n\nAnswer: 2"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-340",
+   "passed": true,
+   "read": "4",
+   "text": "Josh starts with 3 balls.\n- Week 1: 3 + 1 = 4 balls.\n- Week 2: 4 + 1 = 5 balls.\n- Week 3: 5 + 1 = 6 balls.\n- Week 4: 6 + 1 = 7 balls.\n\nSince the talent show begins after the end of the fourth week, Josh has 7 balls. He drops 3, leaving 4 balls.\n\nAnswer: 4"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-348",
+   "passed": true,
+   "read": "10",
+   "text": "To find the percentage increase, we first calculate the daily production value for both scenarios.\n\n1.  **Daily production with tractors:**\n    $10 \\text{ tractors} \\times \\$100/\\text{tractor} = \\$1,000$\n\n2.  **Daily production with silos:**\n    $5 \\text{ silos} \\times \\$220/\\text{silo} = \\$1,100$\n\n3.  **Calculate the percentage increase:**\n    The formula for percentage increase is: $\\frac{\\text{New Value} - \\text{Old Value}}{\\text{Old Value}} \\times 100$\n    $\\frac{1,100 - 1,000}{1,000} \\times 100$\n    $\\frac{100}{1,000} \\times 100$\n    $0.1 \\times 100 = 10\\%$\n\nAnswer: 10"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-355",
+   "passed": true,
+   "read": "34",
+   "text": "Let $h_1$ be the height of the shortest tree.\nGiven: $h_1 = 6$ feet.\n\nThe second tree has a height 5 feet more than the shortest tree:\n$h_2 = h_1 + 5 = 6 + 5 = 11$ feet.\n\nThe problem states that the height of the tallest tree ($h_3$) is twice the height of the two trees combined ($h_1$ and $h_2$).\nFormula: $h_3 = 2 \\times (h_1 + h_2)$\n\nCalculation:\n$h_3 = 2 \\times (6 + 11)$\n$h_3 = 2 \\times 17$\n$h_3 = 34$ feet.\n\nAnswer: 34"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-368",
+   "passed": false,
+   "read": "10",
+   "text": "Let $E$ be Erin's score and $S$ be Sara's score.\nWe are given that Sara scored 8 points.\nWe are given that after scoring 14 points, Erin has three times more points than Sara.\nFirst, calculate Erin's score after the addition:\n$E_{\\text{after}} = E + 14$.\nThe condition states: $E_{\\text{after}} = 3 \\times S$.\nSubstitute the known values:\n$E + 14 = 3 \\times 8$\n$E + 14 = 24$\nSolve for $E$:\n$E = 24 - 14$\n$E = 10$\n\nAnswer: 10"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-381",
+   "passed": true,
+   "read": "67",
+   "text": "**Step-by-step Solution:**\n\n1.  **Calculate Chloe's total distance:**\n    Chloe hiked at a speed of 9 km/h for 5 hours.\n    Distance = Speed × Time = $9 \\times 5 = 45$ km.\n\n2.  **Calculate the total distance Hiked:**\n    Hiked at a speed of 14 km/h for 8 hours.\n    Total Distance = Speed × Time = $14 \\times 8 = 112$ km.\n\n3.  **Calculate the difference:**\n    The question asks how many kilometers farther Chloe hiked compared to Hiked.\n    Difference = Total Distance (Hiked) - Distance (Chloe)\n    Difference = $112 - 45 = 67$ km.\n\nAnswer: 67"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-393",
+   "passed": true,
+   "read": "20",
+   "text": "To find the percentage of time spent editing, we first need to convert all the time units to a common format, such as hours.\n\n1.  **Writing time**: 4 hours.\n2.  **Recording time**: Half of the writing time = $4 / 2 = 2$ hours.\n3.  **Editing time**: 90 minutes. Since there are 60 minutes in an hour, $90 / 60 = 1.5$ hours.\n\nNow, we sum these times to find the total work time:\n$$ \\text{Total Time} = 4 + 2 + 1.5 = 7.5 \\text{ hours} $$\n\nNext, we calculate the percentage of the total time spent editing:\n$$ \\text{Percentage} = \\left( \\frac{\\text{Editing Time}}{\\text{Total Time}} \\right) \\times 100 $$\n$$ \\text{Percentage} = \\left( \\frac{1.5}{7.5} \\right) \\times 100 $$\n$$ \\text{Percentage} = \\left( \\frac{1}{5} \\right) \\times 100 = 20\\% $$\n\nAnswer: 20"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-429",
+   "passed": true,
+   "read": "13",
+   "text": "1.  **Indras' name**: 6 letters.\n2.  **Sister's name**: 4 more than half of Indras' name.\n    *   Half of 6 is $6 / 2 = 3$.\n    *   4 more than 3 is $3 + 4 = 7$.\n3.  **Total letters**: Sum of Indras' letters and Sister's letters.\n    *   $6 + 7 = 13$.\n\nAnswer: 13"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-436",
+   "passed": false,
+   "read": "20",
+   "text": "1.  **Total weight**: 20 ounces.\n2.  **Pieces per person**: 1 piece each (2 people total).\n3.  **Weight per piece**: $20 \\div 2 = 10$ ounces.\n4.  **Remaining cake**: The remaining cake is the weight of the pieces Rory and her mom have.\n    *   Rory's piece: 10 ounces.\n    *   Mom's piece: 10 ounces.\n    *   Total remaining: $10 + 10 = 20$ ounces.\n\nAnswer: 20"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-440",
+   "passed": true,
+   "read": "98",
+   "text": "To find the perimeter of Billie's room, we first need to determine the dimensions of the rectangle.\n\n1.  **Convert units**: The area is given in square feet, but the length is given in yards. We must convert the length to feet.\n    *   There are 3 feet in a yard.\n    *   Length = $3 \\text{ yards} \\times 3 \\text{ feet/yard} = 9 \\text{ feet}$.\n\n2.  **Calculate the width**:\n    *   Area = Length $\\times$ Width\n    *   $360 \\text{ sq ft} = 9 \\text{ ft} \\times \\text{ Width}$\n    *   Width = $360 / 9 = 40 \\text{ feet}$.\n\n3.  **Calculate the perimeter**:\n    *   Perimeter = $2 \\times (\\text{Length} + \\text{Width})$\n    *   Perimeter = $2 \\times (9 + 40)$\n    *   Perimeter = $2 \\times 49$\n    *   Perimeter = $98 \\text{ feet}$.\n\nAnswer: 98"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-443",
+   "passed": true,
+   "read": "59",
+   "text": "### Step-by-step Deduction\n\n1.  **Calculate Jon's total time:**\n    *   Swim: 40 minutes\n    *   Bike: 1 hour 20 minutes = 80 minutes\n    *   Run: 50 minutes\n    *   Total Time (Jon) = $40 + 80 + 50 = 170$ minutes.\n\n2.  **Calculate the time difference between Jon and James:**\n    *   Jon won by 10 minutes.\n    *   Therefore, James's total time = $170 + 10 = 180$ minutes.\n\n3.  **Calculate James's swim time:**\n    *   James finishes the swim 10% faster than Jon.\n    *   Jon's swim time = 40 minutes.\n    *   10% of 40 minutes = $0.10 \\times 40 = 4$ minutes.\n    *   James's swim time = $40 - 4 = 36$ minutes.\n\n4.  **Calculate James's bike time:**\n    *   James takes 5 minutes longer on the bike than Jon.\n    *   Jon's bike time = 80 minutes.\n    *   James's bike time = $80 + 5 = 85$ minutes.\n\n5.  **Calculate James's run time:**\n    *   James's total time = Swim + Bike + Run.\n    *   $180 = 36 + 85 + \\text{Run}$.\n    *   $180 = 121 + \\text{Run}$.\n    *   $\\text{Run} = 180 - 121 = 59$ minutes.\n\nAnswer: 59"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-462",
+   "passed": true,
+   "read": "71",
+   "text": "1.  **Calculate Leila's contribution**: Leila has $100 and gives Ali half of it.\n    $100 / 2 = $50.\n\n2.  **Calculate Ali's total**: Ali started with $21 and received $50.\n    $21 + $50 = $71.\n\nAnswer: 71"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-477",
+   "passed": true,
+   "read": "20",
+   "text": "To find the number of kids not allergic to anything, we first need to determine the total number of unique allergies present in the class.\n\n1.  **Identify the groups:**\n    *   Group A (Dairy): 9 kids\n    *   Group B (Peanuts): 6 kids\n    *   Group C (Both): 3 kids\n\n2.  **Calculate the union of all allergies:**\n    The total number of unique allergy types is the sum of the groups minus the overlap (since the \"Both\" group is counted in both A and B).\n    *   Total Unique Allergies = (Dairy) + (Peanuts) - (Both)\n    *   Total Unique Allergies = 9 + 6 - 3 = 12.\n\n3.  **Calculate the number of kids with at least one allergy:**\n    There are 12 distinct allergy types in total.\n\n4.  **Calculate the number of kids with no allergies:**\n    Total kids = 32.\n    Kids with allergies = 12.\n    Kids with no allergies = Total - (Kids with allergies)\n    *   32 - 12 = 20.\n\nAnswer: 20"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-496",
+   "passed": false,
+   "read": "50",
+   "text": "Let $A$ be Angela's current age.\nBrett is currently 14.\nIn four years, Brett's age will be $14 + 4 = 18$.\nAccording to the problem, in four years Angela will be three times as old as Brett is now.\nSo, Angela's age in four years = $3 \\times 18 = 54$.\nSince Angela's age in four years is $A + 4$, we have:\n$A + 4 = 54$\n$A = 50$.\n\nAnswer: 50"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-519",
+   "passed": true,
+   "read": "280",
+   "text": "Let $R$ be the time Rob takes to shingle a house in minutes.\nWe are given that Rob takes 2 hours, which is $2 \\times 60 = 120$ minutes.\nRoyce takes 40 minutes more than double Rob.\nSo, Royce's time = $2R + 40$.\nSubstituting Rob's time: Royce's time = $2(120) + 40 = 240 + 40 = 280$ minutes.\n\nAnswer: 280"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-526",
+   "passed": false,
+   "read": "105",
+   "text": "To find the difference in the weekly electric bill, we first calculate the additional energy consumed by the new device per day and then convert that to a weekly basis.\n\n1.  **Calculate daily consumption difference:**\n    Ada's current consumption: 12 kW\n    New device consumption: 2 kW\n    Difference per day = $12 - 2 = 10$ kW.\n\n2.  **Convert daily difference to weekly difference:**\n    There are 7 days in a week.\n    Weekly difference = $10 \\text{ kW/day} \\times 7 \\text{ days} = 70$ kW.\n\n3.  **Calculate the cost:**\n    Cost per kilowatt-hour = $1.50\n    Total weekly cost = $70 \\times 1.50 = 105$.\n\nAnswer: 105"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-531",
+   "passed": true,
+   "read": "66",
+   "text": "**Step-by-step Solution:**\n\n1.  **Initial Count:** There are 48 passengers on the bus.\n2.  **First Stop:**\n    *   Passengers getting off: 8.\n    *   Passengers getting on: 5 times the number getting off ($5 \\times 8 = 40$).\n    *   Net change: $40 - 8 = 32$ passengers.\n    *   Total after first stop: $48 + 32 = 80$ passengers.\n3.  **Second Stop:**\n    *   Passengers getting off: 21.\n    *   Passengers getting on: 3 times fewer than those getting off. \"3 times fewer\" means dividing by 3 ($21 \\div 3 = 7$).\n    *   Net change: $7 - 21 = -14$ passengers.\n    *   Total after second stop: $80 - 14 = 66$ passengers.\n\nAnswer: 66"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-537",
+   "passed": true,
+   "read": "188",
+   "text": "To find the total thickness, we calculate the thickness of each book step by step:\n\n1.  **First book**: Given as **31 mm**.\n2.  **Second book**: Given as **50 mm**.\n3.  **Third book**: 5 mm less than the second book.\n    $50 \\text{ mm} - 5 \\text{ mm} = \\mathbf{45 \\text{ mm}}$.\n4.  **Fourth book**: Twice as thick as the first book.\n    $31 \\text{ mm} \\times 2 = \\mathbf{62 \\text{ mm}}$.\n\nNow, sum the thicknesses of all four books:\n$31 + 50 + 45 + 62 = 188 \\text{ mm}$.\n\nAnswer: 188"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-545",
+   "passed": true,
+   "read": "30",
+   "text": "To find the total distance Jeff walks, we first calculate the distance for a single round trip. Since he walks to work and back, one round trip is $3 \\text{ miles} + 3 \\text{ miles} = 6 \\text{ miles}$.\n\nNext, we multiply the distance per round trip by the number of times he works per week:\n$6 \\text{ miles/round} \\times 5 \\text{ times} = 30 \\text{ miles}$.\n\nAnswer: 30"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-547",
+   "passed": true,
+   "read": "81",
+   "text": "To solve this, we can model the phone tree as a geometric progression.\n\n1.  **Initial Call (Round 1):** Ali calls **3** families.\n2.  **Round 2:** Each of the 3 families calls 3 others. Total = $3 \\times 3 = 9$.\n3.  **Round 3:** Each of the 9 families calls 3 others. Total = $9 \\times 3 = 27$.\n4.  **Round 4:** Each of the 27 families calls 3 others. Total = $27 \\times 3 = 81$.\n\nThe number of families notified in the $n$-th round is $3^n$. For the fourth round ($n=4$), the calculation is $3^4 = 81$.\n\nAnswer: 81"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-549",
+   "passed": true,
+   "read": "398",
+   "text": "To find the number of toys Jonathan currently has, we first determine the size of James's play set. James's set has 80 toys.\n\nJonathan needs 2 more toys than he already has to reach a total that is 5 times James's set. Let $x$ be the number of toys Jonathan currently has.\nThe condition is: $x + 2 = 5 \\times 80$.\n\nFirst, calculate 5 times James's set:\n$5 \\times 80 = 400$.\n\nNow, solve for $x$:\n$x + 2 = 400$\n$x = 400 - 2$\n$x = 398$.\n\nAnswer: 398"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-573",
+   "passed": true,
+   "read": "600",
+   "text": "To calculate the remaining money, we first determine the total amount removed over the 2-year period.\n\n1.  **Calculate the total monthly withdrawal:**\n    $100 per month $\\times$ 12 months = $1,200 per year.\n\n2.  **Calculate the total amount removed over 2 years:**\n    $1,200 per year $\\times$ 2 years = $2,400.\n\n3.  **Subtract the total withdrawn from the initial savings:**\n    $3,000 (initial) - $2,400 (withdrawn) = $600.\n\nAnswer: 600"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-595",
+   "passed": true,
+   "read": "13",
+   "text": "Let $x$ be Jerry's current age.\nFive years ago, Jerry's age was $x - 5$.\nAccording to the problem, Jerry is twice as old as he was 5 years ago, so:\n$x = 2(x - 5)$\n$x = 2x - 10$\n$x - 2x = -10$\n$-x = -10$\n$x = 10$\n\nJerry is currently 10 years old.\nIn 3 years, Jerry will be $10 + 3 = 13$ years old.\n\nAnswer: 13"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-603",
+   "passed": false,
+   "read": "1260",
+   "text": "**Step-by-step Calculation:**\n\n1.  **Calculate Ruiz's production rate:** Ruiz makes 120 pounds in 2 hours.\n    Rate = $120 \\div 2 = 60$ pounds per hour.\n\n2.  **Calculate Marissa's production rate:** Marissa makes $3/4$ times as many pounds in an hour as Ruiz.\n    Marissa's rate = $60 \\times \\frac{3}{4} = 45$ pounds per hour.\n\n3.  **Calculate total production per day:** They work for 12 hours.\n    Total pounds = (Ruiz's rate + Marissa's rate) $\\times$ 12\n    Total pounds = $(60 + 45) \\times 12$\n    Total pounds = $105 \\times 12$\n    Total pounds = $1,260$.\n\nAnswer: 1260"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-605",
+   "passed": true,
+   "read": "42",
+   "text": "To calculate Patrick's total earnings, we break down the time into two distinct periods:\n\n1.  **First 4 hours:**\n    *   Rate: 15 cups per hour\n    *   Price: $0.50 per cup\n    *   Calculation: $15 \\times 4 \\times 0.50 = 60 \\times 0.50 = \\$30$\n\n2.  **Next 2 hours:**\n    *   Rate: 10 cups per hour\n    *   Price: $0.60 per cup\n    *   Calculation: $10 \\times 2 \\times 0.60 = 20 \\times 0.60 = \\$12$\n\n3.  **Total Earnings:**\n    *   Total = First Period + Second Period\n    *   Total = $30 + $12 = $42\n\nAnswer: 42"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-612",
+   "passed": true,
+   "read": "30",
+   "text": "To find the total ounces of meat consumed, we calculate the meat for each player:\n\n1.  **First player**: Ate a 6-ounce steak.\n    *   Meat: 6 ounces.\n\n2.  **Second player**: Ate beef tips containing 8 tips, each an ounce in size.\n    *   Meat: 8 ounces.\n\n3.  **Third player**: Ate a one-pound steak.\n    *   Conversion: 1 pound = 16 ounces.\n    *   Meat: 16 ounces.\n\n4.  **Fourth and fifth players**: Ordered vegetarian meals.\n    *   Meat: 0 ounces.\n\n**Total Calculation**:\n$6 + 8 + 16 + 0 = 30$ ounces.\n\nAnswer: 30"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-613",
+   "passed": true,
+   "read": "93000",
+   "text": "To find the total number of posts, we first calculate the daily posts per member:\n- Members: 1000\n- Posts per day: 3\n- Daily posts = $1000 \\times 3 = 3000$ posts.\n\nNext, we determine the number of days in March:\n- March has 31 days.\n\nFinally, we calculate the total posts for the month:\n- Total posts = $3000 \\times 31 = 93,000$.\n\nAnswer: 93000"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-624",
+   "passed": true,
+   "read": "85",
+   "text": "To find the difference in spending, we calculate the cost for each coach and then subtract the baseball coach's cost from the basketball coach's cost.\n\n1.  **Calculate the cost for the basketball coach:**\n    $8 \\text{ basketballs} \\times \\$14/\\text{ball} = \\$112$\n\n2.  **Calculate the cost for the baseball coach:**\n    $9 \\text{ baseballs} \\times \\$3/\\text{ball} = \\$27$\n\n3.  **Calculate the difference:**\n    $\\$112 - \\$27 = \\$85$\n\nAnswer: 85"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-645",
+   "passed": true,
+   "read": "48",
+   "text": "To find the total amount of flour before division, we first determine the size of a single bag.\nSince one bag contains 8 portions and each portion weighs 2 kilograms:\n$2 \\text{ kg/portion} \\times 8 \\text{ portions} = 16 \\text{ kg}$ per bag.\n\nNext, we calculate the total amount for three bags:\n$16 \\text{ kg/bag} \\times 3 \\text{ bags} = 48 \\text{ kg}$.\n\nAnswer: 48"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-652",
+   "passed": false,
+   "read": "105",
+   "text": "**Step-by-step breakdown:**\n1.  **Total duration:** From 5 PM to 9 PM is 4 hours.\n2.  **Free time:** 1 hour is free.\n3.  **Paid time:** $4 - 1 = 3$ hours.\n4.  **Cost calculation:**\n    *   The first paid hour costs $\\$15$.\n    *   The second paid hour costs twice the first: $15 \\times 2 = \\$30$.\n    *   The third paid hour costs twice the second: $30 \\times 2 = \\$60$.\n5.  **Total paid:** $\\$15 + \\$30 + \\$60 = \\$105$.\n\nAnswer: 105"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-669",
+   "passed": false,
+   "read": "128",
+   "text": "To find the total amount of dry ingredients needed, we first identify which items are considered \"dry ingredients.\" In baking, flour and sugar are dry ingredients, while salt is a wet ingredient (though it can be dry, in standard culinary contexts for this type of problem, it is often grouped separately or the question implies a specific subset. However, looking at the phrasing \"dry ingredients\" usually implies the non-liquid components. Let's re-evaluate based on standard definitions: Flour and Sugar are dry. Salt is technically dry but often categorized separately. If the question asks for \"dry ingredients,\" it typically refers to the sum of flour and sugar.\n\nLet's calculate the total for one muffin first:\n- Flour: 5 tablespoons\n- Sugar: 3 tablespoons\n- Salt: 0.25 tablespoons\n\nIf \"dry ingredients\" strictly means flour and sugar:\nTotal per muffin = 5 + 3 = 8 tablespoons.\n\nNow, multiply by the number of muffins (16):\n$8 \\times 16 = 128$ tablespoons.\n\nIf we include salt as a dry ingredient (which is technically true but less common in this specific phrasing):\nTotal per muffin = 8 + 0.25 = 8.25 tablespoons.\nTotal for 16 muffins = $8.25 \\times 16 = 132$ tablespoons.\n\nHowever, in most standardized math problems of this type, \"dry ingredients\" refers specifically to the dry components (flour and sugar), excluding salt which is often treated as a wet ingredient in these contexts. Given the explicit listing of \"salt\" alongside flour and sugar, the most logical interpretation for \"dry ingredients\" is just the flour and sugar.\n\nCalculation:\nFlour per muffin: 5\nSugar per muffin: 3\nTotal per muffin: 8\nTotal for 16 muffins: $8 \\times 16 = 128$\n\nAnswer: 128"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-670",
+   "passed": true,
+   "read": "4",
+   "text": "To find out how much candy each person has after pooling, we first need to calculate the total amount of candy they have combined.\n\n1.  **Calculate the total amount:**\n    *   Robert: 3 pounds\n    *   Cindy: 5 pounds\n    *   Aaron: 4 pounds\n    *   Total = $3 + 5 + 4 = 12$ pounds.\n\n2.  **Calculate the number of people:**\n    *   There are 3 people (Robert, Cindy, Aaron).\n\n3.  **Divide the total by the number of people:**\n    *   Each person gets $\\frac{12}{3} = 4$ pounds.\n\nAnswer: 4"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-674",
+   "passed": true,
+   "read": "12",
+   "text": "To solve this problem, we first need to ensure all units are consistent. The growth rate is given in inches per day, while the current height is in feet.\n\n1.  **Convert the current height to inches:**\n    Mrs. Jameson's bamboo grows to 30 inches a day.\n    Current height = 20 feet.\n    Since 1 foot = 12 inches:\n    $20 \\text{ feet} \\times 12 \\text{ inches/foot} = 240 \\text{ inches}$.\n\n2.  **Calculate the remaining height to reach the target:**\n    Target height = 600 inches.\n    Current height = 240 inches.\n    Remaining height needed = $600 - 240 = 360$ inches.\n\n3.  **Calculate the number of days required:**\n    Growth rate = 30 inches/day.\n    Days required = $\\frac{\\text{Remaining height}}{\\text{Growth rate}} = \\frac{360}{30} = 12$ days.\n\nAnswer: 12"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-687",
+   "passed": false,
+   "read": "cut at 512 tokens (2)",
+   "text": "Let the age of the younger twin be $T$ and the older twin be $O$.\nLet the age of the younger triplet be $Tr$ and the older triplet be $Tr + 7$.\n\nThe problem states that one twin is 7 years older than one triplet. This implies the difference between the twins is equal to the difference between the triplets.\nSo, $O - T = (Tr + 7) - Tr = 7$.\n\nWe are given that the combined ages are 44.\n$O + T = 44$.\n\nWe have a system of two equations:\n1) $O - T = 7$\n2) $O + T = 44$\n\nAdding the two equations:\n$(O - T) + (O + T) = 7 + 44$\n$2O = 51$\n$O = 25.5$\n\nSince ages must be whole numbers (as implied by \"7 years older\" in a standard riddle context, though mathematically 25.5 is the result), let's re-evaluate if there's a constraint I missed or if the problem implies a specific integer solution.\nWait, usually these riddles imply integer ages. Let's check the math again.\nIf $O = 25.5$, then $T = 44 - 25.5 = 18.5$.\nIs it possible the problem implies a different relationship? \"One twin is 7 years older than one triplet.\"\nCould it mean $O = Tr + 7$? Yes.\nCould it mean $O = T + 7$? Yes.\nThe logic holds: the difference between the twins is 7.\n$O = 25.5$ and $T = 18.5$.\n\nHowever, in standard riddles of this type, ages are often integers. Is there an error in my assumption?\nMaybe the \"one twin\" refers to a specific pair? No, \"one set of twins\" means two people. \"One set of triplets\" means three people.\nLet's assume the question allows non-integers or I made a mistake in the setup.\nActually, the setup is correct. The difference between the twins is exactly the difference between the triplets (which is 7).\nTherefore, the sum of the twins is $44$.\n$2 \\"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-706",
+   "passed": true,
+   "read": "9",
+   "text": "To find the total number of hours required, we first determine the rate at which the firefighters raise money.\n\n1.  **Calculate the hourly rate:**\n    They have raised $2100 in the first 3 hours.\n    Rate = $\\frac{\\text{Total Amount}}{\\text{Total Hours}} = \\frac{2100}{3} = 700$ dollars per hour.\n\n2.  **Calculate the remaining amount needed:**\n    Goal = $6300\n    Amount already raised = $2100\n    Remaining amount = $6300 - 2100 = 4200$ dollars.\n\n3.  **Calculate the hours needed for the remaining amount:**\n    Hours needed = $\\frac{\\text{Remaining Amount}}{\\text{Rate}} = \\frac{4200}{700} = 6$ hours.\n\n4.  **Calculate the total hours:**\n    Total hours = (Hours in first 3 hours) + (Hours needed for remaining amount)\n    Total hours = $3 + 6 = 9$ hours.\n\nAnswer: 9"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-709",
+   "passed": true,
+   "read": "3000",
+   "text": "To find the total amount of ice cream made in 48 hours, we first determine the production rate for each type of ice cream.\n\n1.  **Chocolate Ice Cream**:\n    *   Production rate: 100 quarts per 2 hours.\n    *   Rate per hour: $100 / 2 = 50$ quarts/hour.\n    *   Total production in 48 hours: $50 \\times 48 = 2,400$ quarts.\n\n2.  **Vanilla Ice Cream**:\n    *   Production rate: 50 quarts per 4 hours.\n    *   Rate per hour: $50 / 4 = 12.5$ quarts/hour.\n    *   Total production in 48 hours: $12.5 \\times 48 = 600$ quarts.\n\n3.  **Total Production**:\n    *   Sum of both types: $2,400 + 600 = 3,000$ quarts.\n\nAnswer: 3000"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-717",
+   "passed": true,
+   "read": "5",
+   "text": "To find the total cost, we first calculate the cost of the pencils and the erasers separately:\n- Cost of pencils: $6 \\times 0.50 = \\$3.00$\n- Cost of erasers: $8 \\times 0.25 = \\$2.00$\n\nNext, we sum these amounts to get the total expenditure:\n- Total cost: $\\$3.00 + \\$2.00 = \\$5.00$\n\nFinally, we subtract the total cost from the amount paid to find the change:\n- Change: $\\$10.00 - \\$5.00 = \\$5.00$\n\nAnswer: 5"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-730",
+   "passed": true,
+   "read": "8",
+   "text": "To find the total number of packs needed, we first calculate the total number of pieces of gum required for 30 days.\n\n1.  **Calculate total pieces needed**:\n    Parker chews 4 pieces per day.\n    $4 \\text{ pieces/day} \\times 30 \\text{ days} = 120 \\text{ pieces}$.\n\n2.  **Calculate packs required**:\n    A pack contains 15 pieces.\n    $120 \\text{ pieces} \\div 15 \\text{ pieces/pack} = 8 \\text{ packs}$.\n\nAnswer: 8"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-791",
+   "passed": true,
+   "read": "100",
+   "text": "To find the total number of people on the train, we start with the initial number and add/subtract the changes at each stop.\n\n1.  **Initial count**: 172 people.\n2.  **First stop**: 47 people get off (subtract 47) and 13 people get on (add 13).\n    *   Net change: $-47 + 13 = -34$.\n    *   Remaining count: $172 - 34 = 138$.\n3.  **Second stop**: 38 people get off (subtract 38).\n    *   Remaining count: $138 - 38 = 100$.\n\nThe total number of people on the train is 100.\n\nAnswer: 100"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-804",
+   "passed": true,
+   "read": "20",
+   "text": "To solve this problem, we need to calculate the distance each car travels and then find the difference between those distances.\n\n1.  **Calculate the distance traveled by the first car:**\n    *   Speed: 60 miles per hour\n    *   Time: 2 hours\n    *   Distance = Speed × Time = $60 \\times 2 = 120$ miles.\n\n2.  **Calculate the distance traveled by the second car:**\n    *   Speed: 70 miles per hour\n    *   Time: 2 hours\n    *   Distance = Speed × Time = $70 \\times 2 = 140$ miles.\n\n3.  **Calculate the separation distance:**\n    *   Separation = Distance of second car - Distance of first car\n    *   Separation = $140 - 120 = 20$ miles.\n\nAnswer: 20"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-806",
+   "passed": false,
+   "read": "102",
+   "text": "To find the overall pass rate, we need to calculate the total number of students who passed and divide it by the total number of students.\n\n**Step 1: Calculate the number of students passing in each grade.**\n*   **Third Graders:** 340 out of 500 passed.\n*   **Fourth Graders:** 40 out of 100 passed.\n*   **Fifth Graders:** The problem states the pass rate is twice that of the fourth graders.\n    *   Fourth grade pass rate = $40/100 = 0.4$ (or 40%).\n    *   Fifth grade pass rate = $2 \\times 0.4 = 0.8$ (or 80%).\n    *   Total fifth graders = 400.\n    *   Number of fifth graders passing = $400 \\times 0.8 = 320$.\n\n**Step 2: Calculate the total number of students passing.**\n*   Total passing = (Third graders passing) + (Fourth graders passing) + (Fifth graders passing)\n*   Total passing = $340 + 40 + 320$\n*   Total passing = $700 + 320 = 1020$.\n\n**Step 3: Calculate the total number of students.**\n*   Total students = (Third graders) + (Fourth graders) + (Fifth graders)\n*   Total students = $500 + 100 + 400 = 1000$.\n\n**Step 4: Calculate the overall pass rate.**\n*   Overall pass rate = (Total passing) / (Total students)\n*   Overall pass rate = $1020 / 1000 = 1.02$.\n\n**Step 5: Convert to percentage.**\n*   $1.02 \\times 100 = 102\\%$.\n\nAnswer: 102%"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-808",
+   "passed": false,
+   "read": "48",
+   "text": "To find the total amount of tea at the beginning, we first calculate the total amount consumed by the students and then add that to the remaining amount.\n\n1.  **Calculate the amount consumed by the 4 students:**\n    $4 \\text{ students} \\times 1.5 \\text{ quarts/student} = 6 \\text{ quarts}$.\n\n2.  **Calculate the amount consumed by the 16 students:**\n    $16 \\text{ students} \\times 2 \\text{ quarts/student} = 32 \\text{ quarts}$.\n\n3.  **Calculate the total amount consumed:**\n    $6 \\text{ quarts} + 32 \\text{ quarts} = 38 \\text{ quarts}$.\n\n4.  **Calculate the initial amount:**\n    The problem states there were 10 quarts left.\n    $\\text{Initial Amount} = \\text{Consumed} + \\text{Remaining}$\n    $\\text{Initial Amount} = 38 \\text{ quarts} + 10 \\text{ quarts} = 48 \\text{ quarts}$.\n\n48 gallons of tea were at the beginning of the party.\n\nAnswer: 48"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-822",
+   "passed": true,
+   "read": "1260",
+   "text": "To calculate John's total earnings, we first determine the earnings per day and then multiply by the number of days worked.\n\n1.  **Calculate earnings per day**:\n    *   Cycles per day: 30\n    *   Tasks per cycle: 5\n    *   Total tasks per day = $30 \\times 5 = 150$ tasks\n    *   Earnings per task: $1.20\n    *   Daily earnings = $150 \\times 1.20 = 180$\n\n2.  **Calculate total earnings for the week**:\n    *   Days worked: 7\n    *   Weekly earnings = $180 \\times 7 = 1,260$\n\nAnswer: 1260"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-824",
+   "passed": true,
+   "read": "52",
+   "text": "To find the total number of tins for each type of food, we first calculate the total number of packages for each:\n\n1.  **Cat Food**: Kimberly bought 8 packages. Since each package contains 11 tins:\n    $8 \\times 11 = 88$ tins.\n\n2.  **Dog Food**: Kimberly bought 6 packages. Since each package contains 6 tins:\n    $6 \\times 6 = 36$ tins.\n\n3.  **Difference**: Now, we subtract the total number of dog food tins from the total number of cat food tins:\n    $88 - 36 = 52$.\n\nAnswer: 52"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-840",
+   "passed": true,
+   "read": "16",
+   "text": "To find the total length of the glue sticks that are not used, we first need to determine the length of each remaining glue stick.\n\n1.  **Original Length**: The problem states that each glue stick is originally **12 millimeters** long.\n2.  **Remaining Lengths**:\n    *   Stick 1: $1/6$ of the original length.\n    *   Stick 2: $2/3$ of the original length.\n    *   Stick 3: $1/2$ of the original length.\n3.  **Calculation**: We sum the fractions to find the total amount remaining.\n    *   Total remaining = $\\frac{1}{6} + \\frac{2}{3} + \\frac{1}{2}$\n    *   To add these, we find a common denominator (which is 6):\n        *   $\\frac{1}{6} = \\frac{1}{6}$\n        *   $\\frac{2}{3} = \\frac{4}{6}$\n        *   $\\frac{1}{2} = \\frac{3}{6}$\n    *   Sum: $\\frac{1}{6} + \\frac{4}{6} + \\frac{3}{6} = \\frac{1 + 4 + 3}{6} = \\frac{8}{6}$\n    *   Simplify the fraction: $\\frac{8}{6} = \\frac{4}{3}$\n    *   Convert to decimal: $\\frac{4}{3} \\approx 1.3333...$\n\n4.  **Final Calculation**:\n    *   Total length = $\\frac{4}{3} \\times 12$\n    *   $4 \\times 4 = 16$\n\nThe total length of the glue sticks that are not used is 16 millimeters.\n\nAnswer: 16"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-845",
+   "passed": false,
+   "read": "20",
+   "text": "To find the total number of students good at math, we can use the principle of inclusion-exclusion.\n\nLet $M$ be the set of students good at math.\nLet $E$ be the set of students good at English.\n\nWe are given:\n1. The number of students good at math only is 5.\n2. The number of students good at English only is 8.\n3. The number of students good at both is the \"rest\".\n\nFirst, let's calculate the number of students good at both:\nTotal students = 20.\nStudents good at only math = 5.\nStudents good at only English = 8.\nStudents good at both = $20 - 5 - 8 = 7$.\n\nNow, we sum the groups to find the total number of students who are good at math:\n- Students good at math only: 5\n- Students good at both: 7\n- Students good at English only: 8\n\nTotal good at math = (Math only) + (Both) + (English only)\nTotal good at math = $5 + 7 + 8 = 20$.\n\nAnswer: 20"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-855",
+   "passed": false,
+   "read": "cut at 512 tokens (33)",
+   "text": "Let $x$ be your age.\n\n1.  **Your relationship to your brother:** You are three years younger than your brother, so your brother is $x + 3$.\n2.  **Your relationship to your sister:** You are two years older than your sister, so your sister is $x - 2$.\n3.  **Mom's age:** Your mom is one less than three times your brother's age.\n    *   Mom's age = $3(x + 3) - 1 = 3x + 9 - 1 = 3x + 8$.\n4.  **Total Age Equation:** The sum of all ages is 87.\n    *   $x$ (you) + $(x + 3)$ (brother) + $(x - 2)$ (sister) + $(3x + 8)$ (mom) = 87.\n    *   $5x + 9 = 87$.\n    *   $5x = 78$.\n    *   $x = 15.6$.\n\nSince age cannot be a fraction, let's re-read the problem statement carefully to ensure no misinterpretation of \"one less than three times\".\n\"one less than three times my brother's age\" usually means $3 \\times \\text{brother} - 1$.\nIf the result is 15.6, it implies a fractional age, which is impossible for a human. Let's check if \"one less than\" could mean something else, or if I made an arithmetic error.\n$5x = 78 \\rightarrow x = 15.6$.\nIs it possible the problem implies integer ages? If so, the problem might be flawed, or \"one less\" might mean \"one less than\" in a way that results in an integer? No, $3x+8$ is an integer if $x$ is an integer.\nLet's re-calculate:\n$15 + 3 = 18$\n$15 - 2 = 13$\n$3 \\times 18 - 1 = 53$\nSum: $15 + 18 + 13 + 53 = 100 + 13 = 113$. Wait.\n$15 + 18 = 33$. $33"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-857",
+   "passed": true,
+   "read": "14000",
+   "text": "### Step-by-Step Deduction\n\n1.  **Analyze the Initial State (Day 1):**\n    The problem states that on the first day, the amount of water passing through the river is $4000$ gallons.\n\n2.  **Analyze the Growth on Day 2:**\n    The problem states that after a day of heavy rain, the amount doubles.\n    Calculation: $4000 \\times 2 = 8000$ gallons.\n\n3.  **Analyze the Growth on Day 3:**\n    The problem states that on the third day, the volume increases by an additional $6000$ gallons.\n    Calculation: $8000 + 6000 = 14000$ gallons.\n\n4.  **Calculate the Total Amount:**\n    The question asks for the \"total amount of water passing through the river at that point\" on the third day.\n    Based on the calculation in step 3, the total amount is $14000$ gallons.\n\nAnswer: 14000"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-865",
+   "passed": true,
+   "read": "23",
+   "text": "Let $R$ be the number of red cars.\nThe problem states there are 12 red cars, so $R = 12$.\n\nThe number of green cars is 2 fewer than the red cars:\nGreen = $12 - 2 = 10$.\n\nThe number of blue cars is 3 times the number of green cars:\nBlue = $3 \\times 10 = 30$.\n\nLet $Y$ be the number of yellow cars.\nThe total number of cars is the sum of red, green, blue, and yellow cars:\nTotal = $R + G + B + Y$\n$75 = 12 + 10 + 30 + Y$\n$75 = 52 + Y$\n$Y = 75 - 52$\n$Y = 23$.\n\nAnswer: 23"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-880",
+   "passed": false,
+   "read": "38.5",
+   "text": "1.  **Calculate the cost of the original rope:**\n    Sarah has a 20-meter rope.\n    The price is $2 per meter.\n    Total cost = $2 \\times 20 = $40.\n\n2.  **Calculate the profit from selling the original rope:**\n    Sarah sells the rope for $2 per meter.\n    Profit = $40.\n\n3.  **Calculate the cost of the new rope:**\n    Sarah buys a new rope for $1.50 per meter.\n    She needs to buy a new rope, but the problem implies she is buying *a* new rope (singular) based on the phrasing \"buy a new rope\".\n    Cost of new rope = $1.50.\n\n4.  **Calculate the remaining money:**\n    Remaining money = Profit - Cost of new rope\n    Remaining money = $40 - $1.50 = $38.50.\n\nAnswer: 38.50"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-902",
+   "passed": true,
+   "read": "8",
+   "text": "To find the total amount William spent, we need to calculate the cost of the notebooks and the ballpen separately, then add them together.\n\n1.  **Cost of notebooks**: 5 notebooks × $1.50 = $7.50\n2.  **Cost of the ballpen**: 1 ballpen × $0.50 = $0.50\n3.  **Total cost**: $7.50 + $0.50 = $8.00\n\nAnswer: 8"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-928",
+   "passed": false,
+   "read": "59.6",
+   "text": "To find the average number of Junebugs Rita removes per day, we need to sum the total number of Junebugs removed over the five days (Monday through Friday) and divide by the number of days.\n\n1.  **Monday**: 39 Junebugs\n2.  **Tuesday**: Twice as many as Monday = $39 \\times 2 = 78$\n3.  **Wednesday**: Twice as many as Monday = $39 \\times 2 = 78$\n4.  **Thursday**: 48 Junebugs\n5.  **Friday**: 57 Junebugs\n\n**Total Sum**:\n$$39 + 78 + 78 + 48 + 57$$\n$$39 + 78 + 78 + 48 + 57 = 298$$\n\n**Number of Days**:\nThere are 5 days (Monday, Tuesday, Wednesday, Thursday, Friday).\n\n**Average Calculation**:\n$$\\text{Average} = \\frac{\\text{Total Sum}}{\\text{Number of Days}}$$\n$$\\text{Average} = \\frac{298}{5}$$\n$$\\text{Average} = 59.6$$\n\nAnswer: 59.6"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-930",
+   "passed": true,
+   "read": "14",
+   "text": "To find the number of bouncy balls, we need to subtract the count of the other toys from the total number of toys Sophie has.\n\n1.  **Identify the known quantities:**\n    *   Total number of toys = 62\n    *   Building blocks = 31\n    *   Stuffed animals = 8\n    *   Stacking rings = 9\n\n2.  **Calculate the number of bouncy balls:**\n    *   Formula: Total toys - (Blocks + Animals + Rings) = Bouncy balls\n    *   Calculation: $62 - (31 + 8 + 9)$\n    *   Sum of known toys: $31 + 8 + 9 = 48$\n    *   Remaining toys: $62 - 48 = 14$\n\nAnswer: 14"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-993",
+   "passed": false,
+   "read": "cut at 512 tokens (no number)",
+   "text": "To solve this problem, let's break down the information given for the first plane:\n\n1.  **Total Daily Flights**: The problem states the plane flies \"multiple times a day,\" but the specific ratio is defined by the split. Let $T$ be the total number of flights the plane makes in one day.\n2.  **Greece Flights**: The plane goes to Greece for three-quarters ($0.75$) of its flights.\n    $$ \\text{Flights to Greece} = 0.75 \\times T = \\frac{3}{4}T $$\n3.  **Remaining Flights**: The remaining flights are split equally between France and Germany.\n    $$ \\text{Remaining Flights} = T - \\text{Flights to Greece} = T - \\frac{3}{4}T = \\frac{1}{4}T $$\n    Since these are split equally:\n    $$ \\text{Flights to France} = \\frac{1}{4} \\times \\text{Remaining Flights} = \\frac{1}{4} \\times \\frac{1}{4}T = \\frac{1}{16}T $$\n\n4.  **The Second Plane**: The problem states the second plane flies exclusively to Poland.\n    $$ \\text{Flights to Poland} = 44 $$\n5.  **Relationship Between the Two Planes**: The second plane's trips amount to half the number of trips the first plane makes throughout each day.\n    $$ \\text{Flights to Poland} = \\frac{1}{2} \\times T $$\n    $$ 44 = \\frac{1}{2} \\times T $$\n\n6.  **Solving for $T$**:\n    $$ T = 44 \\times 2 = 88 $$\n\n7.  **Calculating Flights to France**:\n    Now substitute $T = 88$ back into the equation for flights to France:\n    $$ \\text{Flights to France} = \\frac{1}{16} \\times 88 $$\n    $$ \\text{Flights to France} = \\frac{88}{16} = 5.5 $$\n\nWait, the number of flights must be an integer. Let's re-read the problem carefully to ensure no misinterpretation.\n\n\"Each day, the first plane goes to Greece"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-999",
+   "passed": true,
+   "read": "25",
+   "text": "To solve this, we first need to determine the total number of slices required. Since there are 6 people (2 adults and 4 kids) and each adult gets twice as much as a kid, the ratio of adult slices to kid slices is 2:1.\n\nLet $x$ be the number of slices each kid gets. Then each adult gets $2x$ slices.\nTotal slices = (Number of kids $\\times$ slices per kid) + (Number of adults $\\times$ slices per adult)\nTotal slices = $(4 \\times x) + (2 \\times 2x) = 4x + 4x = 8x$.\n\nThe total number of slices is 8 times the number of slices a single kid gets.\nSince the total amount of watermelon is fixed, the size of a single kid's slice is $\\frac{1}{8}$ of the total watermelon.\n\nNow, let's calculate the size of a single adult's slice:\nAdult's slice size = $2x = 2 \\times \\frac{1}{8} = \\frac{1}{4}$ of the total watermelon.\n\nTo convert this fraction to a percentage:\n$\\frac{1}{4} \\times 100\\% = 25\\%$.\n\nAnswer: 25"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1005",
+   "passed": true,
+   "read": "1490",
+   "text": "**Step-by-step Calculation:**\n\n1.  **Total Population:** 50 porcupines.\n2.  **Female Porcupines:** The problem states there are 3/5 of the total population.\n    $$50 \\times \\frac{3}{5} = 30 \\text{ female porcupines}.$$\n3.  **Babies per Female:** Each female gives birth to 4 babies per month.\n4.  **Time Period:** The question asks for the population after **one year**.\n    $$1 \\text{ year} = 12 \\text{ months}.$$\n5.  **Total Babies Produced:**\n    $$30 \\text{ females} \\times 4 \\text{ babies/female/month} \\times 12 \\text{ months} = 1,440 \\text{ babies}.$$\n6.  **Newborn Survival (Assumption):** In standard population growth problems of this type without specific survival rates, it is assumed that all newborns survive to adulthood to join the population.\n    $$1,440 \\text{ newborns} \\rightarrow 1,440 \\text{ new porcupines}.$$\n7.  **Final Population:**\n    $$\\text{Existing Population} + \\text{Newborns} = 50 + 1,440 = 1,490.$$\n\nAnswer: 1490"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1050",
+   "passed": true,
+   "read": "655",
+   "text": "To find the remaining distance, we first calculate the total distance that Bernice has already driven. She drove 325 kilometers for 4 days, which means she has covered:\n$$325 \\times 4 = 1,300 \\text{ kilometers}$$\n\nNext, we subtract the distance she has already covered from the total distance to New York City:\n$$1,955 - 1,300 = 655 \\text{ kilometers}$$\n\nAnswer: 655"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1065",
+   "passed": true,
+   "read": "95",
+   "text": "To find the average score, we first need to calculate the total sum of John's scores across all 4 tests.\n\n1.  **Sum the scores**:\n    *   First 3 tests: $100 + 100 + 100 = 300$\n    *   4th test: $80$\n    *   Total sum: $300 + 80 = 380$\n\n2.  **Divide by the number of tests**:\n    *   Average = $\\frac{380}{4}$\n    *   Average = $95$\n\nAnswer: 95"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1079",
+   "passed": true,
+   "read": "10",
+   "text": "To find the percentage discount obtained by Mr. Rogers' friend from the original price, we need to compare the final selling price to the original price.\n\n1.  **Original Price**: Let the original price be $P$.\n2.  **Mr. Rogers' Purchase Price**: He bought it at 75% of the original price.\n    $$ \\text{Purchase Price} = 0.75P $$\n3.  **Friend's Selling Price**: He sold it at 120% of the price Mr. Rogers bought it.\n    $$ \\text{Selling Price} = 1.20 \\times (0.75P) $$\n    $$ \\text{Selling Price} = 0.90P $$\n\n4.  **Calculate the Discount**: The discount is the difference between the original price and the selling price.\n    $$ \\text{Discount} = P - 0.90P = 0.10P $$\n    This represents a 10% reduction from the original price.\n\nAnswer: 10"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1084",
+   "passed": true,
+   "read": "20",
+   "text": "Let $x$ be the amount of fence Sam gets.\nSince Harry gets 60 feet more than Sam, Harry gets $x + 60$.\nThe total length of the fence is 100 feet.\nThe equation is: $x + (x + 60) = 100$.\nSimplifying: $2x + 60 = 100$.\nSubtract 60 from both sides: $2x = 40$.\nDivide by 2: $x = 20$.\nSo, Sam gets 20 feet.\nThe amount left over for Sam is 20 feet.\n\nAnswer: 20"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1102",
+   "passed": true,
+   "read": "113",
+   "text": "**Step-by-step Calculation:**\n\n1.  **Original Balance:** $85.00\n2.  **Return of Item:** She returned an item costing $15.00. This reduces the balance.\n    *   $85.00 - $15.00 = $70.00\n3.  **New Purchase (Frying Pan):**\n    *   Original Price: $20.00\n    *   Discount: 20% off\n    *   Discount Amount: $20.00 \\times 0.20 = $4.00\n    *   Final Price: $20.00 - $4.00 = $16.00\n4.  **New Purchase (Towels):**\n    *   Original Price: $30.00\n    *   Discount: 10% off\n    *   Discount Amount: $30.00 \\times 0.10 = $3.00\n    *   Final Price: $30.00 - $3.00 = $27.00\n5.  **Total New Balance:**\n    *   $70.00 (remaining balance) + $16.00 (pan) + $27.00 (towels)\n    *   $70.00 + $16.00 = $86.00\n    *   $86.00 + $27.00 = $113.00\n\nAnswer: 113.00"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1108",
+   "passed": true,
+   "read": "38",
+   "text": "To find the total amount spent, we first add the cost of the pots and the soil:\n$19 + $26 = $45\n\nThen, we subtract the discount:\n$45 - $7 = $38\n\nAnswer: 38"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1113",
+   "passed": true,
+   "read": "-3",
+   "text": "To find the final temperature, we start with the initial temperature of 2°C.\n\n1.  **Dropping the temperature**: Subtract 8 from the initial value.\n    $2 - 8 = -6$\n    The temperature is now -6°C.\n\n2.  **Increasing the temperature**: Add 3 to the current value.\n    $-6 + 3 = -3$\n\nThe final temperature in the morning is -3 degrees Celsius.\n\nAnswer: -3"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1118",
+   "passed": true,
+   "read": "5",
+   "text": "To find the total number of female and male fishes Tate has, we first calculate the counts for each species based on the initial stock and the purchases.\n\n**Initial Stock:**\n*   **Male Guppies:** 4\n*   **Female Guppies:** 7\n*   **Male Goldfishes:** 3\n*   **Female Goldfishes:** 5\n\n**Purchases:**\n*   **Male Guppies:** 2\n*   **Female Guppies:** 1\n*   **Male Goldfishes:** 2\n*   **Female Goldfishes:** 3\n\n**Total Counts:**\n*   **Total Male Fishes:** $4 + 2 + 3 + 2 = 11$\n*   **Total Female Fishes:** $7 + 1 + 5 + 3 = 16$\n\n**Difference:**\n*   Difference = Total Female Fishes - Total Male Fishes\n*   Difference = $16 - 11 = 5$\n\nAnswer: 5"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1126",
+   "passed": true,
+   "read": "50",
+   "text": "To solve this problem, we first need to determine what fraction of the total distance Alfie flies.\n\n1.  **Calculate the distance Alfie flies:**\n    Alfie flies 400 kilometers per day.\n    The total distance around the earth is 40,000 kilometers.\n    Distance flown = $400 \\times \\text{number of days}$.\n\n2.  **Determine the target distance:**\n    The question asks for the time to fly a distance equal to **half** of the way around the earth.\n    Target distance = $\\frac{1}{2} \\times 40,000 = 20,000$ kilometers.\n\n3.  **Calculate the number of days required:**\n    Let $d$ be the number of days.\n    $400d = 20,000$\n    $d = \\frac{20,000}{400}$\n    $d = \\frac{200}{4}$\n    $d = 50$\n\nAlfie will take 50 days to fly half the way around the earth.\n\nAnswer: 50"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1148",
+   "passed": true,
+   "read": "9",
+   "text": "To find the number of eggs each child receives, we first need to determine the total number of eggs. The problem states that Chatty prepared three dozen eggs. Since one dozen equals 12 eggs, we calculate:\n$3 \\times 12 = 36$ eggs.\n\nNext, we divide the total number of eggs by the number of children, which is four:\n$36 \\div 4 = 9$.\n\nAnswer: 9"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1150",
+   "passed": true,
+   "read": "21",
+   "text": "To find the total number of roses Patricia has now, we need to add the roses she gave away and the roses she bought together.\n\n1.  **Start**: Patricia has 30 roses.\n2.  **Action**: She gives away 24 roses.\n    *   Remaining roses: $30 - 24 = 6$.\n3.  **Action**: She buys 15 more roses.\n    *   Total roses: $6 + 15 = 21$.\n\nAnswer: 21"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1155",
+   "passed": true,
+   "read": "13",
+   "text": "1.  **First song duration**: 5 minutes.\n2.  **Second song duration**: 60% longer than the first.\n    *   Calculation: $5 \\times 1.60 = 8$ minutes.\n3.  **Total duration**: Sum of both songs.\n    *   Calculation: $5 + 8 = 13$ minutes.\n\nAnswer: 13"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1161",
+   "passed": true,
+   "read": "170",
+   "text": "### Step-by-Step Deduction\n\n1.  **Initial Land Area**: Abraham owns 80 square meters.\n2.  **First Sale**: He sells half of the land.\n    *   Area sold: $80 \\times \\frac{1}{2} = 40$ square meters.\n    *   Value received: $50.\n    *   Remaining area: $80 - 40 = 40$ square meters.\n3.  **Second Sale**: He sells another 1/4 of his *remaining* land.\n    *   Area sold: $40 \\times \\frac{1}{4} = 10$ square meters.\n    *   Value received: $30.\n    *   Remaining area: $40 - 10 = 30$ square meters.\n4.  **Final Sale**: He sells the remaining land.\n    *   Area: 30 square meters.\n    *   Price per square meter: $3.\n    *   Total value: $30 \\times 3 = 90$.\n\n### Final Calculation\n\n*   **First Sale**: $50\n*   **Second Sale**: $30\n*   **Final Sale**: $90\n*   **Total Earnings**: $50 + 30 + 90 = 170$\n\nAnswer: 170"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1207",
+   "passed": true,
+   "read": "64",
+   "text": "To calculate Deandre's earnings, we need to sum the weights of the three tunas and then multiply the total weight by the cost per kilogram.\n\n1.  **Calculate the total weight of the tunas:**\n    *   First tuna: 56 kg\n    *   Second tuna: 46 kg\n    *   Last tuna: 26 kg\n    *   Total weight = $56 + 46 + 26 = 128$ kg\n\n2.  **Calculate the total earnings:**\n    *   Cost per kilogram = $0.50\n    *   Total earnings = $128 \\times 0.50 = 64$\n\nAnswer: 64"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1211",
+   "passed": true,
+   "read": "448",
+   "text": "To find the total amount of medicine for 8 doses, we first determine the amount per dose.\n\n1.  **Calculate the amount per dose:**\n    Saanvi combines 14 mL of the first medicine with 3 times that amount of the second medicine.\n    Amount of second medicine = $3 \\times 14 \\text{ mL} = 42 \\text{ mL}$.\n    Total medicine per dose = $14 \\text{ mL} + 42 \\text{ mL} = 56 \\text{ mL}$.\n\n2.  **Calculate the total for 8 doses:**\n    Total medicine = $56 \\text{ mL/dose} \\times 8 \\text{ doses}$.\n    $56 \\times 8 = 448$.\n\nAnswer: 448"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1233",
+   "passed": true,
+   "read": "81",
+   "text": "**Step-by-step Solution:**\n\n1.  **Initial Amount:** Walter starts with 60 apples.\n2.  **First Consumption:** He eats $2/5$ of the apples.\n    *   Calculation: $60 \\times \\frac{2}{5} = 24$ apples.\n    *   Remaining apples: $60 - 24 = 36$ apples.\n3.  **Second Distribution:** He gives his sister $25\\%$ of the remaining apples.\n    *   Calculation: $36 \\times 0.25 = 9$ apples.\n    *   Remaining apples: $36 - 9 = 27$ apples.\n4.  **Final Sale:** He sells the remaining 27 apples at $\\$3$ each.\n    *   Calculation: $27 \\times 3 = 81$.\n\nWalter received $\\$81$.\n\nAnswer: 81"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1238",
+   "passed": false,
+   "read": "468",
+   "text": "First, calculate the cost of the cheddar cheese: $3.00.\nNext, calculate the cost of the gruyere cheese: $3.00 × 2 = $6.00.\nThen, find the total cost per week for the cheese: $3.00 + $6.00 = $9.00.\nFinally, multiply the weekly cost by the frequency of eating (once a week) to get the annual cost: $9.00 × 52 weeks = $468.00.\n\nAnswer: 468"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1243",
+   "passed": true,
+   "read": "50",
+   "text": "To find the cost per stick, we first need to determine the total cost of the bag after the discount.\n\n1.  **Calculate the discounted price per bag**:\n    The original price is $18.00.\n    The discount is $3.00.\n    New price = $18.00 - $3.00 = $15.00.\n\n2.  **Calculate the cost per stick**:\n    There are 30 sticks in the bag.\n    Cost per stick = Total discounted price / Number of sticks\n    Cost per stick = $15.00 / 30 = $0.50.\n\n3.  **Convert to cents**:\n    $0.50 is equal to 50 cents.\n\nAnswer: 50"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1246",
+   "passed": true,
+   "read": "3360",
+   "text": "To calculate the total number of points, we first determine the number of games played in each year. Since she joined four years ago and plays 40 games every year, the total number of games played over the four years is:\n\n$$4 \\text{ years} \\times 40 \\text{ games/year} = 160 \\text{ games}$$\n\nNext, we multiply the total number of games by the points scored per game:\n\n$$160 \\text{ games} \\times 21 \\text{ points/game} = 3,360 \\text{ points}$$\n\nAnswer: 3360"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1284",
+   "passed": true,
+   "read": "25",
+   "text": "### Step-by-step Deduction\n\n1.  **Initial State**: The truck reaches the end of the first street with **5** children.\n2.  **Second Street**: The problem states that \"each child is joined by another child.\"\n    *   Calculation: $5 \\times 1 = 5$ children.\n    *   Total children: $5 + 5 = 10$.\n3.  **Third Street**: The problem states that \"each child in the existing group is joined by another 2 children.\"\n    *   Calculation: $10 \\times 2 = 20$ children.\n    *   Total children: $10 + 20 = 30$.\n4.  **The Original Group**: The problem states, \"The original 5 children then give up and leave the group.\"\n    *   Remaining children: $30 - 5 = 25$.\n\n### Final Calculation\nThe number of children following the truck is 25.\n\nAnswer: 25"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1303",
+   "passed": false,
+   "read": "0",
+   "text": "To solve this, we first calculate the total number of holes Nate needs to fill.\nNate digs 6 holes per day for 14 days:\n$6 \\times 14 = 84$ holes.\n\nNext, we calculate how many holes are filled by the dog while Nate is away.\nThe dog digs 6 holes every night for 14 days:\n$6 \\times 14 = 84$ holes.\n\nNow, we determine how many holes remain after Nate finishes digging.\nTotal holes dug = 84.\nHoles filled by dog = 84.\nRemaining holes = $84 - 84 = 0$.\n\nSince there are no holes left to fill, Nate does not need to start filling them in again. The process is complete immediately.\n\nAnswer: 0"
+  },
+  {
+   "category": "gsm8k",
+   "id": "gsm8k-1315",
+   "passed": true,
+   "read": "5",
+   "text": "To solve this, we first determine the rate of work for each person.\nAna takes 3 minutes to peel one orange, so her rate is $\\frac{1}{3}$ oranges per minute.\nJane takes 4 minutes to peel one orange, so her rate is $\\frac{1}{4}$ oranges per minute.\n\nNext, we calculate how many oranges each person can peel in an hour (60 minutes).\nAna's total output: $60 \\times \\frac{1}{3} = 20$ oranges.\nJane's total output: $60 \\times \\frac{1}{4} = 15$ oranges.\n\nFinally, we find the difference between their outputs:\n$20 - 15 = 5$ oranges.\n\nAnswer: 5"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-50",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-161",
+   "passed": true,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-163",
+   "passed": true,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-294",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-502",
+   "passed": true,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-593",
+   "passed": true,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-600",
+   "passed": false,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-631",
+   "passed": true,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-802",
+   "passed": true,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-1768",
+   "passed": true,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-1839",
+   "passed": true,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-1848",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-1949",
+   "passed": true,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-2171",
+   "passed": false,
+   "read": "B",
+   "text": "B"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-2287",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-2312",
+   "passed": true,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-2348",
+   "passed": true,
+   "read": "B",
+   "text": "B"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-2363",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-2583",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-3041",
+   "passed": true,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-3179",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-3295",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-3652",
+   "passed": true,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-3720",
+   "passed": true,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-3736",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-3858",
+   "passed": true,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-4076",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-4876",
+   "passed": true,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-5186",
+   "passed": true,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-5393",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-5638",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-5765",
+   "passed": true,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-6138",
+   "passed": true,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-6194",
+   "passed": true,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-6498",
+   "passed": true,
+   "read": "B",
+   "text": "B"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-6558",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-6560",
+   "passed": true,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-6643",
+   "passed": false,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-6760",
+   "passed": true,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-6764",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-6818",
+   "passed": true,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-7345",
+   "passed": true,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-7440",
+   "passed": false,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-7449",
+   "passed": true,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-7739",
+   "passed": false,
+   "read": "B",
+   "text": "B"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-7825",
+   "passed": false,
+   "read": "B",
+   "text": "B"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-7946",
+   "passed": true,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-8248",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-8271",
+   "passed": true,
+   "read": "D",
+   "text": "D."
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-8479",
+   "passed": true,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-8500",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-8622",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-8637",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-8678",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-8984",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-9098",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-9137",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-9142",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-9224",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-9300",
+   "passed": true,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-9346",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-9360",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-9388",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-9436",
+   "passed": false,
+   "read": "B",
+   "text": "B"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-9639",
+   "passed": true,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-9861",
+   "passed": false,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-9874",
+   "passed": false,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-10159",
+   "passed": true,
+   "read": "B",
+   "text": "B"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-10172",
+   "passed": true,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-10514",
+   "passed": true,
+   "read": "B",
+   "text": "B"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-10558",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-10921",
+   "passed": true,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-10949",
+   "passed": false,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-11181",
+   "passed": false,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-11309",
+   "passed": false,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-11323",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-11468",
+   "passed": false,
+   "read": "B",
+   "text": "B"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-11525",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-11657",
+   "passed": true,
+   "read": "B",
+   "text": "B"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-11765",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-11789",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-11907",
+   "passed": true,
+   "read": "B",
+   "text": "B"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-11909",
+   "passed": false,
+   "read": "B",
+   "text": "B"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-11942",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-12113",
+   "passed": false,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-12191",
+   "passed": false,
+   "read": "A",
+   "text": "A."
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-12215",
+   "passed": false,
+   "read": "A",
+   "text": "A."
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-12385",
+   "passed": true,
+   "read": "A",
+   "text": "A."
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-12459",
+   "passed": true,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-12505",
+   "passed": true,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-12511",
+   "passed": false,
+   "read": "B",
+   "text": "B"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-12655",
+   "passed": true,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-12758",
+   "passed": true,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-12793",
+   "passed": false,
+   "read": "C",
+   "text": "C"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-12923",
+   "passed": false,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-13001",
+   "passed": false,
+   "read": "B",
+   "text": "B"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-13161",
+   "passed": true,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-13349",
+   "passed": false,
+   "read": "A",
+   "text": "A"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-13568",
+   "passed": true,
+   "read": "B",
+   "text": "B"
+  },
+  {
+   "category": "mmlu",
+   "id": "mmlu-14025",
+   "passed": true,
+   "read": "D",
+   "text": "D"
+  },
+  {
+   "category": "instructions",
+   "id": "if-words-50",
+   "passed": true,
+   "read": "all checks",
+   "text": "A solitary lighthouse pierces the dark sea, its beam cutting through the fog like a silver needle. Waves crash against the stone, yet the light remains steady, guiding ships through the endless night."
+  },
+  {
+   "category": "instructions",
+   "id": "if-words-120",
+   "passed": true,
+   "read": "all checks",
+   "text": "The sky appears blue primarily due to a phenomenon called Rayleigh scattering, which occurs when sunlight interacts with the Earth's atmosphere. Sunlight is composed of all visible colors, which correspond to different wavelengths. Violet light has the shortest wavelength and scatters the most, while red light has the longest wavelength and scatters the least. Although violet light scatters more than blue light, the human eye is much more sensitive to blue light than to violet light. Consequently, when sunlight enters our atmosphere, the shorter blue wavelengths are scattered in all directions by gas molecules like nitrogen and oxygen. This scattered blue light fills the sky above our heads, creating the characteristic blue hue we observe. Additionally, the sun itself emits a spectrum of colors, but as it travels through the atmosphere, the blue component is filtered out and redirected, leaving the sky to appear blue during the day."
+  },
+  {
+   "category": "instructions",
+   "id": "if-json-city",
+   "passed": true,
+   "read": "all checks",
+   "text": "{\n  \"city\": \"Tokyo\",\n  \"country\": \"Japan\",\n  \"population\": 14118757\n}"
+  },
+  {
+   "category": "instructions",
+   "id": "if-json-list",
+   "passed": true,
+   "read": "all checks",
+   "text": "```json\n{\n  \"colors\": [\"red\", \"blue\", \"green\"]\n}\n```"
+  },
+  {
+   "category": "instructions",
+   "id": "if-no-comma",
+   "passed": true,
+   "read": "all checks",
+   "text": "Autumn brings crisp air and golden leaves that dance in the falling wind.\nThe cooling temperatures signal the end of summer and the beginning of winter."
+  },
+  {
+   "category": "instructions",
+   "id": "if-lowercase",
+   "passed": true,
+   "read": "all checks",
+   "text": "rivers flow endlessly through the earth's landscape, carving paths that connect distant lands and nourish countless ecosystems."
+  },
+  {
+   "category": "instructions",
+   "id": "if-uppercase",
+   "passed": true,
+   "read": "all checks",
+   "text": "SAFETY FIRST. ALWAYS."
+  },
+  {
+   "category": "instructions",
+   "id": "if-ends-with",
+   "passed": true,
+   "read": "all checks",
+   "text": "Hi there,\n\nJust wanted to let you know that we had a productive meeting this afternoon to discuss the upcoming project timeline. I'll send over the minutes and any action items by tomorrow morning.\n\nSee you then."
+  },
+  {
+   "category": "instructions",
+   "id": "if-starts-with",
+   "passed": true,
+   "read": "all checks",
+   "text": "Yes"
+  },
+  {
+   "category": "instructions",
+   "id": "if-bullets-4",
+   "passed": true,
+   "read": "all checks",
+   "text": "- Turn off lights and electronics when not in use\n- Unplug devices to save power when they are turned off\n- Use LED bulbs and energy-efficient appliances\n- Wash clothes in cold water and air dry them"
+  },
+  {
+   "category": "instructions",
+   "id": "if-bullets-3",
+   "passed": true,
+   "read": "all checks",
+   "text": "- Expands your cognitive flexibility and problem-solving abilities.\n- Opens access to new cultural perspectives and global communication.\n- Enhances career prospects and professional networking opportunities."
+  },
+  {
+   "category": "instructions",
+   "id": "if-paragraphs-2",
+   "passed": true,
+   "read": "all checks",
+   "text": "The sea is a vast, eternal force that stretches endlessly to the horizon, where the sky and ocean meet in a shimmering line of light. It is a living, breathing entity that constantly shifts its moods, ranging from the gentle lap of gentle waves to the roaring fury of storms that tear through the coastline. From the quiet, crystal-clear depths where sunlight filters through the water to the chaotic, frothy crests that crash against the shore, the sea offers a symphony of sound and a kaleidoscope of colors that change with the seasons and the time of day.\n\nBeyond its physical beauty, the sea holds a profound spiritual weight, acting as a mirror for the human soul and a source of life-giving energy. It washes away the dust of the land, offering a cleansing balm for weary travelers and a sanctuary for those who seek peace amidst the chaos of the world. Whether one is a sailor navigating the treacherous waters or a child playing in the shallow surf, the sea remains a constant, unyielding presence that reminds us of our place within the grand, rhythmic cycle of nature."
+  },
+  {
+   "category": "instructions",
+   "id": "if-keyword-3",
+   "passed": true,
+   "read": "all checks",
+   "text": "The morning mist lifts to reveal a lush **green** canopy of leaves that filters the sunlight into a dappled pattern on the forest floor. As the seasons shift, the **green** of the foliage deepens into a rich, emerald hue, while a vibrant **green** path invites hikers to wander through the wildflowers. This timeless **green** is not just a color but a living breath that connects every leaf to the earth below."
+  },
+  {
+   "category": "instructions",
+   "id": "if-include",
+   "passed": true,
+   "read": "all checks",
+   "text": "A curious cat perched on a bicycle rides a lantern through the night."
+  },
+  {
+   "category": "instructions",
+   "id": "if-exclude",
+   "passed": true,
+   "read": "all checks",
+   "text": "A vast expanse of shimmering water stretches endlessly toward a distant horizon, where gentle waves lap against a hidden shore. Above, the sky unfolds in a brilliant tapestry of azure hues, while the air hums with the soft, rhythmic breathing of the ocean."
+  },
+  {
+   "category": "instructions",
+   "id": "if-one-word",
+   "passed": true,
+   "read": "all checks",
+   "text": "Au"
+  },
+  {
+   "category": "instructions",
+   "id": "if-number-only",
+   "passed": true,
+   "read": "all checks",
+   "text": "366"
+  },
+  {
+   "category": "instructions",
+   "id": "if-french",
+   "passed": true,
+   "read": "all checks",
+   "text": "Boire de l'eau est essentiel pour maintenir un bon fonctionnement du corps et des organes."
+  },
+  {
+   "category": "instructions",
+   "id": "if-title",
+   "passed": true,
+   "read": "all checks",
+   "text": "<<The Quiet Fall>>\n\nIt falls in sheets, a silver sheet,\nTo wash the dust from every leaf.\nThe sky above turns deep and blue,\nAnd breaks the heavy, gray clouds.\n\nIt sings a low, soft hum,\nA gentle, rhythmic drum,\nAs it descends upon the ground,\nTo make the world a little hum."
+  },
+  {
+   "category": "instructions",
+   "id": "if-quote",
+   "passed": true,
+   "read": "all checks",
+   "text": "\"A library is a place where knowledge is preserved, organized, and made accessible to all.\""
+  },
+  {
+   "category": "long_context",
+   "id": "lc-room",
+   "passed": true,
+   "read": "31",
+   "text": "31"
+  },
+  {
+   "category": "long_context",
+   "id": "lc-budget",
+   "passed": true,
+   "read": "17",
+   "text": "17"
+  },
+  {
+   "category": "long_context",
+   "id": "lc-year",
+   "passed": true,
+   "read": "1852",
+   "text": "1852"
+  },
+  {
+   "category": "long_context",
+   "id": "lc-wells",
+   "passed": true,
+   "read": "4",
+   "text": "4"
+  },
+  {
+   "category": "long_context",
+   "id": "lc-limit",
+   "passed": true,
+   "read": "37",
+   "text": "37"
+  },
+  {
+   "category": "long_context",
+   "id": "lc-staff",
+   "passed": true,
+   "read": "29",
+   "text": "29"
+  },
+  {
+   "category": "long_context",
+   "id": "lc-days",
+   "passed": false,
+   "read": "14",
+   "text": "14"
+  },
+  {
+   "category": "long_context",
+   "id": "lc-houses",
+   "passed": true,
+   "read": "1450",
+   "text": "1450"
+  }
+ ],
+ "identity": "served from the Hugging Face cache snapshot of this revision; hf download resolved Hub main to 93760be4f1f69842a46bc13dbdc0f19e291392a3 on 29 Nov 2026"
+}
