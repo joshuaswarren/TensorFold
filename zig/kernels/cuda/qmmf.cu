@@ -82,10 +82,10 @@ struct ManyPart {
 struct ManyParts { ManyPart p[4]; int count; };
 static_assert(sizeof(ManyPart) == 40 && sizeof(ManyParts) == 168, "grouped launch ABI");
 
-template <int BM, bool CLUSTER>
+template <int BM, bool CLUSTER, int STAGES = 4>
 __device__ __forceinline__ void qmmf_many_body(const __nv_bfloat16* x, ManyParts parts,
                                                int M, int K, int SK, int ldx, int group) {
-    constexpr int MODE = FP4, BN = 64, WM = 1, WN = 4, STAGES = 4;
+    constexpr int MODE = FP4, BN = 64, WM = 1, WN = 4;
     constexpr bool F32 = false, FUSE = false;
     int local_tile = int(blockIdx.x);
     const ManyPart* selected = nullptr;
@@ -156,6 +156,19 @@ TF_QMMF_MANY_AHEAD_S(tf_qmmf_many32c_a, 32, true, 12)
 TF_QMMF_MANY_AHEAD_S(tf_qmmf_many64_a, 64, false, 8)
 TF_QMMF_MANY_AHEAD_S(tf_qmmf_many64c_a, 64, true, 8)
 #undef TF_QMMF_MANY_AHEAD_S
+
+#define TF_QMMF_MANY_S3(NAME, BM, CLUSTER) \
+extern "C" __global__ void __launch_bounds__(128) NAME( \
+        const __nv_bfloat16* x, ManyParts parts, int M, int K, int SK, int ldx, int group) { \
+    qmmf_many_body<BM, CLUSTER, 3>(x, parts, M, K, SK, ldx, group); \
+}
+TF_QMMF_MANY_S3(tf_qmmf_many16_s3, 16, false)
+TF_QMMF_MANY_S3(tf_qmmf_many16c_s3, 16, true)
+TF_QMMF_MANY_S3(tf_qmmf_many32_s3, 32, false)
+TF_QMMF_MANY_S3(tf_qmmf_many32c_s3, 32, true)
+TF_QMMF_MANY_S3(tf_qmmf_many64_s3, 64, false)
+TF_QMMF_MANY_S3(tf_qmmf_many64c_s3, 64, true)
+#undef TF_QMMF_MANY_S3
 
 // The shared down has one K slice; only the output address changes from the existing BF16-weight product.
 #define TF_SHARED_DOWN(NAME, BM, BN) \

@@ -89,6 +89,7 @@ const stock_rules = [_]Rule{
     .{ .name = "TF_QMMF_HALF_BELOW", .scope = .cuda, .kind = .size, .forms = "a whole nonnegative native-size block count (0 disables half tiles)" },
     .{ .name = "TF_QMMF_HALF_BN", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 adds FP4, FP8 and FP8G half tiles below two blocks an SM; default 0)" },
     .{ .name = "TF_QMMF_AHEAD", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 stages every K group of a slice before compute for grouped FP4 decode launches of at most 11 groups a slice; default 0)" },
+    .{ .name = "TF_QMMF_S3", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 runs grouped FP4 decode launches on a three-stage pipeline for higher occupancy; default 0)" },
     .{ .name = "TF_DENSE_ROWS_COLS", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 selects the column-batched dense_rows variants when the fatbin carries them; default 0)" },
     .{ .name = "TF_HY4_MEM_FLOOR_GIB", .scope = .cuda, .kind = .size, .forms = "whole GiB of MemAvailable below which the Hy4-flash CUDA loader stops (default 10)" },
     // Qwen 3.5 CUDA and HIP settings, read through this table:

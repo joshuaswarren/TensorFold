@@ -30,7 +30,7 @@ pub fn sharedBytes(mode: Mode, bm: u32) u32 {
     return sharedStages(mode, bm, 4);
 }
 
-fn sharedStages(mode: Mode, bm: u32, stages: u32) u32 {
+pub fn sharedStages(mode: Mode, bm: u32, stages: u32) u32 {
     const w: u32 = switch (mode) {
         .fp4 => bn * group / 2,
         .fp8, .mxfp8, .fp8g => bn * group,
@@ -144,6 +144,10 @@ fn aheadOn() bool {
     return @import("sys").environment.read(bool, "TF_QMMF_AHEAD", false) catch false;
 }
 
+fn s3On() bool {
+    return @import("sys").environment.read(bool, "TF_QMMF_S3", false) catch false;
+}
+
 pub fn halfModeIndex(mode: Mode) ?usize {
     return switch (mode) {
         .mxfp8 => 0,
@@ -212,6 +216,8 @@ pub const Lane = struct {
     many: [6]Function = undefined,
     ahead: [6]Function = undefined,
     ahead_on: bool = false,
+    s3: [6]Function = undefined,
+    s3_on: bool = false,
     prompt: ?[2][2]Function = null, // Out, then plain / fused; loadPrompt() fills it on sm_12x
     prompt_k32: ?[2]Function = null, // Out; unsplit BF16 prompt calls, loadPrompt() fills it on sm_12x
     prompt_sms: usize = 0, // the device's SMs: the tile runs when its blocks fill more than half of them
@@ -258,6 +264,11 @@ pub const Lane = struct {
             try l.ahead[i].allowDynamicShared(@min(aheadShared(.fp4, row_tiles[i / 2]), 101376));
         }
         l.ahead_on = aheadOn();
+        inline for (@import("qmmf_many.zig").s3_symbols, 0..) |name, i| {
+            l.s3[i] = try mod.function(name);
+            try l.s3[i].allowDynamicShared(sharedStages(.fp4, row_tiles[i / 2], 3));
+        }
+        l.s3_on = s3On();
         l.half_below = try halfBelow();
         try @import("qmmf_half.zig").apply(&l, d);
         return l;
