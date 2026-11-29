@@ -49,7 +49,7 @@ const Options = struct {
             .version = b.option([]const u8, "version", "Release version, exactly MAJOR.MINOR.PATCH"),
             .nvcc = b.option([]const u8, "nvcc", "nvcc (or a wrapper) that builds the kernel images"),
             .prebuilt = b.option([]const u8, "fatbins", "absolute directory of prebuilt <name>.fatbin files, each checked for its one SASS profile"),
-            .native_fp_decode = b.option(bool, "native-fp-decode", "PTX ISA 9.2's hardware FP4/FP8 pair decode in the kernels that carry the path (needs sm_120a; off builds the software decode)"),
+            .native_fp_decode = b.option(bool, "native-fp-decode", "PTX ISA 9.2's hardware FP4/FP8 pair decode in the kernels that carry the path (needs sm_120a; off builds the software decode)") orelse false,
             .other = null,
         };
         o.other = undeclared(b); // last: it declares only what the lines above did not
