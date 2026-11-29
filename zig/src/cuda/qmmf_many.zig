@@ -71,7 +71,7 @@ pub fn matmulMany(l: q.Lane, s: Stream, x: u64, ldx: usize, rows: usize, parts: 
     const tile: usize = if (bm == 16) 0 else if (bm == 32) 1 else 2;
     const idx = tile * 2 + @intFromBool(p.cluster);
     const per = (w.k / q.group) / p.sk;
-    const ahead = l.ahead_on and per <= q.ahead_max_per;
+    const ahead = l.ahead_on and per < q.aheadStages(p.bm);
     try launch.launch(if (ahead) l.ahead[idx] else l.many[idx], .{
         .grid = .{ .x = @intCast(total), .z = p.sk },
         .block = .{ .x = 128 },

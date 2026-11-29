@@ -42,12 +42,14 @@ fn sharedStages(mode: Mode, bm: u32, stages: u32) u32 {
     return @max(stages * stage, partials);
 }
 
-/// The all-ahead decode tile stages every group of its slice: 12 slots cover 11 groups.
-pub const ahead_stages = 12;
-pub const ahead_max_per = ahead_stages - 1;
+/// The all-ahead decode tile stages every group of its slice: 12 slots cover 11 groups;
+/// the 64-row tile keeps 8 under the 101376-byte sm_120 opt-in cap.
+pub fn aheadStages(bm: u32) u32 {
+    return if (bm == 64) 8 else 12;
+}
 
 pub fn aheadShared(mode: Mode, bm: u32) u32 {
-    return sharedStages(mode, bm, ahead_stages);
+    return sharedStages(mode, bm, aheadStages(bm));
 }
 
 /// K slices for an (n, k) weight, from the shape alone so a row's bits never depend on the row count (qmm.split_k).
@@ -253,7 +255,7 @@ pub const Lane = struct {
         }
         inline for (@import("qmmf_many.zig").ahead_symbols, 0..) |name, i| {
             l.ahead[i] = try mod.function(name);
-            try l.ahead[i].allowDynamicShared(aheadShared(.fp4, row_tiles[i / 2]));
+            try l.ahead[i].allowDynamicShared(@min(aheadShared(.fp4, row_tiles[i / 2]), 101376));
         }
         l.ahead_on = aheadOn();
         l.half_below = try halfBelow();

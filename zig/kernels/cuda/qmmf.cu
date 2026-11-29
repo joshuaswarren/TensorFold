@@ -144,18 +144,18 @@ __device__ __forceinline__ void qmmf_many_ahead_body(const __nv_bfloat16* x, Man
 #undef TF_QMMF_GROUPED
 }
 
-#define TF_QMMF_MANY_AHEAD(NAME, BM, CLUSTER) \
+#define TF_QMMF_MANY_AHEAD_S(NAME, BM, CLUSTER, STAGES) \
 extern "C" __global__ void __launch_bounds__(128) NAME( \
         const __nv_bfloat16* x, ManyParts parts, int M, int K, int SK, int ldx, int group) { \
-    qmmf_many_ahead_body<BM, CLUSTER, 12>(x, parts, M, K, SK, ldx, group); \
+    qmmf_many_ahead_body<BM, CLUSTER, STAGES>(x, parts, M, K, SK, ldx, group); \
 }
-TF_QMMF_MANY_AHEAD(tf_qmmf_many16_a, 16, false)
-TF_QMMF_MANY_AHEAD(tf_qmmf_many16c_a, 16, true)
-TF_QMMF_MANY_AHEAD(tf_qmmf_many32_a, 32, false)
-TF_QMMF_MANY_AHEAD(tf_qmmf_many32c_a, 32, true)
-TF_QMMF_MANY_AHEAD(tf_qmmf_many64_a, 64, false)
-TF_QMMF_MANY_AHEAD(tf_qmmf_many64c_a, 64, true)
-#undef TF_QMMF_MANY_AHEAD
+TF_QMMF_MANY_AHEAD_S(tf_qmmf_many16_a, 16, false, 12)
+TF_QMMF_MANY_AHEAD_S(tf_qmmf_many16c_a, 16, true, 12)
+TF_QMMF_MANY_AHEAD_S(tf_qmmf_many32_a, 32, false, 12)
+TF_QMMF_MANY_AHEAD_S(tf_qmmf_many32c_a, 32, true, 12)
+TF_QMMF_MANY_AHEAD_S(tf_qmmf_many64_a, 64, false, 8)
+TF_QMMF_MANY_AHEAD_S(tf_qmmf_many64c_a, 64, true, 8)
+#undef TF_QMMF_MANY_AHEAD_S
 
 // The shared down has one K slice; only the output address changes from the existing BF16-weight product.
 #define TF_SHARED_DOWN(NAME, BM, BN) \
