@@ -224,12 +224,19 @@ pub const Cache = struct {
         f.a.free(f.active);
     }
 
-    // Active rows match f64 RoPE; inactive poison rows preserve uploaded bits.
+    // Planted prefix rows keep their uploaded bits exactly; written rows match f64 RoPE; poison rows persist.
     pub fn checkKeys(f: Cache, bits: []const u16) !Report {
         var r: Report = .{};
+        const row_len: usize = @intCast(head_dim);
+        const cap: usize = @intCast(f.case.capacity);
         for (f.active, 0..) |is_active, i| {
             if (!is_active) {
                 if (bits[i] != f.want_key_bits[i]) return error.PoisonRowTouched;
+                continue;
+            }
+            const pos = (i / row_len) % cap;
+            if (pos < f.case.base) {
+                if (bits[i] != f.want_key_bits[i]) return error.PrefixRowTouched;
                 continue;
             }
             const w = f.want_keys[i];
