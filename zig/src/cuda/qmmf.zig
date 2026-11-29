@@ -58,7 +58,20 @@ pub fn splitK(n: usize, k: usize) u32 {
     const groups = k / group;
     var sk: usize = 1;
     while (sk < 8 and tiles * sk < 192 and groups % (sk * 2) == 0 and groups / (sk * 2) >= 8) sk *= 2;
+    if (skOverride() > 0) {
+        var want: usize = @min(skOverride(), 16);
+        while (want > 1 and (groups % want != 0 or groups / want < 4)) want /= 2;
+        if (want >= 1 and groups % want == 0) sk = want;
+    }
     return @intCast(sk);
+}
+
+var sk_env: ?u32 = null;
+fn skOverride() u32 {
+    if (sk_env) |v| return v;
+    const v = @import("sys").environment.read(u32, "TF_QMMF_SK", 0) catch 0;
+    sk_env = v;
+    return v;
 }
 
 /// The row tile: 16 or 32 rows, else 64-row tiles side by side (qmm.bucket).

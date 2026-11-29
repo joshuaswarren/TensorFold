@@ -91,6 +91,7 @@ const stock_rules = [_]Rule{
     .{ .name = "TF_QMMF_AHEAD", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 stages every K group of a slice before compute for grouped FP4 decode launches of at most 11 groups a slice; default 0)" },
     .{ .name = "TF_QMMF_S3", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 runs grouped FP4 decode launches on a three-stage pipeline for higher occupancy; default 0)" },
     .{ .name = "TF_QMMF_PDL", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 enables programmatic dependent launches on the FP4 decode kernels so their CTAs start as the predecessor drains; default 0)" },
+    .{ .name = "TF_QMMF_SK", .scope = .cuda, .kind = .u32, .min = 0, .max = 16, .forms = "0 or a power of two to 16 (overrides the FP4 decode split-K slice count; 16 forces the non-cluster reduce path; default 0 = shape rule)" },
     .{ .name = "TF_DENSE_ROWS_COLS", .scope = .cuda, .kind = .flag, .forms = "0 or 1 (1 selects the column-batched dense_rows variants when the fatbin carries them; default 0)" },
     .{ .name = "TF_HY4_MEM_FLOOR_GIB", .scope = .cuda, .kind = .size, .forms = "whole GiB of MemAvailable below which the Hy4-flash CUDA loader stops (default 10)" },
     // Qwen 3.5 CUDA and HIP settings, read through this table:
