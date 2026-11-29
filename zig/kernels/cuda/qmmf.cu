@@ -118,6 +118,45 @@ TF_QMMF_MANY(tf_qmmf_many64, 64, false)
 TF_QMMF_MANY(tf_qmmf_many64c, 64, true)
 #undef TF_QMMF_MANY
 
+// All-ahead decode variant: every group of the slice is staged before compute, one wait, same FMA order.
+template <int BM, bool CLUSTER, int STAGES>
+__device__ __forceinline__ void qmmf_many_ahead_body(const __nv_bfloat16* x, ManyParts parts,
+                                                   int M, int K, int SK, int ldx, int group) {
+    constexpr int MODE = FP4, BN = 64, WM = 1, WN = 4;
+    constexpr bool F32 = false, FUSE = false;
+    int local_tile = int(blockIdx.x);
+    const ManyPart* selected = nullptr;
+    for (int i = 0; i < parts.count && i < 4; ++i) {
+        if (local_tile < parts.p[i].tiles) { selected = &parts.p[i]; break; }
+        local_tile -= parts.p[i].tiles;
+    }
+    if (selected == nullptr) return;
+    const unsigned char* w = selected->codes;
+    const uint8_t* bs = selected->scales;
+    void* out = selected->out;
+    float* part = nullptr;
+    const float scale = selected->scale;
+    const int N = selected->n, npad = selected->npad;
+#define TF_QMMF_GROUPED
+#define TF_QMMF_AHEAD
+#include "qmmf_body.cuh"
+#undef TF_QMMF_AHEAD
+#undef TF_QMMF_GROUPED
+}
+
+#define TF_QMMF_MANY_AHEAD(NAME, BM, CLUSTER) \
+extern "C" __global__ void __launch_bounds__(128) NAME( \
+        const __nv_bfloat16* x, ManyParts parts, int M, int K, int SK, int ldx, int group) { \
+    qmmf_many_ahead_body<BM, CLUSTER, 12>(x, parts, M, K, SK, ldx, group); \
+}
+TF_QMMF_MANY_AHEAD(tf_qmmf_many16_a, 16, false)
+TF_QMMF_MANY_AHEAD(tf_qmmf_many16c_a, 16, true)
+TF_QMMF_MANY_AHEAD(tf_qmmf_many32_a, 32, false)
+TF_QMMF_MANY_AHEAD(tf_qmmf_many32c_a, 32, true)
+TF_QMMF_MANY_AHEAD(tf_qmmf_many64_a, 64, false)
+TF_QMMF_MANY_AHEAD(tf_qmmf_many64c_a, 64, true)
+#undef TF_QMMF_MANY_AHEAD
+
 // The shared down has one K slice; only the output address changes from the existing BF16-weight product.
 #define TF_SHARED_DOWN(NAME, BM, BN) \
 extern "C" __global__ void __launch_bounds__(128) NAME( \

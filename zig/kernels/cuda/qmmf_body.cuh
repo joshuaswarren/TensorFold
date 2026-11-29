@@ -122,6 +122,16 @@
         for (int j = 0; j < T::NT; ++j)
 #pragma unroll
             for (int e = 0; e < 4; ++e) acc[i][j][e] = 0.0f;
+#ifdef TF_QMMF_AHEAD
+    // every group of this slice goes to its stage now; one wait covers all of them
+#pragma unroll
+    for (int s = 0; s < STAGES - 1; ++s) {
+        if (s < per) load(s, g0 + s);
+        commit();
+    }
+    wait<0>();
+    __syncthreads();
+#else
 #ifdef TF_QMMF_WFIRST
     // weights stream in while the kernel before ends; its outputs (the input rows) only after the wait
 #pragma unroll
@@ -140,6 +150,7 @@
         commit();
     }
 #endif
+#endif
     for (int it = 0; it < per; ++it) {
         if constexpr (FUSE) {
             if (it > 0 && it % slice_groups == 0) {
@@ -154,6 +165,7 @@
                         }
             }
         }
+#ifndef TF_QMMF_AHEAD
         wait<STAGES - 2>();
 #if __CUDA_ARCH__ >= 1200 && !defined(TF_QMMF_STRIDED)
         if constexpr (T::BARRIERS > 0) {
@@ -166,6 +178,7 @@
         const int next = it + STAGES - 1;
         if (next < per) load(next % STAGES, g0 + next);
         commit();
+#endif
         const unsigned char* p = stage(it % STAGES);
         const unsigned char* pw = p + T::X;
         const uint8_t* ps = p + T::X + T::W;

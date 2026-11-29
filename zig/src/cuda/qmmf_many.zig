@@ -7,6 +7,7 @@ pub const Many = struct { w: q.Weight, out: u64 };
 pub const Part = extern struct { codes: u64, scales: u64, out: u64, scale: f32, n: i32, npad: i32, tiles: i32 };
 pub const Parts = extern struct { p: [4]Part, count: i32 };
 pub const symbols = [6][:0]const u8{ "tf_qmmf_many16", "tf_qmmf_many16c", "tf_qmmf_many32", "tf_qmmf_many32c", "tf_qmmf_many64", "tf_qmmf_many64c" };
+pub const ahead_symbols = [6][:0]const u8{ "tf_qmmf_many16_a", "tf_qmmf_many16c_a", "tf_qmmf_many32_a", "tf_qmmf_many32c_a", "tf_qmmf_many64_a", "tf_qmmf_many64c_a" };
 comptime {
     std.debug.assert(@sizeOf(Part) == 40 and @sizeOf(Parts) == 168);
 }
@@ -68,10 +69,13 @@ pub fn matmulMany(l: q.Lane, s: Stream, x: u64, ldx: usize, rows: usize, parts: 
     args.add(descriptors);
     for ([_]usize{ rows, w.k, p.sk, if (rows == 1) w.k else ldx, band }) |v| args.add(@as(i32, @intCast(v)));
     const tile: usize = if (bm == 16) 0 else if (bm == 32) 1 else 2;
-    try launch.launch(l.many[tile * 2 + @intFromBool(p.cluster)], .{
+    const idx = tile * 2 + @intFromBool(p.cluster);
+    const per = (w.k / q.group) / p.sk;
+    const ahead = l.ahead_on and per <= q.ahead_max_per;
+    try launch.launch(if (ahead) l.ahead[idx] else l.many[idx], .{
         .grid = .{ .x = @intCast(total), .z = p.sk },
         .block = .{ .x = 128 },
-        .shared = q.sharedBytes(.fp4, p.bm),
+        .shared = if (ahead) q.aheadShared(.fp4, p.bm) else q.sharedBytes(.fp4, p.bm),
         .cluster = if (p.cluster) .{ .x = 1, .y = 1, .z = p.sk } else null,
     }, s, &args);
 }

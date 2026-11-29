@@ -27,6 +27,10 @@ fn modeIndex(mode: Mode) usize {
 
 /// The dynamic shared bytes of a BM-row tile (qmmf.cu Tile<MODE, BM, 64, 1, 4, 4>::SMEM).
 pub fn sharedBytes(mode: Mode, bm: u32) u32 {
+    return sharedStages(mode, bm, 4);
+}
+
+fn sharedStages(mode: Mode, bm: u32, stages: u32) u32 {
     const w: u32 = switch (mode) {
         .fp4 => bn * group / 2,
         .fp8, .mxfp8, .fp8g => bn * group,
@@ -35,7 +39,15 @@ pub fn sharedBytes(mode: Mode, bm: u32) u32 {
     const s: u32 = if (mode == .fp4 or mode == .fp8g) bn * 4 else if (mode == .mxfp8) bn * 2 else 0;
     const stage = (bm * group * 2 + w + s + 127) / 128 * 128;
     const partials = (bm / 16) * 2 * 4 * threads * 4;
-    return @max(4 * stage, partials);
+    return @max(stages * stage, partials);
+}
+
+/// The all-ahead decode tile stages every group of its slice: 12 slots cover 11 groups.
+pub const ahead_stages = 12;
+pub const ahead_max_per = ahead_stages - 1;
+
+pub fn aheadShared(mode: Mode, bm: u32) u32 {
+    return sharedStages(mode, bm, ahead_stages);
 }
 
 /// K slices for an (n, k) weight, from the shape alone so a row's bits never depend on the row count (qmm.split_k).
@@ -126,6 +138,10 @@ fn halfBelow() !usize {
     return @import("sys").environment.read(usize, "TF_QMMF_HALF_BELOW", half_below_default);
 }
 
+fn aheadOn() bool {
+    return @import("sys").environment.read(bool, "TF_QMMF_AHEAD", false) catch false;
+}
+
 pub fn halfModeIndex(mode: Mode) ?usize {
     return switch (mode) {
         .mxfp8 => 0,
@@ -192,6 +208,8 @@ pub const Lane = struct {
     fuse_split_n: usize = 0,
     fuse_s: [2][2][2]Function = undefined, // by halfModeIndex, Out, row tile 16 then 32: the fused form at decode rows
     many: [6]Function = undefined,
+    ahead: [6]Function = undefined,
+    ahead_on: bool = false,
     prompt: ?[2][2]Function = null, // Out, then plain / fused; loadPrompt() fills it on sm_12x
     prompt_k32: ?[2]Function = null, // Out; unsplit BF16 prompt calls, loadPrompt() fills it on sm_12x
     prompt_sms: usize = 0, // the device's SMs: the tile runs when its blocks fill more than half of them
@@ -233,6 +251,11 @@ pub const Lane = struct {
             l.many[i] = try mod.function(name);
             try l.many[i].allowDynamicShared(sharedBytes(.fp4, row_tiles[i / 2]));
         }
+        inline for (@import("qmmf_many.zig").ahead_symbols, 0..) |name, i| {
+            l.ahead[i] = try mod.function(name);
+            try l.ahead[i].allowDynamicShared(aheadShared(.fp4, row_tiles[i / 2]));
+        }
+        l.ahead_on = aheadOn();
         l.half_below = try halfBelow();
         try @import("qmmf_half.zig").apply(&l, d);
         return l;
