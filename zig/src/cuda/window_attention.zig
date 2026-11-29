@@ -75,7 +75,7 @@ pub const WindowAttention = struct {
     wide_fns: [rows_smem.len]Wide,
 
     /// window_rows.cu's kernels at one head dim: decode partials and merge, prompt rows (bf16 P, then P32).
-    pub const Wide = struct { part: Function, merge: Function, prompt: [2]Function, paged: ?Paged = null };
+    pub const Wide = struct { part: Function, merge: Function, prompt: [2]Function, paged: ?Paged = null, fuse: ?Function = null };
 
     /// The kernels over paged caches: decode partials, their merge, prompt rows (P as bf16, then P32; null: none).
     pub const Paged = struct { part: Function, merge: Function, prompt: [2]?Function = .{ null, null } };
@@ -99,6 +99,7 @@ pub const WindowAttention = struct {
             f.* = .{ .part = try rows.function(std.fmt.comptimePrint("tf_wrows_part_{d}", .{dim})), .merge = try rows.function(std.fmt.comptimePrint("tf_wrows_merge_{d}", .{dim})), .prompt = .{ try rows.function(std.fmt.comptimePrint("tf_wrows_prompt_{d}", .{dim})), try rows.function(std.fmt.comptimePrint("tf_wrows_prompt_{d}_p32", .{dim})) } };
             for (f.prompt) |pf| try pf.allowDynamicShared(smem);
             if (dim == 512) try f.part.allowDynamicShared(staged_smem);
+            if (dim == 256) f.fuse = try rows.function("tf_wrows_fuse_256");
         }
         return .{ .mod = mod, .part_fn = try mod.function("tf_window_part"), .merge_fn = try mod.function("tf_window_merge"), .tc_fn = tc: {
             const f = try mod.function("tf_window_decode_tc");
@@ -152,7 +153,7 @@ pub const WindowAttention = struct {
     pub fn scratchBytes(w: Window, rows: usize) usize {
         if (wide(w.d)) {
             const parts = rows * w.hk * chunks(w) * (w.h / w.hk);
-            return parts * w.d * 4 + 2 * parts * 4;
+            return parts * w.d * 4 + 2 * parts * 4 + if (fuse()) rows * w.hk * 4 else 0;
         }
         if (w.d == 128) return 16; // the tensor-core form keeps its partials in shared memory
         const parts = rows * w.hk * tiles(w) * (w.h / w.hk);
@@ -198,6 +199,16 @@ pub const WindowAttention = struct {
         try launch_.launch(g.merge_fn, .{ .grid = .{ .x = @intCast(n), .y = @intCast(w.hk), .z = 1 }, .block = .{ .x = 256 } }, s, &b);
     }
 
+    fn fuse() bool {
+        const S = struct {
+            var v: ?bool = null;
+        };
+        if (S.v) |x| return x;
+        const x = @import("sys").environment.read(bool, "TF_WROWS_FUSE", false) catch false;
+        S.v = x;
+        return x;
+    }
+
     /// Wide decode rows by `f` (wideFns, or the contract's controls): chunk partials (scratchBytes), their merge.
     pub fn decodeWith(f: *const Wide, s: Stream, q: u64, kc: u64, vc: u64, out: u64, pos: u64, slot: ?u64, w: Window, scratch: u64, n: usize) !void {
         if (!wideShape(w) or w.ring == 0 or w.ring > std.math.maxInt(i32) or !pagedShape(w)) return error.WindowShape;
@@ -216,6 +227,15 @@ pub const WindowAttention = struct {
         a.add(@as(i64, @intCast(w.ring)));
         a.add(w.scale);
         if (w.pg) |p| addPages(&a, p, true);
+        if (fuse() and w.d == 256 and pf == null) blk: {
+            const fx = f.fuse orelse break :blk;
+            const done = pl + parts * 4;
+            try s.d.check(s.d.api.cuMemsetD32Async(done, 0, n * w.hk, s.handle), "cuMemsetD32Async");
+            a.add(out);
+            a.add(done);
+            try launch_.launch(fx, .{ .grid = .{ .x = @intCast(n), .y = @intCast(w.hk), .z = @intCast(t) }, .block = .{ .x = 256 } }, s, &a);
+            return;
+        }
         const pairs = if (w.d == 512) (w.h / w.hk + 3) / 4 else 1; // head dim 512: a block 4 query heads
         try launch_.launch(if (pf) |x| x.part else f.part, .{ .grid = .{ .x = @intCast(n), .y = @intCast(w.hk * pairs), .z = @intCast(t) }, .block = .{ .x = 256 }, .shared = if (w.d == 512) staged_smem else 0 }, s, &a);
         var b: launch_.Args = .{};

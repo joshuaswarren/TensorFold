@@ -256,15 +256,15 @@ __device__ __forceinline__ void part(const __nv_bfloat16* __restrict__ q, const 
 template <int D> __device__ __noinline__ void merge_pg_odd(const __nv_bfloat16*, const __nv_bfloat16*, const __nv_bfloat16*, const int*, const int*, int, int, int, float, Pg, __nv_bfloat16*, int64_t, int, int);
 // out = sum_c a_c o_c / sum_c a_c l_c, a_c = expf(m_c - M), chunks in order; NaN or inf: the head again in float64.
 template <int D, int FAULT, bool PG = false>
-__device__ __forceinline__ void merge(const float* __restrict__ po, const float* __restrict__ pm,
+__device__ __forceinline__ void merge_impl(const float* __restrict__ po, const float* __restrict__ pm,
                                       const float* __restrict__ pl, __nv_bfloat16* __restrict__ out, int h, int hk,
                                       int chunks, const __nv_bfloat16* __restrict__ q,
                                       const __nv_bfloat16* __restrict__ kc, const __nv_bfloat16* __restrict__ vc,
                                       const int* __restrict__ pos, const int* __restrict__ slot, int win,
-                                      long long ring, float scale, Pg pg = Pg{}) {
+                                      long long ring, float scale, int zb, Pg pg = Pg{}) {
     const int64_t r = blockIdx.x;
     const int kh = blockIdx.y, G = h / hk;
-    const int o = blockIdx.z * NT + threadIdx.x; // NT divides D: the block's outputs are one head's
+    const int o = zb * NT + threadIdx.x; // NT divides D: the block's outputs are one head's
     const int hd = o / D, e = o % D;
     const int64_t part0 = (r * hk + kh) * chunks;
     float m = -INFINITY;
@@ -289,10 +289,21 @@ __device__ __forceinline__ void merge(const float* __restrict__ po, const float*
             const __nv_bfloat16* c = which == 0 ? kc : vc;
             return c + ((base + key % ring) * hk + kh) * D;
         };
-        const int c0 = blockIdx.z * NT % D;
+        const int c0 = zb * NT % D;
         slow_head<D>(q + (r * h + kh * G + hd) * D, kv, win > 0 ? max(p - win + 1, 0) : 0, p, (double)scale, oh, c0,
                      c0 + NT);
     }
+}
+
+// the merge kernel's own slice: z is the block index (identical math, one slice a launch block).
+template <int D, int FAULT, bool PG = false>
+__device__ __forceinline__ void merge(const float* __restrict__ po, const float* __restrict__ pm,
+                                      const float* __restrict__ pl, __nv_bfloat16* __restrict__ out, int h, int hk,
+                                      int chunks, const __nv_bfloat16* __restrict__ q,
+                                      const __nv_bfloat16* __restrict__ kc, const __nv_bfloat16* __restrict__ vc,
+                                      const int* __restrict__ pos, const int* __restrict__ slot, int win,
+                                      long long ring, float scale, Pg pg = Pg{}) {
+    merge_impl<D, FAULT, PG>(po, pm, pl, out, h, hk, chunks, q, kc, vc, pos, slot, win, ring, scale, blockIdx.z, pg);
 }
 
 namespace prompt {

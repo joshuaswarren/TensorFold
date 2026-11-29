@@ -21,6 +21,27 @@ extern "C" __global__ void __launch_bounds__(NT) tf_wrows_merge_256(const float*
     merge<256, NONE>(po, pm, pl, out, h, hk, chunks, q, kc, vc, pos, slot, win, ring, scale);
 }
 
+// TF_WROWS_FUSE: the part kernel, then the last block of each (row, key head) group re-runs the
+// merge's output slices in the same order — the pair in one launch. `done` is an n*hk zeroed int buffer.
+extern "C" __global__ void __launch_bounds__(NT) tf_wrows_fuse_256(const __nv_bfloat16* q,
+                                                                    const __nv_bfloat16* kc,
+                                                                    const __nv_bfloat16* vc, const int* pos,
+                                                                    const int* slot, float* po, float* pm,
+                                                                    float* pl, int h, int hk, int win,
+                                                                    long long ring, float scale,
+                                                                    __nv_bfloat16* out, unsigned int* done) {
+    part<256, NONE>(q, kc, vc, pos, slot, po, pm, pl, h, hk, win, ring, scale);
+    __shared__ int ticket;
+    __threadfence();
+    __syncthreads();
+    if (threadIdx.x == 0) ticket = atomicAdd(&done[blockIdx.x * (unsigned)hk + blockIdx.y], 1u);
+    __syncthreads();
+    if (ticket != (int)gridDim.z - 1) return;
+    const int zb_max = (h / hk) * 256 / NT;
+    for (int zb = 0; zb < zb_max; ++zb)
+        merge_impl<256, NONE>(po, pm, pl, out, h, hk, gridDim.z, q, kc, vc, pos, slot, win, ring, scale, zb);
+}
+
 extern "C" __global__ void __launch_bounds__(NT, 1) tf_wrows_prompt_256(const __nv_bfloat16* q,
                                                                         const __nv_bfloat16* kc,
                                                                         const __nv_bfloat16* vc, __nv_bfloat16* out,
