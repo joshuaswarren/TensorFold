@@ -157,6 +157,45 @@ TF_QMMF_MANY_AHEAD_S(tf_qmmf_many64_a, 64, false, 8)
 TF_QMMF_MANY_AHEAD_S(tf_qmmf_many64c_a, 64, true, 8)
 #undef TF_QMMF_MANY_AHEAD_S
 
+template <int BM, bool CLUSTER>
+__device__ __forceinline__ void qmmf_many_pdl_body(const __nv_bfloat16* x, ManyParts parts,
+                                                 int M, int K, int SK, int ldx, int group) {
+    constexpr int MODE = FP4, BN = 64, WM = 1, WN = 4, STAGES = 4;
+    constexpr bool F32 = false, FUSE = false;
+    int local_tile = int(blockIdx.x);
+    const ManyPart* selected = nullptr;
+    for (int i = 0; i < parts.count && i < 4; ++i) {
+        if (local_tile < parts.p[i].tiles) { selected = &parts.p[i]; break; }
+        local_tile -= parts.p[i].tiles;
+    }
+    if (selected == nullptr) return;
+    const unsigned char* w = selected->codes;
+    const uint8_t* bs = selected->scales;
+    void* out = selected->out;
+    float* part = nullptr;
+    const float scale = selected->scale;
+    const int N = selected->n, npad = selected->npad;
+#define TF_QMMF_GROUPED
+#define TF_QMMF_WFIRST
+#include "qmmf_body.cuh"
+#undef TF_QMMF_WFIRST
+#undef TF_QMMF_GROUPED
+}
+
+#define TF_QMMF_MANY_PDL(NAME, BM, CLUSTER) \
+extern "C" __global__ void __launch_bounds__(128) NAME( \
+        const __nv_bfloat16* x, ManyParts parts, int M, int K, int SK, int ldx, int group) { \
+    qmm_frag::grid_launch(); \
+    qmmf_many_pdl_body<BM, CLUSTER>(x, parts, M, K, SK, ldx, group); \
+}
+TF_QMMF_MANY_PDL(tf_qmmf_many16_p, 16, false)
+TF_QMMF_MANY_PDL(tf_qmmf_many16c_p, 16, true)
+TF_QMMF_MANY_PDL(tf_qmmf_many32_p, 32, false)
+TF_QMMF_MANY_PDL(tf_qmmf_many32c_p, 32, true)
+TF_QMMF_MANY_PDL(tf_qmmf_many64_p, 64, false)
+TF_QMMF_MANY_PDL(tf_qmmf_many64c_p, 64, true)
+#undef TF_QMMF_MANY_PDL
+
 #define TF_QMMF_MANY_S3(NAME, BM, CLUSTER) \
 extern "C" __global__ void __launch_bounds__(128) NAME( \
         const __nv_bfloat16* x, ManyParts parts, int M, int K, int SK, int ldx, int group) { \

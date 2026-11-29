@@ -148,6 +148,10 @@ fn s3On() bool {
     return @import("sys").environment.read(bool, "TF_QMMF_S3", false) catch false;
 }
 
+fn pdlOn() bool {
+    return @import("sys").environment.read(bool, "TF_QMMF_PDL", false) catch false;
+}
+
 pub fn halfModeIndex(mode: Mode) ?usize {
     return switch (mode) {
         .mxfp8 => 0,
@@ -218,6 +222,7 @@ pub const Lane = struct {
     ahead_on: bool = false,
     s3: [6]Function = undefined,
     s3_on: bool = false,
+    pdl_many: [6]Function = undefined,
     prompt: ?[2][2]Function = null, // Out, then plain / fused; loadPrompt() fills it on sm_12x
     prompt_k32: ?[2]Function = null, // Out; unsplit BF16 prompt calls, loadPrompt() fills it on sm_12x
     prompt_sms: usize = 0, // the device's SMs: the tile runs when its blocks fill more than half of them
@@ -269,6 +274,11 @@ pub const Lane = struct {
             try l.s3[i].allowDynamicShared(sharedStages(.fp4, row_tiles[i / 2], 3));
         }
         l.s3_on = s3On();
+        inline for (@import("qmmf_many.zig").pdl_symbols, 0..) |name, i| {
+            l.pdl_many[i] = try mod.function(name);
+            try l.pdl_many[i].allowDynamicShared(sharedBytes(.fp4, row_tiles[i / 2]));
+        }
+        l.pdl = capability_major >= 9 and pdlOn();
         l.half_below = try halfBelow();
         try @import("qmmf_half.zig").apply(&l, d);
         return l;

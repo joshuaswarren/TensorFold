@@ -9,6 +9,7 @@ pub const Parts = extern struct { p: [4]Part, count: i32 };
 pub const symbols = [6][:0]const u8{ "tf_qmmf_many16", "tf_qmmf_many16c", "tf_qmmf_many32", "tf_qmmf_many32c", "tf_qmmf_many64", "tf_qmmf_many64c" };
 pub const ahead_symbols = [6][:0]const u8{ "tf_qmmf_many16_a", "tf_qmmf_many16c_a", "tf_qmmf_many32_a", "tf_qmmf_many32c_a", "tf_qmmf_many64_a", "tf_qmmf_many64c_a" };
 pub const s3_symbols = [6][:0]const u8{ "tf_qmmf_many16_s3", "tf_qmmf_many16c_s3", "tf_qmmf_many32_s3", "tf_qmmf_many32c_s3", "tf_qmmf_many64_s3", "tf_qmmf_many64c_s3" };
+pub const pdl_symbols = [6][:0]const u8{ "tf_qmmf_many16_p", "tf_qmmf_many16c_p", "tf_qmmf_many32_p", "tf_qmmf_many32c_p", "tf_qmmf_many64_p", "tf_qmmf_many64c_p" };
 comptime {
     std.debug.assert(@sizeOf(Part) == 40 and @sizeOf(Parts) == 168);
 }
@@ -74,11 +75,12 @@ pub fn matmulMany(l: q.Lane, s: Stream, x: u64, ldx: usize, rows: usize, parts: 
     const per = (w.k / q.group) / p.sk;
     const ahead = l.ahead_on and per < q.aheadStages(p.bm);
     const s3 = !ahead and l.s3_on;
-    try launch.launch(if (ahead) l.ahead[idx] else if (s3) l.s3[idx] else l.many[idx], .{
+    try launch.launch(if (ahead) l.ahead[idx] else if (s3) l.s3[idx] else if (l.pdl) l.pdl_many[idx] else l.many[idx], .{
         .grid = .{ .x = @intCast(total), .z = p.sk },
         .block = .{ .x = 128 },
         .shared = if (ahead) q.aheadShared(.fp4, p.bm) else if (s3) q.sharedStages(.fp4, p.bm, 3) else q.sharedBytes(.fp4, p.bm),
         .cluster = if (p.cluster) .{ .x = 1, .y = 1, .z = p.sk } else null,
+        .pdl = l.pdl,
     }, s, &args);
 }
 
