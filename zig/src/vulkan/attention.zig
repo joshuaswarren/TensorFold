@@ -133,7 +133,7 @@ pub const Attention = struct {
         const f32io = out.kind == .f32;
         if (q.kind != (if (f32io) tensor.Kind.f32 else tensor.Kind.bf16) or out.kind != q.kind) return error.Invalid;
         const pipe = if (f32io) &a.rope_f32 else &a.rope_bf16;
-        try pipe.bind(&.{ q.bind(), out.bind(), a.offsetBinding() });
+        try pipe.bind(cmds, &.{ q.bind(), out.bind(), a.offsetBinding() });
         try a.ropeRun(pipe, cmds, plan, queryStrides(), 0, if (f32io) plan.elements else plan.words, timeout_ns);
     }
 
@@ -151,7 +151,7 @@ pub const Attention = struct {
         const wide = knorm.kind == .f32;
         // K: passthrough tail copies d >= 64; rotation covers d < 64; f32 in rounds to bf16 on the cache store.
         const rope = if (wide) &a.rope_f32_kcache else &a.rope_bf16;
-        try rope.bind(&.{ knorm.bind(), cache_keys.bind(), a.offsetBinding() });
+        try rope.bind(cmds, &.{ knorm.bind(), cache_keys.bind(), a.offsetBinding() });
         try a.ropeRun(rope, cmds, plan, .{
             .in_head = head_dim,
             .in_time = kv_heads * head_dim,
@@ -161,7 +161,7 @@ pub const Attention = struct {
         // V: copy_general, dims 3; bf16 is a bit-exact uint16 transport, f32 rounds to bf16 on landing.
         const copy = try vCopyPlan(rows, capacity, v.elements);
         const vpipe = if (wide) &a.ops.copy_f32_bf16 else &a.ops.copy_u16;
-        try vpipe.bind(&.{ v.bind(), a.ops.dummyBinding(), cache_values.bind(), a.ops.dummyBinding() });
+        try vpipe.bind(cmds, &.{ v.bind(), a.ops.dummyBinding(), cache_values.bind(), a.ops.dummyBinding() });
         var p: params.Params = .{
             .count = copy.elements,
             .dims = 3,
@@ -180,7 +180,7 @@ pub const Attention = struct {
         if (cache_keys.kind != .bf16 or cache_values.kind != .bf16) return error.Invalid;
         if (y.overlaps(queries) or y.overlaps(cache_keys) or y.overlaps(cache_values)) return error.Aliased;
         const pipe = if (queries.kind == .f32) &a.sdpa_f32q else &a.sdpa_bf16;
-        try pipe.bind(&.{ queries.bind(), cache_keys.bind(), cache_values.bind(), y.bind() });
+        try pipe.bind(cmds, &.{ queries.bind(), cache_keys.bind(), cache_values.bind(), y.bind() });
         var p: params.Params = .{
             .matrix_m = @intCast(query_heads), // repeats = 8/2 = 4
             .matrix_n = @intCast(kv_heads),
@@ -225,7 +225,7 @@ pub const Attention = struct {
         if ((out.kind != .bf16 and out.kind != .f32) or ctx.kind != out.kind or qraw.kind != out.kind) return error.Invalid;
         if (out.overlaps(ctx) or out.overlaps(qraw)) return error.Aliased;
         const pipe = if (wide) &a.gate_f32 else &a.gate_bf16;
-        try pipe.bind(&.{ ctx.bind(), qraw.bind(), out.bind() });
+        try pipe.bind(cmds, &.{ ctx.bind(), qraw.bind(), out.bind() });
         const words = if (wide) plan.elements else plan.words;
         const p: GateParams = .{ .words = words };
         try pipe.run(cmds, std.mem.asBytes(&p), try groups(words, pipe.local[0], a.dev.properties.limits.maxComputeWorkGroupCount[0]), timeout_ns);

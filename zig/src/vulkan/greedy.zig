@@ -124,9 +124,11 @@ pub const Greedy = struct {
     // One draw resets, scans, reduces, combines, then fences readback; wrap in commands.orExit for Timeout/InFlight.
     pub fn select(g: *Greedy, cmds: *Commands, staging: Buffer, logits: View, timeout_ns: u64) Error!u32 {
         if (logits.kind != .bf16 or logits.elements != g.plan.count) return error.Invalid;
-        try g.finite_logits.bind(&.{ logits.bind(), .{ .buffer = &g.results, .len = 8 } });
-        try g.chunk.bind(&.{ logits.bind(), .{ .buffer = &g.partials, .len = g.partials.len } });
-        try g.combine.bind(&.{ .{ .buffer = &g.partials, .len = g.partials.len }, .{ .buffer = &g.results, .len = g.results.len } });
+        try stagingFits(g.dev, g.results, staging); // a bad or short staging refuses before any dispatch
+
+        try g.finite_logits.bind(cmds, &.{ logits.bind(), .{ .buffer = &g.results, .len = 8 } });
+        try g.chunk.bind(cmds, &.{ logits.bind(), .{ .buffer = &g.partials, .len = g.partials.len } });
+        try g.combine.bind(cmds, &.{ .{ .buffer = &g.partials, .len = g.partials.len }, .{ .buffer = &g.results, .len = g.results.len } });
         const cmd = try cmds.sync();
         // Each call resets flag=0 and bad/index=0xffffffff; a barrier orders fills before compute.
         try commands.recordFill(g.dev, cmd, g.results, 0, 4, 0);
@@ -156,6 +158,12 @@ pub const Greedy = struct {
         };
     }
 };
+
+/// The readback's staging must be a mapped staging buffer on `dev` that holds one whole Result.
+fn stagingFits(dev: *const Device, results: Buffer, staging: Buffer) Error!void {
+    try commands.operands(dev, results, staging, 0, @sizeOf(Result));
+    if (staging.len < @sizeOf(Result)) return error.Invalid;
+}
 
 const fill_stages: u32 = c.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | c.VK_PIPELINE_STAGE_TRANSFER_BIT;
 const fill_access: u32 = c.VK_ACCESS_SHADER_READ_BIT | c.VK_ACCESS_SHADER_WRITE_BIT |
@@ -197,6 +205,23 @@ test "bf16 logits ride word-padded views: an odd count has no view and is refuse
     // Both rows fit the fake buffer; the odd row fails View word-padding rather than exceeding the buffer.
     try testing.expectError(error.Misaligned, View.init(&buf, .bf16, 0, 248321));
     _ = try View.init(&buf, .bf16, 0, 248320);
+}
+
+test "stagingFits refuses a staging that is unmapped, wrong kind, aliased or short of a whole Result" {
+    var dev: Device = undefined;
+    const results: Buffer = .{ .dev = &dev, .handle = @ptrFromInt(0x2000), .memory = null, .len = @sizeOf(Result), .kind = .device, .mapped = null, .coherent = false };
+    const stage: Buffer = .{ .dev = &dev, .handle = @ptrFromInt(0x3000), .memory = null, .len = @sizeOf(Result), .kind = .staging, .mapped = @ptrFromInt(0x4000), .coherent = true };
+    try stagingFits(&dev, results, stage);
+    const short: Buffer = .{ .dev = &dev, .handle = @ptrFromInt(0x3000), .memory = null, .len = @sizeOf(Result) - 4, .kind = .staging, .mapped = @ptrFromInt(0x4000), .coherent = true };
+    try testing.expectError(error.Invalid, stagingFits(&dev, results, short));
+    const unmapped: Buffer = .{ .dev = &dev, .handle = @ptrFromInt(0x3000), .memory = null, .len = @sizeOf(Result), .kind = .staging, .mapped = null, .coherent = true };
+    try testing.expectError(error.Invalid, stagingFits(&dev, results, unmapped));
+    const device_kind: Buffer = .{ .dev = &dev, .handle = @ptrFromInt(0x3000), .memory = null, .len = @sizeOf(Result), .kind = .device, .mapped = @ptrFromInt(0x4000), .coherent = true };
+    try testing.expectError(error.Invalid, stagingFits(&dev, results, device_kind));
+    const aliased: Buffer = .{ .dev = &dev, .handle = @ptrFromInt(0x2000), .memory = null, .len = @sizeOf(Result), .kind = .staging, .mapped = @ptrFromInt(0x4000), .coherent = true };
+    try testing.expectError(error.Invalid, stagingFits(&dev, results, aliased));
+    const empty: Buffer = .{ .dev = &dev, .handle = @ptrFromInt(0x3000), .memory = null, .len = 0, .kind = .staging, .mapped = @ptrFromInt(0x4000), .coherent = true };
+    try testing.expectError(error.Invalid, stagingFits(&dev, results, empty));
 }
 
 test "decode refuses a dirty flag and an unwritten or out-of-row index and passes a real token" {

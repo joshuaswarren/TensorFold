@@ -144,7 +144,7 @@ fn affineCase(
         bind.* = .{ .buffer = b, .len = bytes.len };
     }
     for (data[0..4], bufs[0..4]) |bytes, b| try vk.orExit(vk.upload(cmds, b, 0, staging, bytes, timeout));
-    try pipe.bind(&binds);
+    try pipe.bind(cmds, &binds);
     const p = f.params();
     const groups = f.groupCount();
     const got = try a.alloc(f32, f.out.len);

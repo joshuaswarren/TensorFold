@@ -36,6 +36,11 @@ pub const Pipeline = struct {
     sets: [batch_max]c.VkDescriptorSet = @splat(null),
     slot: usize = 0,
     bound: bool = false,
+    /// The stream and submission epoch the last claims landed on; sets claimed in it may still be referenced.
+    stream: ?*const commands.Commands = null,
+    epoch: u64 = 0,
+    /// Sets claimed on the current stream epoch; a claim past the pool wraps onto a set a live batch may read.
+    live: u32 = 0,
     /// The byte range of each binding of the current bind, for the hazard check of the next run.
     ranges: [max_bindings]hazard.Range = undefined,
 
@@ -137,9 +142,11 @@ pub const Pipeline = struct {
         api.vkDestroyDescriptorSetLayout(h, p.set_layout, null);
     }
 
-    /// Fills the next descriptor set with checked device-local bindings; earlier recorded dispatches keep their sets.
-    pub fn bind(p: *Pipeline, bindings: []const Binding) Error!void {
+    /// Fills the next descriptor set with checked device-local bindings; a set is only rewritten after the
+    /// submission epoch that referenced it completed (or the stream switched and its claims stay counted).
+    pub fn bind(p: *Pipeline, cmds: *const commands.Commands, bindings: []const Binding) Error!void {
         if (bindings.len != p.layout.bindings) return error.BadBindings;
+        try p.claim(cmds);
         var infos: [max_bindings]c.VkDescriptorBufferInfo = undefined;
         var writes: [max_bindings]c.VkWriteDescriptorSet = undefined;
         for (bindings, 0..) |b, i| {
@@ -160,6 +167,20 @@ pub const Pipeline = struct {
         p.dev.api.vkUpdateDescriptorSets(p.dev.handle, p.layout.bindings, &writes, 0, null);
         p.slot = (p.slot + 1) % batch_max;
         p.bound = true;
+    }
+
+    /// Claims the next set for the stream's open epoch, refusing when the ring is full of unretired claims.
+    fn claim(p: *Pipeline, cmds: *const commands.Commands) Error!void {
+        if (p.stream != cmds) {
+            // Sets an older stream referenced stay claimed; a switch cannot retire them.
+            p.stream = cmds;
+            p.epoch = cmds.epoch;
+        } else if (p.epoch != cmds.epoch) {
+            p.epoch = cmds.epoch;
+            p.live = 0; // the completed submission's fence retired every earlier claim
+        }
+        if (p.live == batch_max) return error.InFlight; // the next write would wrap onto a set a live batch may read
+        p.live += 1;
     }
 
     /// Records one dispatch and a barrier after it, for callers that record into a command buffer themselves.
@@ -329,6 +350,24 @@ test "localSize reads the compute entry's size in each SPIR-V form and refuses m
     bad = entry_words;
     bad[1] = 0x00010700;
     try std.testing.expectError(error.BadSpirv, localSize(bytes(&bad)));
+}
+
+test "claim ties set reuse to the submission epoch: a live ring refuses, a fence retires" {
+    var dev: @import("device.zig").Device = undefined;
+    var p: Pipeline = .{ .dev = &dev, .layout = .{ .bindings = 1, .push_bytes = 0, .writes = 0 }, .local = .{ 1, 1, 1 } };
+    var cmds: commands.Commands = .{ .dev = &dev, .pool = undefined, .cmd = undefined, .fence = undefined };
+    for (0..batch_max) |_| try p.claim(&cmds);
+    // Every set is claimed by the unsubmitted batch: the next bind would rewrite one a dispatch may still read.
+    try std.testing.expectError(error.InFlight, p.claim(&cmds));
+    cmds.epoch += 1; // a completed submission's fence retired every claim
+    try p.claim(&cmds);
+    // A second stream cannot retire the first stream's claims: they stay counted until its epoch moves.
+    var other: commands.Commands = .{ .dev = &dev, .pool = undefined, .cmd = undefined, .fence = undefined };
+    for (0..batch_max - 1) |_| try p.claim(&other);
+    try std.testing.expectError(error.InFlight, p.claim(&other));
+    other.epoch += 1;
+    for (0..batch_max) |_| try p.claim(&other); // the new epoch retired every earlier claim
+    try std.testing.expectError(error.InFlight, p.claim(&other));
 }
 
 test "device limits refuse bindings, push bytes, workgroups and group counts past them" {

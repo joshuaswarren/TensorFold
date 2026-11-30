@@ -25,6 +25,8 @@ pub const Commands = struct {
     submitted_before: bool = false,
     /// Set by a state-corrupting failure (signaled fence, invalid buffer, failed submit or wait): begin, submit refuse.
     poison: ?Error = null,
+    /// Counts completed submissions (and discards, which retire what they dropped); pipelines tie set reuse to it.
+    epoch: u64 = 0,
 
     pub fn init(dev: *const Device) Error!Commands {
         const api = &dev.api;
@@ -64,6 +66,7 @@ pub const Commands = struct {
         self.recording = false;
         self.pending = 0;
         self.hazards.clear();
+        self.epoch += 1; // the dropped records reference nothing: every claimed set is reusable
     }
 
     /// The open command buffer; begun (and reset) only when nothing recorded earlier still waits for a submission.
@@ -134,6 +137,7 @@ pub const Commands = struct {
             if (!builtin.is_test) std.log.err("vulkan: vkResetFences returned {d} after a signaled wait; the command stream is poisoned", .{reset_done});
             return error.FencePoisoned;
         }
+        self.epoch += 1; // the fence retired every set this batch's dispatches referenced
     }
 };
 
