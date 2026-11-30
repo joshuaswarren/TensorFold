@@ -278,3 +278,7 @@ Thank you to everyone who has sent TensorFold a pull request, a measurement or a
 [@zweck](https://github.com/zweck).
 
 [docs/credits.md](docs/credits.md) names whose Python engine work each part of the native engine carries.
+
+## Contributors
+
+Everyone credited so far: [CONTRIBUTORS.md](CONTRIBUTORS.md).
