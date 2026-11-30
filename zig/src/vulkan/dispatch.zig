@@ -142,8 +142,7 @@ pub const Pipeline = struct {
         api.vkDestroyDescriptorSetLayout(h, p.set_layout, null);
     }
 
-    /// Fills the next descriptor set with checked device-local bindings; a set is only rewritten after the
-    /// submission epoch that referenced it completed (or the stream switched and its claims stay counted).
+    /// Fills the next set with checked bindings; a set is only rewritten after the epoch that referenced it.
     pub fn bind(p: *Pipeline, cmds: *const commands.Commands, bindings: []const Binding) Error!void {
         if (bindings.len != p.layout.bindings) return error.BadBindings;
         try p.claim(cmds);
