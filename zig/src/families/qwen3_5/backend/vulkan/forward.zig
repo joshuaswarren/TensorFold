@@ -66,7 +66,7 @@ pub const Core = struct {
         const plan = extractQPlan(rows, q_out.elements, qraw.elements) orelse return error.Invalid;
         if (q_out.kind != qraw.kind or (q_out.kind != .bf16 and q_out.kind != .f32)) return error.Invalid;
         const pipe = c.acc.ops.copyPipeline(q_out.kind);
-        try pipe.bind(&.{ qraw.bind(), c.acc.ops.dummyBinding(), q_out.bind(), c.acc.ops.dummyBinding() });
+        try pipe.bind(c.cmds, &.{ qraw.bind(), c.acc.ops.dummyBinding(), q_out.bind(), c.acc.ops.dummyBinding() });
         var p: vk.params.Params = .{
             .count = plan.count,
             .dims = 2,

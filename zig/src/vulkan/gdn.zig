@@ -230,8 +230,8 @@ pub const Gdn = struct {
         return View.init(&m.dummy, .f32, dummy_bytes, dummy_bytes / tensor.Kind.f32.size());
     }
 
-    fn bindPrefill(pipe: *dispatch.Pipeline, bindings: []const dispatch.Binding) Error!void {
-        pipe.bind(bindings) catch |e| {
+    fn bindPrefill(cmds: *Commands, pipe: *dispatch.Pipeline, bindings: []const dispatch.Binding) Error!void {
+        pipe.bind(cmds, bindings) catch |e| {
             if (e == error.Aliased) {
                 const names = [_][]const u8{ "q", "k", "v", "g_bf16_dummy", "beta", "h0", "y", "hf", "g_f32", "snapshot" };
                 for (bindings, 0..) |w, i| if (pipe.layout.writes >> @intCast(i) & 1 != 0) {
@@ -251,7 +251,7 @@ pub const Gdn = struct {
     fn copyAny(m: *Gdn, cmds: *Commands, wide: bool, out: View, src: View, timeout_ns: u64) Error!void {
         const d = try m.dummyView(.u32);
         const pipe = if (wide) &m.copy_u32 else &m.copy_u16;
-        try pipe.bind(&.{ src.bind(), d.bind(), out.bind(), d.bind() });
+        try pipe.bind(cmds, &.{ src.bind(), d.bind(), out.bind(), d.bind() });
         const count = try src.elemCount32();
         var p: params.Params = .{
             .count = count,
@@ -272,7 +272,7 @@ pub const Gdn = struct {
         const plan = try splitPlan(conv_out.elements, out_soa.elements, g_out.elements, beta_out.elements, a.elements, b.elements, a_log.elements, dt.elements, tokens);
         try refuseOverlap(&.{ out_soa, g_out, beta_out }, &.{ conv_out, a, b, a_log, dt });
         const pipe = if (variant == .f32) &m.split_f32 else &m.split_bf16;
-        try pipe.bind(&.{
+        try pipe.bind(cmds, &.{
             conv_out.bind(), a.bind(),     b.bind(),        a_log.bind(), dt.bind(),
             out_soa.bind(),  g_out.bind(), beta_out.bind(),
         });
@@ -302,7 +302,7 @@ pub const Gdn = struct {
         // rows 3.. are the projection output
         try m.copyAny(cmds, wide, try conv_input.slice(plan.state_elements, plan.tokens_elements), qkv, timeout_ns);
         const conv_pipe = if (wide) &m.conv_f32 else &m.conv_bf16;
-        try conv_pipe.bind(&.{ conv_input.bind(), weight.bind(), conv_out.bind() });
+        try conv_pipe.bind(cmds, &.{ conv_input.bind(), weight.bind(), conv_out.bind() });
         var p: params.Params = .{
             .count = plan.count,
             .operation = Model.taps,
@@ -325,7 +325,7 @@ pub const Gdn = struct {
         const plan = try convDecodePlan(conv_state_in.elements, x.elements, weight.elements, activated.elements, conv_state_out.elements, out_soa.elements, g_out.elements, beta_out.elements, a.elements, b.elements, a_log.elements, dt.elements);
         try refuseOverlap(&.{ activated, conv_state_out }, &.{ conv_state_in, x, weight });
         try refuseOverlap(&.{ out_soa, g_out, beta_out }, &.{ activated, a, b, a_log, dt });
-        try m.conv_decode_bf16.bind(&.{ conv_state_in.bind(), x.bind(), weight.bind(), activated.bind(), conv_state_out.bind() });
+        try m.conv_decode_bf16.bind(cmds, &.{ conv_state_in.bind(), x.bind(), weight.bind(), activated.bind(), conv_state_out.bind() });
         var p: params.Params = .{
             .count = plan.count,
             .operation = Model.taps,
@@ -354,7 +354,7 @@ pub const Gdn = struct {
         if (plan.chunks > 1) {
             const snap_v = snap orelse return error.Invalid;
             const db = try m.dummyView(.bf16);
-            try bindPrefill(pipe, &.{
+            try bindPrefill(cmds, pipe, &.{
                 q.bind(),  k.bind(), v.bind(),  db.bind(), beta.bind(),
                 h0.bind(), y.bind(), hf.bind(), g.bind(),  snap_v.bind(),
             });
@@ -362,7 +362,7 @@ pub const Gdn = struct {
         }
         const snap_binding = snap orelse try m.snapshotDummyView();
         const db = try m.dummyView(.bf16);
-        try bindPrefill(pipe, &.{
+        try bindPrefill(cmds, pipe, &.{
             q.bind(),  k.bind(), v.bind(),  db.bind(), beta.bind(),
             h0.bind(), y.bind(), hf.bind(), g.bind(),  snap_binding.bind(),
         });
@@ -395,7 +395,7 @@ pub const Gdn = struct {
         const k = try soa.slice(Model.linear_dim, Model.linear_dim);
         const v = try soa.slice(2 * Model.linear_dim, Model.linear_dim);
         try refuseOverlap(&.{ state_out, y }, &.{ soa, a, b, a_log_u16, dt, state_in });
-        try m.decode_bf16.bind(&.{
+        try m.decode_bf16.bind(cmds, &.{
             q.bind(),        k.bind(), v.bind(),         a.bind(),         b.bind(),
             state_in.bind(), y.bind(), state_out.bind(), a_log_u16.bind(), dt.bind(),
         });
@@ -418,7 +418,7 @@ pub const Gdn = struct {
         const plan = try gatedNormPlan(out.elements, y.elements, z.elements, weight.elements, rows, eps);
         try refuseOverlap(&.{out}, &.{ y, z, weight });
         const pipe = if (variant == .f32) &m.norm_f32 else &m.norm_bf16;
-        try pipe.bind(&.{ y.bind(), weight.bind(), z.bind(), out.bind() });
+        try pipe.bind(cmds, &.{ y.bind(), weight.bind(), z.bind(), out.bind() });
         var p: params.Params = .{
             .operation = 0, // gated mode
             .lhs_size = Model.head_dim, // per-column weight within the head (!= 1)

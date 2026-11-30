@@ -214,7 +214,7 @@ pub const Fixture = struct {
         f.buffers[f.made] = try vk.Buffer.init(f.dev, .device, data[4].len);
         f.bindings[4] = .{ .buffer = &f.buffers[f.made], .len = data[4].len };
         f.made += 1;
-        try f.pipeline.bind(&f.bindings);
+        try f.pipeline.bind(f.cmds, &f.bindings);
         f.rig = .{ .output = std.mem.sliceAsBytes(f.out), .inputs = f.input_snapshot, .guards_ok = true };
         return true;
     }

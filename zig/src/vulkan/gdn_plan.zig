@@ -70,7 +70,7 @@ pub fn prefillPlan(soa_elements: u64, g_elements: u64, beta_elements: u64, h0_el
     if (soa_elements != soa or g_elements != rows or beta_elements != rows) return error.Invalid;
     if (h0_elements != Model.state_elements or hf_elements != Model.state_elements) return error.Invalid;
     if (y_elements != section) return error.Invalid;
-    const chunks = (tokens + chunk - 1) / chunk;
+    const chunks = (tokens - 1) / chunk + 1; // overflow-safe ceil: tokens >= 1 was checked
     const snap = std.math.mul(u64, chunks - 1, Model.state_elements) catch return error.TooLarge;
     if (snap_elements != snap) return error.Invalid;
     return .{
@@ -160,6 +160,17 @@ test "prefillPlan derives chunks and the snapshot size, refusing snap mismatch" 
     try testing.expectError(error.Invalid, prefillPlan(3 * section, t * Model.heads, t * Model.heads, state, section, state, 0, t, 0));
     const single = try prefillPlan(3 * section, t * Model.heads, t * Model.heads, state, section, state, 0, t, t);
     try testing.expectEqual(@as(u32, 1), single.chunks);
+}
+
+test "prefillPlan's ceil-div chunks stay correct at chunk sizes near u64 max" {
+    const state: u64 = Model.state_elements;
+    const t: u64 = 3;
+    const section = t * Model.linear_dim;
+    // (tokens + chunk - 1) overflows u64 here; the plan must refuse via the u32 chunk cast, not wrap to 0 chunks.
+    try testing.expectError(error.TooLarge, prefillPlan(3 * section, t * Model.heads, t * Model.heads, state, section, state, 0, t, std.math.maxInt(u64)));
+    // chunk just under u32 max: one chunk, zero snapshots, no overflow.
+    const wide = try prefillPlan(3 * section, t * Model.heads, t * Model.heads, state, section, state, 0, t, std.math.maxInt(u32));
+    try testing.expectEqual(@as(u32, 1), wide.chunks);
 }
 
 test "the common prefill graph admits decode and full prompt chunks" {

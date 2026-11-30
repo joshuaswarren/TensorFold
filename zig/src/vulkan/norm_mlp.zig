@@ -169,7 +169,7 @@ pub const NormMlp = struct {
         // grid-stride row loop: a group count past the device limit still covers every row
         const g = try groups(plan.rows, 1, m.dev.properties.limits.maxComputeWorkGroupCount[0]);
         const pipe = m.normPipeline(variant);
-        try pipe.bind(&.{ x.bind(), gamma.bind(), m.dummyBinding(), out.bind() });
+        try pipe.bind(cmds, &.{ x.bind(), gamma.bind(), m.dummyBinding(), out.bind() });
         var p: params.Params = .{
             .count = plan.count,
             .lhs_size = plan.width, // not 1: the row-gamma read, per column
@@ -194,7 +194,7 @@ pub const NormMlp = struct {
         const variant = try addVariant(out, a, b);
         try vec4ViewsGuard(&.{ out, a, b });
         const pipe = m.addPipeline(variant);
-        try pipe.bind(&.{ a.bind(), b.bind(), out.bind() });
+        try pipe.bind(cmds, &.{ a.bind(), b.bind(), out.bind() });
         var p: params.Params = .{
             .count = try out.elemCount32(),
             .operation = 0, // add
@@ -209,7 +209,7 @@ pub const NormMlp = struct {
         const kind = try swigluVariant(out, gate, up);
         try vec4ViewsGuard(&.{ out, gate, up });
         const pipe = if (kind == .f32) &m.swiglu_f32 else &m.swiglu_bf16;
-        try pipe.bind(&.{ gate.bind(), up.bind(), out.bind(), m.dummyBinding(), m.dummyBinding() });
+        try pipe.bind(cmds, &.{ gate.bind(), up.bind(), out.bind(), m.dummyBinding(), m.dummyBinding() });
         const p: SwigluParams = .{ .count = try out.elemCount32() };
         try pipe.run(cmds, std.mem.asBytes(&p), try groups(p.count, pipe.local[0], m.dev.properties.limits.maxComputeWorkGroupCount[0]), timeout_ns);
     }
