@@ -1,5 +1,19 @@
 # GLM-5.3-Flash
 
+This recipe describes the Python 0.6.6 engine, available at the
+[`v0.6.6` tag](https://github.com/ashhart/TensorFold/tree/v0.6.6).
+Its CUDA EXL3 reader, two-rank flags and DFlash2 policies do not apply to the native Zig binary.
+Nor do its Mac settings. The native binary refuses `--ssd-experts` and reads `GLM_LOAD_LIMIT_GB` (in GB) where this
+page uses `TENSORFOLD_MEMORY_LIMIT_GB` (in GiB); the `TF_GLM_*` variables and the Python paths and modules below are
+that engine's too, except `TF_GLM_CLEAR_THINKING`, which the native server also reads ([api](../api.md)).
+The native binary serves GLM on two M5 Ultra Macs with MLX affine 4-bit/group-64 weights, and on CUDA ranks from
+NVIDIA's NVFP4 checkpoint and the EXL3/TR3 checkpoint ([GLM-5.3-Flash on CUDA](glm-5.3-flash-cuda.md)).
+For native serving, use the [qualified model table](../supported-models.md#pick-a-model), the
+[paired Metal runbook](../../RUNBOOK.md#flash-next-and-paired-metal-serving) and that page.
+@chadhurley25075-png wrote the Mac family in [#9](https://github.com/ashhart/TensorFold/pull/9), with fixes from
+@kingjamez, and its prompt path in [#39](https://github.com/ashhart/TensorFold/pull/39); the native engine runs
+the decode kernels of #9. [Credits](../credits.md) names the contributors to the CUDA engine and the Mac options below.
+
 The `glm5_next` family serves `TensorFold/GLM-5.3-Flash-MLX-4bit-MTP` on two-rank CUDA and, on a Mac with
 256 GB, on the MLX lane engine ([Apple Silicon](#apple-silicon-mlx)).
 The checkpoint uses affine 4-bit weights in groups of 64 and includes its MTP layer.
@@ -13,17 +27,23 @@ On CUDA GLM-5.3-Flash runs on two ranks from Brandon M. Music's EXL3/TR3 checkpo
 No NVFP4 checkpoint of it is read. `tensorfold serve` loads the checkpoint you name; it picks none by itself. Prompt
 precision does not change here: neither checkpoint has an FP8 prompt kernel, so `--prefill-fp8` is refused.
 
-Use the [two-rank container setup](../../RUNBOOK.md#nvidia-gpus) and pull the same checkpoint on both ranks:
+Use the [Python two-rank setup](https://github.com/ashhart/TensorFold/blob/v0.6.6/RUNBOOK.md#nvidia-gpus)
+but replace its unpinned installation command with the Python
+[0.6.6 release revision](https://github.com/ashhart/TensorFold/releases/tag/v0.6.6) below.
+An unpinned install selects the native default branch, which does not serve this CUDA recipe.
+Verify that `tensorfold --version` reports `0.6.6`, then pull the same checkpoint on both ranks:
 
 ```bash
+python -m pip install "git+https://github.com/ashhart/TensorFold.git@cb2ebf0540f42604e2759b2ddef497861e928248"
+tensorfold --version
 tensorfold pull TensorFold/GLM-5.3-Flash-MLX-4bit-MTP
 tensorfold serve TensorFold/GLM-5.3-Flash-MLX-4bit-MTP --tp 2 --rank 1 --master 192.0.2.1
 tensorfold serve TensorFold/GLM-5.3-Flash-MLX-4bit-MTP --tp 2 --rank 0 --master 192.0.2.1 --name bench --host 0.0.0.0
 ```
 
 Rank 1 starts first and rank 0 serves HTTP. Use the same context and drafting settings on both ranks.
-The optional `incoai/GLM-5.3-Flash-DFlash2` model has CC BY-NC-ND 4.0 terms; pull it on both ranks only
-when those terms fit the intended use. The CLI uses it automatically once it has been pulled.
+The optional `incoai/GLM-5.3-Flash-DFlash2` model is Apache-2.0; pull it on both ranks to use it.
+The CLI uses it automatically once it has been pulled.
 Without it, the engine uses MTP drafts; `--drafter none` explicitly selects MTP-only drafting.
 Give both ranks the same drafter setting. `--no-drafts` disables all drafting for the serial reference.
 A checkpoint with neither an MTP head nor a supplied DFlash2 model is refused unless drafts are disabled.
@@ -80,8 +100,8 @@ conversation takes the attention caches, a kept prompt's rows are saved. Kept st
 when it is less, and the memory estimate includes it. Earlier turns keep their reasoning in the prompt
 (`clear_thinking` false, zai-org's default), so an agent's next user message resumes from its previous tool loop
 instead of filling it again; `TF_GLM_CLEAR_THINKING=1` drops it, as the TR3 checkpoint's template does by default,
-and a request's `chat_template_kwargs.clear_thinking` wins over either. It serves one request at a time. Both ranks
-finish a started reply after a client disconnects.
+and a request's `chat_template_kwargs.clear_thinking` overrides either for that request. It serves one request at a
+time. Both ranks finish a started reply after a client disconnects.
 
 DFlash2 attends only its 2,048-row sliding window: a block pass reads only the window's tiles, and the drafter keeps
 its context in a ring of that window, its block and a tile (2,176 rows, 21 MiB a rank whatever the window, instead
@@ -92,6 +112,7 @@ held (4-bit copies and its selector's codebooks, 0.63 GiB a rank), not at 4 byte
 
 ### Long contexts: the latent cache
 
+@taussoe built this cache in [#54](https://github.com/ashhart/TensorFold/pull/54).
 The DSA layers are NoPE MLA: head h's key is `Wk_h c` and its value `Wv_h c`, with `c` the token's 512-wide
 normalized latent and `Wk_h`, `Wv_h` blocks of `kv_b_proj`. So `score_h = (Wk_h^T q_h) . c` and
 `out_h = Wv_h (sum_j p_j c_j)`. The CUDA engine caches `c` only (bf16, 1 KB a token and layer, shared by the
@@ -172,8 +193,8 @@ tensorfold serve TensorFold/GLM-5.3-Flash-MLX-4bit-MTP --ssd-experts 64
 - The pool keeps the most recently used experts, and reads bypass the page cache.
 - The extension builds against the installed MLX with the Xcode command line tools.
 
-On an M3 Ultra held to a 128 GB Mac's budget (TENSORFOLD_MEMORY_LIMIT_GB=89.6) with `--ssd-experts 64`, the
-streamed run was compared with the resident one on the same machine:
+On an M3 Ultra running the Python engine, held to a 128 GB Mac's budget (TENSORFOLD_MEMORY_LIMIT_GB=89.6) with
+`--ssd-experts 64`, the streamed run was compared with the resident one on the same machine:
 - Replies were the same tokens: 36 of 36 serial and cell requests, plus the 2k prompt.
 - Two concurrent streams each matched their solo reply, and resumed prompts matched fresh ones.
 - The footprint peaked at 87.6 GiB against 184.0 resident.
@@ -186,13 +207,16 @@ The loader reads two layouts of the same weights: the original one (`TensorFold/
 one mlx-lm's converter writes (`language_model.model.*`, one fused `conv1d`, `forget_gate.*`, the absorbed
 `embed_q` / `unembed_out` pair in place of `kv_b_proj`, the MTP layer as `mtp.0.*` with a bf16 `eh_proj`). Such
 conversions usually store per-tensor overrides: routed experts at 4 bits, attention, shared experts and the head at
-8, some layers at 5 or 6. `layouts.py` maps the names, a stack of parts at different widths runs part by part, and
+8, some layers at 5 or 6.
+[`layouts.py`](https://github.com/ashhart/TensorFold/blob/v0.6.6/src/tensorfold/families/glm5_next/layouts.py)
+maps the names, a stack of parts at different widths runs part by part, and
 8-, 6- and 5-bit tensors take row kernels transcribed from MLX's one-row `qmv_fast` / `qmv_quad` loops, so verify
 windows keep one-row bits. On grant-ai's abliterated conversion, on a 256 GB M3 Ultra, the contributor measured
 46.3 tok/s drafted, equal to `"draft": false`.
 
 ### Float32 activations
 
+@feni6 added this mode in [#118](https://github.com/ashhart/TensorFold/pull/118).
 Set `"tensorfold_activation_dtype": "float32"` in a checkpoint's `config.json` to run the residual stream, the MLA
 latent and indexer caches and the KDA states in float32 instead of bf16. The hyper-connection split, the gated-delta
 recurrence and the templated one-row GEMVs (`matmul_rows`) run their Metal kernels in float32. Quantized `qmv_rows`
@@ -218,6 +242,7 @@ The CUDA engine refuses the key. `--ssd-experts` stays on the bf16 expert kernel
 
 ### 8-bit from a Q8_0 GGUF, without loss
 
+@feni6 added 8-bit group-32 checkpoints and this converter in [#119](https://github.com/ashhart/TensorFold/pull/119).
 A Q8_0 block (32 int8 values, one fp16 scale d) is exactly MLX's affine 8-bit format in groups of 32 with
 q + 128, scale d and bias −128·d. `tools/glm5_q8_0_gguf_to_mlx.py` converts llama.cpp's `glm5next` Q8_0 GGUF this
 way; the tensors llama.cpp keeps unquantised (the indexer and KDA low-rank projections) stay unquantised, and the KDA
@@ -237,12 +262,15 @@ the model decodes without drafts. The group-32 8-bit layers run MLX's one-row ca
 ### Prefill
 
 Prompt chunks attend as decode does: each query reads its own selected keys from the latent cache, so prefill cost
-and memory stay flat with context. The contributor measured 336 / 334 / 309 tok/s at 10k / 35k / 103k tokens on a
+and memory stay flat with context. @chadhurley25075-png, who wrote it in
+[#39](https://github.com/ashhart/TensorFold/pull/39), measured 336 / 334 / 309 tok/s at 10k / 35k / 103k tokens on a
 256 GB M3 Ultra, against 331 / 260 / 143 for the previous prefill.
 
 ### Scripts that load the backbone directly
 
-`tensorfold serve` wires the weights (`mx.set_wired_limit`, `server/residency.py`) and caps MLX's cache of freed
+`tensorfold serve` wires the weights (`mx.set_wired_limit`,
+[`server/residency.py`](https://github.com/ashhart/TensorFold/blob/v0.6.6/src/tensorfold/server/residency.py)) and caps
+MLX's cache of freed
 buffers. A script that calls `families.glm5_next.weights.load_backbone` directly, such as a scorer reading logits
 or a profiler, should do the same: without wiring, macOS pages parts of a 170-365 GiB checkpoint out between steps, and
 on a 512 GB M3 Ultra each MoE layer then took about 0.1 s per call (4.3 s per decode step instead of 0.1 s); with the
@@ -261,6 +289,29 @@ wire_resident(mx, int(info["max_recommended_working_set_size"]))   # then only t
 mx.set_cache_limit(8 * 2**30)                                       # the server's --mlx-cache-gib default
 # ... per request: run, then mx.clear_cache()
 ```
+
+## Long agent sessions
+
+When the client sends earlier turns' reasoning back, the chat template keeps all of it in the prompt, so an agent's
+prompt grows with its thinking as well as its messages and tool results. In one omp session on an M5 Ultra (native
+server, the 4-bit checkpoint, thinking on), about 330K of the prompt's 494K tokens were earlier reasoning.
+Past about 300K tokens the model starts to repeat itself: filler words were 2-3% of a reply's words at 334-356K,
+about 15% near 390K and 20-50% past 410K, and the looping turns then go back into the prompt and are copied.
+The build is not the cause: at a 458K-token prompt, release 1.2.9 and a build with the later GLM decode changes
+gave byte-identical greedy replies, and a recall test over 22,000 similar records found 9 of 11.
+
+`TF_GLM_CLEAR_THINKING=1`, or a request's `chat_template_kwargs.clear_thinking: true`, drops only the reasoning
+before the last user message, so an autonomous tool loop keeps most of it. To keep a long session's prompt to its
+messages and tool results, have the client stop sending reasoning back. omp sends it by default to servers on
+loopback or private addresses; set this in the provider's `compat` in `~/.omp/agent/models.yml`:
+
+```json
+"compat": { "replayReasoningContent": false }
+```
+
+The next request renders the previous reply without its reasoning, so the server resumes from the previous
+request's prompt and prefills that reply again. A session that is already long renders shorter once, at the cost of
+one cold prefill.
 
 ## Responses and exactness
 

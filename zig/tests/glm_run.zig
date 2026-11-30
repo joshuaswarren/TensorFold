@@ -1,5 +1,6 @@
-//! GLM-5.3-Flash replies on the native engine at each draft depth: hashes, first differences from depth 0 and the reference, speeds.
+//! GLM-5.3-Flash replies on the native engine per draft depth: hashes, first differences vs depth 0, reference, speeds.
 const std = @import("std");
+const platform = @import("sys");
 const mtl = @import("metal");
 const tf = @import("tensorfold");
 const glm = tf.glm;
@@ -13,16 +14,22 @@ const usage =
     \\GLM_EP (expert parallel: this Mac's link settings; run the same command on both Macs),
     \\GLM_TRACE=NAME:STEPS:PATH (every call of NAME's plain reply, sublayer by sublayer, feeding its expected tokens),
     \\GLM_FORCED (each prompt's teacher-forced agreement with its expected tokens, before the replies),
-    \\GLM_PROFILE=D,D (after the replies: a knock-out profile of a round at each depth, GLM_PROFILE_REPS times),
+    \\GLM_PROFILE=D,D (after the replies: a knock-out profile of a round at each depth, GLM_PROFILE_REPS times; GLM_PROFILE_ROWS=N: N rows at depth 0),
     \\GLM_LOGITS=PREFIX (write each prompt's last-row logits, bf16, to PREFIX.NAME.bf16 at its first depth's first run),
     \\GLM_LOGITS_VS=PREFIX (compare them with such a file: the largest difference against the bf16 step at the top logit),
+    \\GLM_PROMPT_NLL=ROWS (each prompt's per-token loss through the prompt path, ROWS a chunk; GLM_PROMPT_NLL_OUT=PREFIX writes
+    \\PREFIX.NAME.f32; GLM_PROMPT_NLL_ONLY stops before the replies),
     \\GLM_PROMPT_PROFILE=REPS (after the replies: each prompt's first chunk by class, each left out or alone),
     \\GLM_MARGINS=PREFIX (each emitted token's top-two logit margin, f32, to PREFIX.NAME.margins), GLM_MARGINS_VS=PREFIX
     \\(at the first token that differs from GLM_VS's reply, both runs' margins there),
+    \\GLM_STATE_HASH (each reply's caches hashed once its prompt is done: KDA states, conv tails, MLA keys, pooled keys),
     \\GLM_TRACE_LAST=PREFIX (each prompt's last row at every capture point, bf16, to PREFIX.NAME.trace: embedding, then
     \\each layer's attention input and output and MLP input and output, then the final norm),
     \\GLM_PROMPT=0 (prompts in 16-row decode windows), GLM_CHUNK=N (prompt chunks of N rows), GLM_COPY=N (copy drafts from
-    \\N-token matches), GLM_RANKS=1 (where missed drafts' targets fell among the MTP head's choices).
+    \\N-token matches), GLM_RANKS=1 (where missed drafts' targets fell among the MTP head's choices),
+    \\GLM_SAMPLING=seed,temperature,top_k,top_p,min_p (seeded sampling for the standalone engine's replies; the seed is
+    \\required, 0 top_k races the whole vocabulary, the filters default to top_p 1 and min_p 0; unset or a 0 temperature
+    \\decodes greedily; a malformed value stops the run with an error rather than sampling or falling back to greedy).
 ;
 
 const Collect = struct {
@@ -34,11 +41,14 @@ const Collect = struct {
     logits: []u16 = &.{},
     trace_from: []const u8 = &.{}, // the engine's last-row trace, copied into `trace` likewise
     trace: []u8 = &.{},
+    state_of: ?*const glm.engine.Engine = null, // GLM_STATE_HASH: the caches' bytes hashed once the prompt is done
+    state: [4]u64 = @splat(0),
 
     fn prefilled(ctx: *anyopaque) void {
         const c: *Collect = @ptrCast(@alignCast(ctx));
         if (c.logits_from.len > 0) c.logits = c.gpa.dupe(u16, c.logits_from) catch &.{};
         if (c.trace_from.len > 0) c.trace = c.gpa.dupe(u8, c.trace_from) catch &.{};
+        if (c.state_of) |e| c.state = stateHash(e);
     }
     fn tokens(ctx: *anyopaque, t: []const u32) bool {
         const c: *Collect = @ptrCast(@alignCast(ctx));
@@ -52,8 +62,29 @@ const Collect = struct {
     }
 };
 
+/// The prompt's caches by kind in layer order: KDA states, conv tails, MLA keys, index keys and gates, pooled keys.
+fn stateHash(e: *const glm.engine.Engine) [4]u64 {
+    const c = &e.c;
+    var h: [4]std.hash.Wyhash = .{ .init(1), .init(2), .init(3), .init(4) };
+    const st_bytes = @as(usize, c.kda_heads) * c.kda_dim * c.kda_dim * 4;
+    const cs_bytes = @as(usize, c.conv - 1) * 3 * c.kdaWidth() * 2;
+    for (e.s.kda[0..c.countKind(.kda)]) |k| {
+        h[0].update(k.st[k.cur].addr()[0..st_bytes]);
+        h[1].update(k.cs[k.cur].addr()[0..cs_bytes]);
+    }
+    const n_mla = c.countKind(.mla);
+    for (e.s.mla[0 .. n_mla + @as(usize, if (e.hasMtp()) 1 else 0)], 0..) |m, i| {
+        const rows: usize = if (i < n_mla) e.s.pos else e.s.mtp_pos;
+        h[2].update(m.keys.addr()[0 .. rows * c.kv_lora * 2]);
+        h[2].update(m.ik.addr()[0 .. rows * c.i_dim * 2]);
+        h[2].update(m.ig.addr()[0 .. rows * c.i_dim * 2]);
+        h[3].update(m.pool.addr()[0 .. (rows + c.kpool - 1) / c.kpool * c.i_dim * 2]); // a partial last block too
+    }
+    return .{ h[0].final(), h[1].final(), h[2].final(), h[3].final() };
+}
+
 fn env(name: [:0]const u8, default: []const u8) []const u8 {
-    return if (std.c.getenv(name)) |v| std.mem.span(v) else default;
+    return if (platform.c.getenv(name)) |v| std.mem.span(v) else default;
 }
 
 fn hash(t: []const u32) u64 {
@@ -121,16 +152,16 @@ pub fn main(init: std.process.Init) !void {
     while (it.next()) |d| try depths.append(arena, try std.fmt.parseInt(usize, d, 10));
     const pf = try mtl.MappedFile.open(try std.fmt.allocPrintSentinel(arena, "{s}", .{args[2]}, 0));
     const doc = try std.json.parseFromSliceLeaky(std.json.Value, arena, pf.bytes[0..pf.size], .{});
-    const e = try glm.engine.Engine.load(gpa, args[1], cap);
+    const e = try glm.engine.Engine.load(gpa, init.io, args[1], cap);
     defer e.deinit();
-    std.debug.print("loaded in {d:.1} s: {d} of {d} layers, routed experts {d}-{d}, {d:.1} GB of weights, MTP head {s}\n", .{ e.load_seconds, e.c.run, e.c.layers, e.c.own[0], e.c.own[1] - 1, @as(f64, @floatFromInt(e.w.bytes)) / 1e9, if (e.hasMtp()) "yes" else "no" });
-    const strict = std.c.getenv("GLM_REF_STRICT") != null;
+    std.debug.print("loaded in {d:.1} s: {d} of {d} layers, routed experts {d}-{d}, {d:.1} GB of weights, MTP head {s}, {d:.2} GB of caches and buffers, prompt chunks of {d} rows\n", .{ e.load_seconds, e.c.run, e.c.layers, e.c.own[0], e.c.own[1] - 1, @as(f64, @floatFromInt(e.w.bytes)) / 1e9, if (e.hasMtp()) "yes" else "no", @as(f64, @floatFromInt(e.arena.bytes)) / 1e9, if (e.pr) |p| p.rows else 0 });
+    const strict = platform.c.getenv("GLM_REF_STRICT") != null;
     const eos = e.c.eos[0..e.c.eos_n];
-    if (std.c.getenv("GLM_CAPTURE")) |path| { // the first prompt's first window, sublayer by sublayer (glm_ref.py --capture)
+    if (platform.c.getenv("GLM_CAPTURE")) |path| { // the first prompt's first window, sublayer by sublayer (glm_ref.py --capture)
         const first = doc.object.get("prompts").?.array.items[0];
         try e.capture(try ints(arena, first.object.get("ids").?), std.mem.span(path));
     }
-    if (std.c.getenv("GLM_TRACE")) |spec| { // NAME:STEPS:PATH, glm_ref.py --trace NAME STEPS PATH's twin
+    if (platform.c.getenv("GLM_TRACE")) |spec| { // NAME:STEPS:PATH, glm_ref.py --trace NAME STEPS PATH's twin
         var parts = std.mem.splitScalar(u8, std.mem.span(spec), ':');
         const want = parts.next() orelse return error.BadTrace;
         const steps = try std.fmt.parseInt(usize, parts.next() orelse return error.BadTrace, 10);
@@ -139,18 +170,38 @@ pub fn main(init: std.process.Init) !void {
             try e.trace(try ints(arena, p.object.get("ids").?), try ints(arena, p.object.get("expect").?), steps, out_path);
         };
     }
-    if (std.c.getenv("GLM_FORCED") != null) for (doc.object.get("prompts").?.array.items) |p| {
+    if (platform.c.getenv("GLM_FORCED") != null) for (doc.object.get("prompts").?.array.items) |p| {
         const want = try ints(arena, p.object.get("expect") orelse continue);
         const r = try e.forced(try ints(arena, p.object.get("ids").?), want);
         std.debug.print("{s} forced: {d} of {d} picks equal the reference's", .{ p.object.get("name").?.string, r.same, want.len });
         if (r.first) |i| std.debug.print(", first differs at {d}\n", .{i}) else std.debug.print("\n", .{});
     };
+    if (platform.c.getenv("GLM_PROMPT_NLL")) |v| { // each prompt's per-token loss through the prompt path, ROWS a chunk
+        const rows = try std.fmt.parseInt(u32, std.mem.span(v), 10);
+        for (doc.object.get("prompts").?.array.items) |p| {
+            const name = p.object.get("name").?.string;
+            const ids = try ints(arena, p.object.get("ids").?);
+            const out = try arena.alloc(f32, ids.len - 1);
+            try e.promptNll(ids, rows, out);
+            var s: f64 = 0;
+            for (out) |o| s += o;
+            std.debug.print("{s} prompt nll: mean {d:.6} over {d} tokens ({d}-row chunks)\n", .{ name, s / @as(f64, @floatFromInt(out.len)), out.len, rows });
+            if (platform.c.getenv("GLM_PROMPT_NLL_OUT")) |pre| {
+                const path = try std.fmt.allocPrintSentinel(arena, "{s}.{s}.f32", .{ std.mem.span(pre), name }, 0);
+                const f = platform.c.fopen(path, "wb") orelse return error.OpenFailed;
+                defer _ = platform.c.fclose(f);
+                const bytes = std.mem.sliceAsBytes(out);
+                if (platform.c.fwrite(bytes.ptr, 1, bytes.len, f) != bytes.len) return error.WriteFailed;
+            }
+        }
+        if (platform.c.getenv("GLM_PROMPT_NLL_ONLY") != null) return;
+    }
     var failures: usize = 0;
-    const vs: ?std.json.Value = if (std.c.getenv("GLM_VS")) |path| blk: {
+    const vs: ?std.json.Value = if (platform.c.getenv("GLM_VS")) |path| blk: {
         const f = try mtl.MappedFile.open(path);
         break :blk try std.json.parseFromSliceLeaky(std.json.Value, arena, f.bytes[0..f.size], .{});
     } else null;
-    const trace_prefix: ?[*:0]const u8 = std.c.getenv("GLM_TRACE_LAST");
+    const trace_prefix: ?[*:0]const u8 = platform.c.getenv("GLM_TRACE_LAST");
     const trace_bytes = (2 + 4 * @as(usize, e.c.run)) * e.c.hidden * 2;
     if (trace_prefix != null) e.trace_last = try e.arena.buffer(trace_bytes);
     var saved: std.ArrayList(u8) = .empty;
@@ -166,23 +217,25 @@ pub fn main(init: std.process.Init) !void {
             defer gpa.free(col.logits);
             defer gpa.free(col.trace);
             if (trace_prefix != null and run == 0 and d == depths.items[0]) col.trace_from = e.trace_last.?.addr()[0..trace_bytes];
+            if (platform.c.getenv("GLM_STATE_HASH") != null) col.state_of = e;
             var margins: std.ArrayList(f32) = .empty;
             defer margins.deinit(gpa);
-            const want_margins = run == 0 and d == depths.items[0] and (std.c.getenv("GLM_MARGINS") != null or std.c.getenv("GLM_MARGINS_VS") != null);
+            const want_margins = run == 0 and d == depths.items[0] and (platform.c.getenv("GLM_MARGINS") != null or platform.c.getenv("GLM_MARGINS_VS") != null);
             e.margins = if (want_margins) &margins else null;
             defer e.margins = null;
-            const want_logits = run == 0 and d == depths.items[0] and (std.c.getenv("GLM_LOGITS") != null or std.c.getenv("GLM_LOGITS_VS") != null);
+            const want_logits = run == 0 and d == depths.items[0] and (platform.c.getenv("GLM_LOGITS") != null or platform.c.getenv("GLM_LOGITS_VS") != null);
             if (want_logits) col.logits_from = @as([*]const u16, @ptrCast(@alignCast(e.sc.logits.addr())))[0..e.c.vocab];
             const r = try e.generate(ids, max, eos, d, .{ .ctx = &col, .prefilled = Collect.prefilled, .tokens = Collect.tokens, .cancelled = Collect.cancelled });
             const toks = col.toks.items;
             const tps = @as(f64, @floatFromInt(toks.len -| 1)) / @max(r.decode_seconds, 1e-9);
             std.debug.print("{s} depth {d} run {d}: {d} prompt tokens in {d:.2} s ({d:.0} tok/s), {d} tokens at {d:.1} tok/s, {d} rounds, {d}/{d} drafts kept, hash {x:0>16}\n", .{ name, d, run, ids.len, r.prompt_seconds, @as(f64, @floatFromInt(ids.len)) / @max(r.prompt_seconds, 1e-9), toks.len, tps, r.rounds, r.accepted, r.drafted, hash(toks) });
             std.debug.print("  tokens: {any}\n", .{toks[0..@min(toks.len, 48)]});
+            if (col.state_of != null) std.debug.print("  state after the prompt: KDA states {x:0>16}, conv tails {x:0>16}, MLA keys {x:0>16}, pooled keys {x:0>16}\n", .{ col.state[0], col.state[1], col.state[2], col.state[3] });
             if (r.rounds > 0) {
                 const rn: f64 = @floatFromInt(r.rounds);
                 std.debug.print("  a round: {d:.2} ms wall, {d:.2} ms GPU, {d:.2} ms encoding, {d:.2} ms GPU idle between rounds; {d:.2} tokens\n", .{ r.decode_seconds * 1e3 / rn, r.gpu_seconds * 1e3 / rn, r.encode_seconds * 1e3 / rn, r.gap_seconds * 1e3 / @max(rn - 1, 1), @as(f64, @floatFromInt(toks.len -| 1)) / rn });
                 if (r.copy_rounds > 0) std.debug.print("  copy drafts: {d} rounds, {d} drafts kept ({d:.2} a copy round)\n", .{ r.copy_rounds, r.copy_accepted, @as(f64, @floatFromInt(r.copy_accepted)) / @as(f64, @floatFromInt(r.copy_rounds)) });
-                if (std.c.getenv("GLM_RANKS") != null) {
+                if (platform.c.getenv("GLM_RANKS") != null) {
                     std.debug.print("  draft ranks (kept: all / miss at 2nd / 3rd / later):", .{});
                     for (r.draft_ranks, 0..) |row, m| if (row[0] + row[1] + row[2] + row[3] > 0) std.debug.print(" m{d} {d}/{d}/{d}/{d}", .{ m, row[0], row[1], row[2], row[3] });
                     std.debug.print("\n", .{});
@@ -192,17 +245,17 @@ pub fn main(init: std.process.Init) !void {
                 failures += 1;
                 std.debug.print("  DIFFERS from depth {d} at token {d}\n", .{ depths.items[0], at });
             } else std.debug.print("  equal to depth {d}\n", .{depths.items[0]});
-            if (want_margins) if (std.c.getenv("GLM_MARGINS")) |prefix| {
+            if (want_margins) if (platform.c.getenv("GLM_MARGINS")) |prefix| {
                 const path = try std.fmt.allocPrintSentinel(arena, "{s}.{s}.margins", .{ prefix, name }, 0);
-                const file = std.c.fopen(path, "wb") orelse return error.OpenFailed;
-                defer _ = std.c.fclose(file);
-                if (std.c.fwrite(std.mem.sliceAsBytes(margins.items).ptr, 4, margins.items.len, file) != margins.items.len) return error.WriteFailed;
+                const file = platform.c.fopen(path, "wb") orelse return error.OpenFailed;
+                defer _ = platform.c.fclose(file);
+                if (platform.c.fwrite(std.mem.sliceAsBytes(margins.items).ptr, 4, margins.items.len, file) != margins.items.len) return error.WriteFailed;
             };
             if (vs) |other| if (other.object.get(name)) |theirs| {
                 const want = try ints(arena, theirs);
                 if (firstDiff(want, toks)) |at| {
                     std.debug.print("  vs GLM_VS: first token {s}, first difference at token {d} of {d}\n", .{ if (at == 0) "DIFFERS" else "equal", at, @min(want.len, toks.len) });
-                    if (want_margins) if (std.c.getenv("GLM_MARGINS_VS")) |prefix| {
+                    if (want_margins) if (platform.c.getenv("GLM_MARGINS_VS")) |prefix| {
                         const path = try std.fmt.allocPrintSentinel(arena, "{s}.{s}.margins", .{ prefix, name }, 0);
                         if (mtl.MappedFile.open(path)) |f| {
                             defer f.deinit();
@@ -216,18 +269,18 @@ pub fn main(init: std.process.Init) !void {
             };
             if (col.trace.len > 0) {
                 const path = try std.fmt.allocPrintSentinel(arena, "{s}.{s}.trace", .{ std.mem.span(trace_prefix.?), name }, 0);
-                const file = std.c.fopen(path, "wb") orelse return error.OpenFailed;
-                defer _ = std.c.fclose(file);
-                if (std.c.fwrite(col.trace.ptr, 1, col.trace.len, file) != col.trace.len) return error.WriteFailed;
+                const file = platform.c.fopen(path, "wb") orelse return error.OpenFailed;
+                defer _ = platform.c.fclose(file);
+                if (platform.c.fwrite(col.trace.ptr, 1, col.trace.len, file) != col.trace.len) return error.WriteFailed;
             }
             if (want_logits and col.logits.len == 0) return error.NoLogits;
-            if (want_logits) if (std.c.getenv("GLM_LOGITS")) |prefix| {
+            if (want_logits) if (platform.c.getenv("GLM_LOGITS")) |prefix| {
                 const path = try std.fmt.allocPrintSentinel(arena, "{s}.{s}.bf16", .{ prefix, name }, 0);
-                const file = std.c.fopen(path, "wb") orelse return error.OpenFailed;
-                defer _ = std.c.fclose(file);
-                if (std.c.fwrite(std.mem.sliceAsBytes(col.logits).ptr, 2, col.logits.len, file) != col.logits.len) return error.WriteFailed;
+                const file = platform.c.fopen(path, "wb") orelse return error.OpenFailed;
+                defer _ = platform.c.fclose(file);
+                if (platform.c.fwrite(std.mem.sliceAsBytes(col.logits).ptr, 2, col.logits.len, file) != col.logits.len) return error.WriteFailed;
             };
-            if (want_logits) if (std.c.getenv("GLM_LOGITS_VS")) |prefix| try compareLogits(gpa, col.logits, try std.fmt.allocPrintSentinel(arena, "{s}.{s}.bf16", .{ prefix, name }, 0));
+            if (want_logits) if (platform.c.getenv("GLM_LOGITS_VS")) |prefix| try compareLogits(gpa, col.logits, try std.fmt.allocPrintSentinel(arena, "{s}.{s}.bf16", .{ prefix, name }, 0));
             if (run == 0 and d == depths.items[0]) {
                 if (saved.items.len > 1) try saved.append(arena, ',');
                 try saved.print(arena, "\"{s}\":[", .{name});
@@ -241,7 +294,7 @@ pub fn main(init: std.process.Init) !void {
                 } else std.debug.print("  reference: {d} of {d} tokens equal\n", .{ @min(want.len, toks.len), want.len });
             }
         };
-        if (std.c.getenv("GLM_CANCEL_TEST") != null) { // a reply cancelled after its first prompt window, then a fresh one
+        if (platform.c.getenv("GLM_CANCEL_TEST") != null) { // a reply cancelled after its first prompt window, then a fresh one
             var cut: Collect = .{ .gpa = gpa, .cancel_at = 1 };
             defer cut.toks.deinit(gpa);
             const rc = try e.generate(ids, max, eos, depths.items[0], .{ .ctx = &cut, .prefilled = Collect.prefilled, .tokens = Collect.tokens, .cancelled = Collect.cancelled });
@@ -253,23 +306,23 @@ pub fn main(init: std.process.Init) !void {
             std.debug.print("  cancel test: cancelled reply ended {t} after {d} tokens; the next fresh reply {s} the plain one\n", .{ rc.reason, cut.toks.items.len, if (same) "equals" else "DIFFERS from" });
         }
     }
-    if (std.c.getenv("GLM_PROFILE")) |spec| {
+    if (platform.c.getenv("GLM_PROFILE")) |spec| {
         const reps = try std.fmt.parseInt(usize, env("GLM_PROFILE_REPS", "12"), 10);
         var pit = std.mem.tokenizeScalar(u8, std.mem.span(spec), ',');
-        const only = std.c.getenv("GLM_PROFILE_ONLY") != null; // each class alone instead of each left out
-        const parts = std.c.getenv("GLM_PROFILE_PARTS") != null; // by launch instead of by class
+        const only = platform.c.getenv("GLM_PROFILE_ONLY") != null; // each class alone instead of each left out
+        const parts = platform.c.getenv("GLM_PROFILE_PARTS") != null; // by launch instead of by class
         while (pit.next()) |dv| try e.profile(try std.fmt.parseInt(u32, dv, 10), reps, only, parts);
     }
-    if (std.c.getenv("GLM_MM_CHECK") != null) try e.checkMatmul(try ints(arena, doc.object.get("prompts").?.array.items[0].object.get("ids").?));
-    if (std.c.getenv("GLM_PROMPT_PROFILE")) |v| { // each prompt's first chunk by class (GLM_PROFILE_ONLY: each alone)
+    if (platform.c.getenv("GLM_MM_CHECK") != null) try e.checkMatmul(try ints(arena, doc.object.get("prompts").?.array.items[0].object.get("ids").?));
+    if (platform.c.getenv("GLM_PROMPT_PROFILE")) |v| { // each prompt's first chunk by class (GLM_PROFILE_ONLY: each alone)
         const reps = try std.fmt.parseInt(usize, std.mem.span(v), 10);
-        for (doc.object.get("prompts").?.array.items) |p| try e.profilePrompt(try ints(arena, p.object.get("ids").?), reps, std.c.getenv("GLM_PROFILE_ONLY") != null, std.c.getenv("GLM_PROFILE_PARTS") != null);
+        for (doc.object.get("prompts").?.array.items) |p| try e.profilePrompt(try ints(arena, p.object.get("ids").?), reps, platform.c.getenv("GLM_PROFILE_ONLY") != null, platform.c.getenv("GLM_PROFILE_PARTS") != null);
     }
     try saved.append(arena, '}');
-    if (std.c.getenv("GLM_OUT")) |path| {
-        const file = std.c.fopen(path, "wb") orelse return error.OpenFailed;
-        defer _ = std.c.fclose(file);
-        if (std.c.fwrite(saved.items.ptr, 1, saved.items.len, file) != saved.items.len) return error.WriteFailed;
+    if (platform.c.getenv("GLM_OUT")) |path| {
+        const file = platform.c.fopen(path, "wb") orelse return error.OpenFailed;
+        defer _ = platform.c.fclose(file);
+        if (platform.c.fwrite(saved.items.ptr, 1, saved.items.len, file) != saved.items.len) return error.WriteFailed;
     }
     if (failures > 0) {
         std.debug.print("{d} replies differ from the plain ones{s}\n", .{ failures, if (strict) " or the references" else "" });

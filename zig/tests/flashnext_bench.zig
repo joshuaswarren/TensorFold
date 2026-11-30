@@ -1,7 +1,6 @@
-//! FZ_DBENCH: Flash Next's dense projection classes and DeltaNet window step at 1-16 rows, one Mac's launches and
-//! speed-up mode's (rank 0): the recorded kernels against fz_lane and fz_gdn, bit for bit on every layer and width,
-//! then timed (each class's layers in one command buffer); GB/s from the weights' bytes, beside a streaming read.
+//! FZ_DBENCH: Flash Next dense and DeltaNet kernels at 1-16 rows against the recorded ones, bit for bit, then timed.
 const std = @import("std");
+const platform = @import("sys");
 const mtl = @import("metal");
 const tf = @import("tensorfold");
 const fz = tf.flashnext_replay;
@@ -26,11 +25,16 @@ const stream_source =
     \\}
 ;
 
-/// A dense pass: the recorded kernel or fz_lane, one Mac's layout or speed-up mode's (rank 0), or a streaming read.
+/// A dense pass: the recorded kernel or core lane, one Mac's layout or speed-up mode's (rank 0), or a streaming read.
 const Mode = enum { one, tp, stream, new, tpnew };
 
 /// One projection class: its role, input width, input and output buffers, and every layer's weights.
 const Pass = struct { name: []const u8, role: []const u8, k: usize, x: Buf, y: Buf, lanes: []const Lane };
+
+/// A lane's recorded 6/32 pair: the harness loads 6/32 packs only (flashnext_run refuses others).
+fn six(l: Lane) Lane.Six {
+    return l.six.?;
+}
 
 const tp_in = [_][2]usize{ .{ 0, 32 }, .{ 64, 32 }, .{ 128, 96 }, .{ 320, 96 }, .{ 512, 3 } };
 
@@ -54,7 +58,7 @@ const Bench = struct {
     /// Bytes a pass reads (speed-up mode: rank 0's tiles or K half).
     fn bytes(p: Pass, mode: Mode) f64 {
         var n: usize = 0;
-        for (p.lanes) |l| n += (l.wq.b.length() - l.wq.off) + (l.sbt.b.length() - l.sbt.off);
+        for (p.lanes) |l| n += (six(l).wq.b.length() - six(l).wq.off) + (six(l).sbt.b.length() - six(l).sbt.off);
         const all: f64 = @floatFromInt(n);
         if (mode != .tp and mode != .tpnew) return all;
         if (std.mem.endsWith(u8, p.role, "gdn.in")) return all * 259.0 / 515.0;
@@ -62,15 +66,15 @@ const Bench = struct {
         return all;
     }
 
-    /// Where a pass writes (the speed-up out-projection's fp32 partial, or the class's output), and its bytes at `rows`.
+    /// Where a pass writes (the speed-up out-projection's fp32 partial or the class's output), and its bytes at `rows`.
     fn out(b: *Bench, p: Pass, mode: Mode, rows: usize) struct { buf: Buf, len: usize } {
-        const n = (p.lanes[0].wq.b.length() - p.lanes[0].wq.off) * 4 / (3 * p.k);
+        const n = (six(p.lanes[0]).wq.b.length() - six(p.lanes[0]).wq.off) * 4 / (3 * p.k);
         if ((mode == .tp or mode == .tpnew) and std.mem.endsWith(u8, p.role, "gdn.out")) return .{ .buf = b.part, .len = rows * fz.D * 4 };
         return .{ .buf = p.y, .len = rows * n * 2 };
     }
 
     fn layout(b: *Bench, p: Pass, l: Lane, tp: bool) !dense.Layout {
-        const n = (l.wq.b.length() - l.wq.off) * 4 / (3 * p.k);
+        const n = (six(l).wq.b.length() - six(l).wq.off) * 4 / (3 * p.k);
         const sk = (try dense.recorded(b.r, p.role)).sk;
         const pf = b.r.lane_pf;
         if (!tp) return .{ .n = n, .k = p.k, .sk = sk, .pf = pf };
@@ -85,18 +89,18 @@ const Bench = struct {
         const t = &b.m.t;
         switch (mode) {
             .one => try b.m.lane(p.x, p.k, l, p.role, p.y),
-            .new, .tpnew => try dense.project(r, try b.layout(p, l, mode == .tpnew), p.x, l, t.mdims, b.out(p, mode, 1).buf),
+            .new, .tpnew => try dense.project(r, try b.layout(p, l, mode == .tpnew), p.x, six(l), t.mdims, b.out(p, mode, 1).buf),
             .stream => {
                 r.enc.setPipeline(b.stream);
-                r.enc.setBuffer(l.wq.b, l.wq.off, 0);
-                r.enc.setBuffer(l.sbt.b, l.sbt.off, 1);
+                r.enc.setBuffer(six(l).wq.b, six(l).wq.off, 0);
+                r.enc.setBuffer(six(l).sbt.b, six(l).sbt.off, 1);
                 r.enc.setBuffer(b.sink.b, 0, 2);
-                const n = [2]u32{ @intCast((l.wq.b.length() - l.wq.off) / 16), @intCast((l.sbt.b.length() - l.sbt.off) / 16) };
+                const n = [2]u32{ @intCast((six(l).wq.b.length() - six(l).wq.off) / 16), @intCast((six(l).sbt.b.length() - six(l).sbt.off) / 16) };
                 r.enc.setBytes(std.mem.asBytes(&n), 3);
                 r.enc.dispatchThreads(mtl.Size.of(160 * 1024, 1, 1), mtl.Size.of(1024, 1, 1));
             },
             .tp => {
-                const ins = [_]Buf{ p.x, t.xs, l.wq, l.sbt, t.mdims };
+                const ins = [_]Buf{ p.x, t.xs, six(l).wq, six(l).sbt, t.mdims };
                 if (std.mem.endsWith(u8, p.role, "gdn.in")) {
                     try split.laneTiles(r, p.role, &ins, p.y, &tp_in, 8, null);
                 } else if (std.mem.endsWith(u8, p.role, "gdn.out")) {
@@ -112,8 +116,7 @@ const Bench = struct {
         for (p.lanes) |l| try b.encodeLane(p, l, mode);
     }
 
-    /// The DeltaNet step over every linear layer: the recorded kernel (0), fz_gdn (1), fz_gdn storing only the last
-    /// row's state (2); speed-up mode's rank 0 heads when `tp`.
+    /// DeltaNet step per layer: recorded kernel (0), fz_gdn (1), fz_gdn last-state only (2); rank 0 when `tp`.
     fn encodeGdn(b: *Bench, rows: usize, tp: bool, which: usize) !void {
         for (&b.m.layers) |*L| if (L.linear) try b.gdnLayer(L, rows, tp, which);
     }
@@ -138,7 +141,7 @@ const Bench = struct {
         for (p.lanes) |l| {
             const lay = try b.layout(p, l, tp);
             r.enc.setPipeline(pipe);
-            for ([_]Buf{ p.x, l.wq, l.sbt, b.m.t.mdims, b.out(p, if (tp) .tpnew else .new, 1).buf }, 0..) |bf, j| r.enc.setBuffer(bf.b, bf.off, j);
+            for ([_]Buf{ p.x, six(l).wq, six(l).sbt, b.m.t.mdims, b.out(p, if (tp) .tpnew else .new, 1).buf }, 0..) |bf, j| r.enc.setBuffer(bf.b, bf.off, j);
             r.enc.dispatchThreads(mtl.Size.of(dense.tiles(lay) * 32 * lay.sk, 1, 1), mtl.Size.of(32 * lay.sk, 1, 1));
         }
     }
@@ -162,8 +165,7 @@ const Bench = struct {
         return cb.gpuSeconds();
     }
 
-    /// GPU seconds of one `f(args)`: the median of five command buffers that each run it twelve times on a serial
-    /// encoder (a lone pass of a few short kernels runs before the GPU's clocks rise).
+    /// GPU seconds of `f(args)`: median of 5 buffers x 12 runs on a serial encoder; a short pass raises clocks first.
     fn timed(b: *Bench, comptime f: anytype, args: anytype) !f64 {
         var s: [5]f64 = undefined;
         for (&s) |*v| {
@@ -197,9 +199,15 @@ fn differ(a: []const u8, b: []const u8) usize {
 pub fn run(r: *Run, m: *Model, prompt: []const u32, gpa: std.mem.Allocator, arena: std.mem.Allocator) !void {
     const lib = try mtl.Library.fromSource(r.device, stream_source, mtl.CompileOptions.mlx());
     var b: Bench = .{
-        .r = r, .m = m, .stream = try mtl.Pipeline.init(r.device, lib, "fz_stream", false), .sink = .{ .b = try r.buffer(64) },
-        .part = .{ .b = try r.buffer(fz.MAXR * fz.D * 4) }, .gdn_new = try gdn.compile(r, false), .gdn_kept = try gdn.compile(r, true),
-        .rec = .{ .{ .b = try r.buffer(gdn.RECORD) }, .{ .b = try r.buffer(gdn.RECORD) } }, .ar = .{ .b = try r.buffer(64) },
+        .r = r,
+        .m = m,
+        .stream = try mtl.Pipeline.init(r.device, lib, "fz_stream", false),
+        .sink = .{ .b = try r.buffer(64) },
+        .part = .{ .b = try r.buffer(fz.MAXR * fz.D * 4) },
+        .gdn_new = try gdn.compile(r, false),
+        .gdn_kept = try gdn.compile(r, true),
+        .rec = .{ .{ .b = try r.buffer(gdn.RECORD) }, .{ .b = try r.buffer(gdn.RECORD) } },
+        .ar = .{ .b = try r.buffer(64) },
     };
     var pk: [fz.MAXR]u32 = undefined;
     m.reset();
@@ -229,8 +237,8 @@ pub fn run(r: *Run, m: *Model, prompt: []const u32, gpa: std.mem.Allocator, aren
     };
     const pfs = [_]usize{ 1, 2 };
 
-    const bits = std.mem.eql(u8, std.mem.span(std.c.getenv("FZ_DBENCH").?), "bits");
-    // bits: fz_lane against the recorded kernel, every layer, one Mac and speed-up layouts, every read-ahead depth
+    const bits = std.mem.eql(u8, std.mem.span(platform.c.getenv("FZ_DBENCH").?), "bits");
+    // bits: core lane against the recorded kernel, every layer, one Mac and speed-up layouts, every read-ahead depth
     const keep = try gpa.alloc(u8, fz.MAXR * fz.VOCAB * 2);
     defer gpa.free(keep);
     if (bits) for ([_]usize{ 1, 2, 3, 4, 5, 8, 16 }) |rows| {
@@ -305,7 +313,7 @@ pub fn run(r: *Run, m: *Model, prompt: []const u32, gpa: std.mem.Allocator, aren
         }
         std.debug.print("rows {d:2} dense (no head): one Mac {d:.3} ms, new {d:.3} | speed-up {d:.3} ms, new {d:.3} | stream {d:.3} ms ({d:.0} GB/s)\n", .{ rows, sum[0] * 1e3, sum[3] * 1e3, sum[1] * 1e3, sum[4] * 1e3, sum[2] * 1e3, sum_b[2] / sum[2] / 1e9 });
     }
-    for ([_]usize{ 1, 2, 4 }) |rows| { // fz_lane's read-ahead depth
+    for ([_]usize{ 1, 2, 4 }) |rows| { // core lane's read-ahead depth
         b.setRows(rows);
         for (passes) |p| {
             var us: [pfs.len * 2]f64 = undefined;
@@ -320,7 +328,7 @@ pub fn run(r: *Run, m: *Model, prompt: []const u32, gpa: std.mem.Allocator, aren
     r.lane_pf = 1;
     const variants = [_]struct { name: []const u8, from: []const []const u8, to: []const []const u8 }{
         .{ .name = "read-ahead 1", .from = &.{}, .to = &.{} },
-        .{ .name = "no x sums", .from = &.{ "fz_lane_xsum(X, fm, (g), M)", "fz_lane_xsum(X, fm + 8, (g), M)" }, .to = &.{ "0.0f", "0.0f" } },
+        .{ .name = "no x sums", .from = &.{ "tf_lane_xsum(X, fm, (g), M)", "tf_lane_xsum(X, fm + 8, (g), M)" }, .to = &.{ "0.0f", "0.0f" } },
         .{ .name = "no weights", .from = &.{"      stage[lane * (GS / 4) + c] = word;"}, .to = &.{""} },
     };
     for ([_]usize{ 1, 8 }) |rows| {
@@ -330,7 +338,7 @@ pub fn run(r: *Run, m: *Model, prompt: []const u32, gpa: std.mem.Allocator, aren
             var text = try dense.source(arena, l0);
             for (v.from, v.to) |from, to| text = try std.mem.replaceOwned(u8, arena, text, from, to);
             const vlib = try mtl.Library.fromSource(r.device, text, mtl.CompileOptions.mlx());
-            const pipe = try mtl.Pipeline.init(r.device, vlib, "fz_lane", false);
+            const pipe = try mtl.Pipeline.init(r.device, vlib, dense.kernel_name, false);
             const s = try b.timed(Bench.encodeVariant, .{ &b, p, tp, pipe });
             std.debug.print("rows {d:2} {s:8} {s}: {s:20} {d:6.1} us\n", .{ rows, p.name, if (tp) "speed-up" else "one Mac ", v.name, s * 1e6 / @as(f64, @floatFromInt(p.lanes.len)) });
         };

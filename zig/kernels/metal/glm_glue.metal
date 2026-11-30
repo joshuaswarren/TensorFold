@@ -14,17 +14,13 @@ kernel void glm_cast_f32(const device bfloat* x [[buffer(0)]], device float* y [
   if (i < n) y[i] = float(x[i]);
 }
 
-// MLX's rms_single_row on strided rows: thread t squares 4t..4t+3, simd_sum, a 32-slot simd_sum, precise rsqrt.
-kernel void glm_rms(const device bfloat* x [[buffer(0)]], const device bfloat* w [[buffer(1)]],
-                    device bfloat* y [[buffer(2)]], constant GlmRows& a [[buffer(3)]],
-                    uint row [[threadgroup_position_in_grid]], uint t [[thread_position_in_threadgroup]],
-                    uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
-  threadgroup float sg_sums[32];
-  threadgroup float inv_rms[1];
-  const uint width = uint(a.width), lo = 4 * t;
-  const device bfloat* src = x + size_t(row) * a.x_stride + lo;
-  device bfloat* dst = y + size_t(row) * a.y_stride + lo;
-  const device bfloat* gain = w + lo;
+// MLX's rms_single_row on a row: thread t squares 4t..4t+3, simd_sum, a 32-slot simd_sum, precise rsqrt.
+inline void glm_rms_row(const device bfloat* src, const device bfloat* gain, device bfloat* dst, uint width, float eps,
+                        threadgroup float* sg_sums, threadgroup float* inv_rms, uint t, uint sg, uint lane) {
+  const uint lo = 4 * t;
+  src += lo;
+  dst += lo;
+  gain += lo;
   const bool whole = lo + 4 <= width;
   float v[4];
   float sq = 0.0f;
@@ -46,7 +42,7 @@ kernel void glm_rms(const device bfloat* x [[buffer(0)]], const device bfloat* w
   threadgroup_barrier(mem_flags::mem_threadgroup);
   if (sg == 0) {
     const float all = simd_sum(sg_sums[lane]);
-    if (lane == 0) inv_rms[0] = metal::precise::rsqrt(all / float(width) + a.eps);
+    if (lane == 0) inv_rms[0] = metal::precise::rsqrt(all / float(width) + eps);
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
   if (whole) {
@@ -55,6 +51,16 @@ kernel void glm_rms(const device bfloat* x [[buffer(0)]], const device bfloat* w
     for (int j = 0; j < 4; ++j)
       if (lo + j < width) dst[j] = gain[j] * static_cast<bfloat>(v[j] * inv_rms[0]);
   }
+}
+
+kernel void glm_rms(const device bfloat* x [[buffer(0)]], const device bfloat* w [[buffer(1)]],
+                    device bfloat* y [[buffer(2)]], constant GlmRows& a [[buffer(3)]],
+                    uint row [[threadgroup_position_in_grid]], uint t [[thread_position_in_threadgroup]],
+                    uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  threadgroup float sg_sums[32];
+  threadgroup float inv_rms[1];
+  glm_rms_row(x + size_t(row) * a.x_stride, w, y + size_t(row) * a.y_stride, uint(a.width), a.eps, sg_sums, inv_rms, t,
+              sg, lane);
 }
 
 // MLX's layer_norm_single_row (8 values a thread, 32 threads a row): the indexer's key norm with weight and bias.
@@ -67,18 +73,14 @@ inline float glm_tg_sum(float x, threadgroup float* xs, uint lane, uint sg) {
   return simd_sum(x);
 }
 
-kernel void glm_layer_norm(const device bfloat* x [[buffer(0)]], const device bfloat* w [[buffer(1)]],
-                           const device bfloat* b [[buffer(2)]], device bfloat* y [[buffer(3)]],
-                           constant GlmRows& a [[buffer(4)]], uint row [[threadgroup_position_in_grid]],
-                           uint lid [[thread_position_in_threadgroup]], uint lane [[thread_index_in_simdgroup]],
-                           uint sg [[simdgroup_index_in_threadgroup]]) {
+// A row of `axis`: threads past axis / 8 add zeros, so a larger group (glm_mla_norms') leaves the same bits.
+inline void glm_ln_row(const device bfloat* x, const device bfloat* w, const device bfloat* b, device bfloat* y, int axis,
+                       float eps, threadgroup float* local_buffer, uint lid, uint lane, uint sg) {
   constexpr int N_READS = 8;
   float thread_x[N_READS] = {0};
-  threadgroup float local_buffer[32];
   if (sg == 0) local_buffer[lane] = 0;
-  const int axis = a.width;
-  const device bfloat* xr = x + size_t(row) * a.x_stride + lid * N_READS;
-  device bfloat* out = y + size_t(row) * a.y_stride + lid * N_READS;
+  const device bfloat* xr = x + lid * N_READS;
+  device bfloat* out = y + lid * N_READS;
   const device bfloat* wr = w + lid * N_READS;
   const device bfloat* br = b + lid * N_READS;
   const bool safe = int(lid) * N_READS + N_READS <= axis;
@@ -101,7 +103,7 @@ kernel void glm_layer_norm(const device bfloat* x [[buffer(0)]], const device bf
     normalizer += thread_x[i] * thread_x[i];
   }
   normalizer = glm_tg_sum(normalizer, local_buffer, lane, sg);
-  normalizer = metal::precise::rsqrt(normalizer / axis + a.eps);
+  normalizer = metal::precise::rsqrt(normalizer / axis + eps);
   if (safe) {
     for (int i = 0; i < N_READS; i++) {
       thread_x[i] *= normalizer;
@@ -112,6 +114,44 @@ kernel void glm_layer_norm(const device bfloat* x [[buffer(0)]], const device bf
       thread_x[i] *= normalizer;
       out[i] = wr[i] * static_cast<bfloat>(thread_x[i]) + br[i];
     }
+  }
+}
+
+kernel void glm_layer_norm(const device bfloat* x [[buffer(0)]], const device bfloat* w [[buffer(1)]],
+                           const device bfloat* b [[buffer(2)]], device bfloat* y [[buffer(3)]],
+                           constant GlmRows& a [[buffer(4)]], uint row [[threadgroup_position_in_grid]],
+                           uint lid [[thread_position_in_threadgroup]], uint lane [[thread_index_in_simdgroup]],
+                           uint sg [[simdgroup_index_in_threadgroup]]) {
+  threadgroup float local_buffer[32];
+  glm_ln_row(x + size_t(row) * a.x_stride, w, b, y + size_t(row) * a.y_stride, a.width, a.eps, local_buffer, lid, lane,
+             sg);
+}
+
+// An MLA layer's small launches after x_proj, group y: kv norm, key norm, index weights, query norm (their bits).
+struct GlmMlaNorms {
+  int x_stride, kv_at, ik_at, iw_at, kv_width, ik_width, iw_width, q_width;
+  float kv_eps, ik_eps, iw_scale, q_eps;
+};
+
+kernel void glm_mla_norms(const device bfloat* xp [[buffer(0)]], const device bfloat* kv_w [[buffer(1)]],
+                          device bfloat* keys [[buffer(2)]], const device bfloat* ik_w [[buffer(3)]],
+                          const device bfloat* ik_b [[buffer(4)]], device bfloat* ik [[buffer(5)]],
+                          device bfloat* iw [[buffer(6)]], constant GlmMlaNorms& a [[buffer(7)]],
+                          const device bfloat* q_w [[buffer(8)]], device bfloat* qr [[buffer(9)]],
+                          uint2 tg [[threadgroup_position_in_grid]], uint2 tp [[thread_position_in_threadgroup]],
+                          uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  threadgroup float sums[33];
+  const uint t = tp.x;
+  const device bfloat* x = xp + size_t(tg.x) * a.x_stride;
+  if (tg.y == 0) {
+    glm_rms_row(x + a.kv_at, kv_w, keys + size_t(tg.x) * a.kv_width, uint(a.kv_width), a.kv_eps, sums, sums + 32, t, sg,
+                lane);
+  } else if (tg.y == 1) {
+    glm_ln_row(x + a.ik_at, ik_w, ik_b, ik + size_t(tg.x) * a.ik_width, a.ik_width, a.ik_eps, sums, t, lane, sg);
+  } else if (tg.y == 3) {
+    glm_rms_row(x, q_w, qr + size_t(tg.x) * a.q_width, uint(a.q_width), a.q_eps, sums, sums + 32, t, sg, lane);
+  } else if (int(t) < a.iw_width) {
+    iw[size_t(tg.x) * a.iw_width + t] = bfloat(float(x[a.iw_at + int(t)]) * a.iw_scale);
   }
 }
 
@@ -239,6 +279,27 @@ kernel void glm_stream_mean(const device bfloat* x [[buffer(0)]], device bfloat*
   y[size_t(p.y) * D + p.x] = bfloat(raw * 0.25f);
 }
 
+#ifndef TF_CTL_TAP
+#define TF_CTL_TAP 0
+#endif
+
+struct GlmTapRingArgs {
+  uint hidden, rows, skip, pos, window, plane_off, ring_stride;
+};
+
+// The streams' fp32 mean scattered directly into the drafter ring's plane, replacing stream_mean + n copies.
+kernel void glm_tap_mean_ring(const device bfloat* x [[buffer(0)]], device bfloat* ring [[buffer(1)]],
+                              constant GlmTapRingArgs& a [[buffer(2)]], uint2 p [[thread_position_in_grid]]) {
+  const uint D = a.hidden;
+  if (p.x >= D || p.y >= a.rows) return;
+  const device bfloat* r = x + size_t(a.skip + p.y) * 4 * D + p.x;
+  float raw = float(r[0]);
+  for (int s = 1; s < 4; s++) raw = raw + float(r[s * D]);
+  const uint slot = (TF_CTL_TAP == 2) ? (a.skip + p.y) : ((a.pos + a.skip + p.y) % a.window);
+  if (TF_CTL_TAP == 1 && p.x == 0u && p.y == 0u) ((device bfloat*)x)[0] = bfloat(0.0f);
+  ring[size_t(slot) * a.ring_stride + a.plane_off + p.x] = bfloat(raw * (TF_CTL_TAP == 3 ? 0.5f : 0.25f));
+}
+
 // out = bf16(a + b): the MTP block's residual adds.
 kernel void glm_add(const device bfloat* a [[buffer(0)]], const device bfloat* b [[buffer(1)]],
                     device bfloat* out [[buffer(2)]], constant uint& n [[buffer(3)]], uint i [[thread_position_in_grid]]) {
@@ -338,7 +399,7 @@ kernel void glm_index_scores(const device bfloat* iq [[buffer(0)]], const device
   if (lane == 0) scores[size_t(row) * a.s_stride + blk] = total;
 }
 
-// Row r's key list: its TOP best blocks (ties: lower block) as keys in block order, its tail, -1 to `width` (a radix select).
+// Row r's key list: its TOP best blocks (ties: lower) in block order, its tail, -1 to `width` (a radix select).
 struct GlmSelectArgs {
   uint p0, top, width, s_stride, i_stride;
 };
@@ -372,6 +433,7 @@ kernel void glm_index_select(const device float* scores [[buffer(0)]], device in
   threadgroup atomic_uint hist[256];
   threadgroup uint shared_prefix[1], shared_need[1];
   threadgroup uint counts[32];
+  threadgroup uint seg[8]; // the digit counts' simdgroup totals, highest digits first
   uint prefix = 0, need = a.top;
   if (a.top < a.blocks) {
     for (int shift = 24; shift >= 0; shift -= 8) {
@@ -384,15 +446,17 @@ kernel void glm_index_select(const device float* scores [[buffer(0)]], device in
           atomic_fetch_add_explicit(&hist[(key >> shift) & 255u], 1u, memory_order_relaxed);
       }
       threadgroup_barrier(mem_flags::mem_threadgroup);
-      if (t == 0) {
-        uint acc = 0, digit = 0;
-        for (int d = 255; d >= 0; d--) {
-          const uint c = atomic_load_explicit(&hist[d], memory_order_relaxed);
-          if (acc + c >= need) { digit = uint(d); break; }
-          acc += c;
-        }
-        shared_prefix[0] = prefix | (digit << shift);
-        shared_need[0] = need - acc;
+      // the digit holding the need-th largest key: thread t takes digit 255 - t, the counts above it summed in parallel
+      const uint d = 255u - min(t, 255u);
+      const uint c = t < 256 ? atomic_load_explicit(&hist[d], memory_order_relaxed) : 0u;
+      const uint incl = simd_prefix_inclusive_sum(c);
+      if (t < 256 && t % 32 == 31) seg[t / 32] = incl;
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      uint above = incl - c;
+      for (uint i = 0; i < min(t / 32, 8u); i++) above += seg[i];
+      if (t < 256 && above < need && above + c >= need) {
+        shared_prefix[0] = prefix | (d << shift);
+        shared_need[0] = need - above;
       }
       threadgroup_barrier(mem_flags::mem_threadgroup);
       prefix = shared_prefix[0];

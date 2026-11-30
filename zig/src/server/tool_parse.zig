@@ -1,31 +1,37 @@
-//! Tool calls in a finished reply, every family's markup, as OpenAI tool_calls (``tools.parse_tool_calls_from_content``).
+//! Tool calls in a finished reply, each family's markup as OpenAI tool_calls (``tools.parse_tool_calls_from_content``).
 const std = @import("std");
-const json = @import("json.zig");
+const json = @import("json");
 const ids = @import("ids.zig");
+const reply_code = @import("reply_code.zig");
 const reply_text = @import("reply_text.zig");
+const tool_closers = @import("tool_closers.zig");
+const tool_dsml = @import("tool_dsml.zig");
 const tool_params = @import("tool_params.zig");
 const tool_specs = @import("tool_specs.zig");
 const tool_streaming = @import("tool_streaming.zig");
+const tool_json_close = @import("tool_json_close.zig");
 const Value = json.Value;
 const Allocator = std.mem.Allocator;
+pub const putBack = @import("tool_string_marks.zig").putBack;
 const strip = reply_text.pyStrip;
 
 // the streaming half (deltas and the wrapper) is beside this file, in tool_streaming.zig.
 pub const deltas = tool_streaming.deltas;
 pub const wrapCalls = tool_streaming.wrapCalls;
 
-const Error = error{ Invalid, OutOfMemory };
-const Call = struct { name: []const u8, arguments: Value };
-const Envelope = struct { start: usize, end: usize, payload: []const u8 };
+const Error = tool_dsml.Error;
+const Call = tool_dsml.Call;
+pub const Envelope = struct { start: usize, end: usize, payload: []const u8, complete: bool = true };
 
-pub const Parsed = struct { content: []const u8, calls: ?[]Value };
-
-const dsml_open = "<\u{ff5c}DSML\u{ff5c}tool_calls>";
-const dsml_close = "</\u{ff5c}DSML\u{ff5c}tool_calls>";
-const invoke_open = "<\u{ff5c}DSML\u{ff5c}invoke name=\"";
-const invoke_close = "</\u{ff5c}DSML\u{ff5c}invoke>";
-const param_open = "<\u{ff5c}DSML\u{ff5c}parameter name=\"";
-const param_close = "</\u{ff5c}DSML\u{ff5c}parameter>";
+pub const Parsed = struct {
+    content: []const u8,
+    calls: ?[]Value,
+    rejected_envelopes: usize = 0,
+    kept_unoffered: usize = 0,
+    kept_malformed: usize = 0,
+    /// The names the model wrote for kept calls that named an unoffered tool: eight at most, 64 bytes each.
+    unoffered_names: []const []const u8 = &.{},
+};
 
 fn findCI(hay: []const u8, needle: []const u8, from: usize) ?usize {
     if (from > hay.len) return null;
@@ -49,48 +55,50 @@ fn allSpace(s: []const u8) bool {
 }
 
 /// (start, end, payload) of each tool-call block in order; a block inside an earlier one is part of it.
-fn envelopes(a: Allocator, text: []const u8) Allocator.Error![]Envelope {
-    var found: std.ArrayList(Envelope) = .empty;
-    var pos: usize = 0;
-    while (findCI(text, "<tool_call>", pos)) |s| {
-        const e = findCI(text, "</tool_call>", s + 11) orelse break;
-        try found.append(a, .{ .start = s, .end = e + 12, .payload = strip(text[s + 11 .. e]) });
-        pos = e + 12;
-    }
-    pos = 0;
-    while (std.mem.indexOfScalarPos(u8, text, pos, '<')) |s| {
-        pos = s + 1;
-        var j = s + 1;
-        if (j >= text.len or !(std.ascii.isAlphabetic(text[j]) or text[j] == '_')) continue;
-        j += 1;
-        while (j < text.len and (word(text[j]) or text[j] == '.' or text[j] == '-')) j += 1;
-        if (!std.ascii.startsWithIgnoreCase(text[j..], ":tool_call>")) continue;
-        const closer = try std.mem.concat(a, u8, &.{ "</", text[s + 1 .. j], ":tool_call>" });
-        const e = findCI(text, closer, j + 11) orelse continue;
-        try found.append(a, .{ .start = s, .end = e + closer.len, .payload = strip(text[j + 11 .. e]) });
-        pos = e + closer.len;
-    }
-    pos = 0;
-    while (find(text, "<|tool_call>", pos)) |s| {
-        const e = find(text, "<tool_call|>", s + 12) orelse break;
-        try found.append(a, .{ .start = s, .end = e + 12, .payload = strip(text[s + 12 .. e]) });
-        pos = e + 12;
-    }
-    pos = 0;
-    while (find(text, dsml_open, pos)) |s| {
-        const e = find(text, dsml_close, s + dsml_open.len) orelse break;
-        try found.append(a, .{ .start = s, .end = e + dsml_close.len, .payload = text[s .. e + dsml_close.len] });
-        pos = e + dsml_close.len;
-    }
-    std.mem.sort(Envelope, found.items, {}, struct {
-        fn less(_: void, x: Envelope, y: Envelope) bool {
-            if (x.start != y.start) return x.start < y.start;
-            if (x.end != y.end) return x.end < y.end;
-            return std.mem.order(u8, x.payload, y.payload) == .lt;
-        }
-    }.less);
+pub fn envelopes(a: Allocator, text: []const u8) Allocator.Error![]Envelope {
     var kept: std.ArrayList(Envelope) = .empty;
-    for (found.items) |env| if (kept.items.len == 0 or env.start >= kept.items[kept.items.len - 1].end) try kept.append(a, env);
+    var pos: usize = 0;
+    var code: reply_code.Scanner = .{};
+    var closers: tool_closers.Closers = .{ .text = text };
+    var no_tc = false;
+    var no_gemma = false;
+    while (std.mem.indexOfScalarPos(u8, text, pos, '<')) |s| {
+        if (code.check(text, s, true) == .skip) {
+            pos = code.skip_end;
+            continue;
+        }
+        const env: ?Envelope = blk: {
+            if (tool_dsml.openedBy(text[s..])) |sp| {
+                const e = tool_dsml.blockEnd(text, .{ .at = s, .spelling = sp });
+                const end = e orelse text.len;
+                break :blk .{ .start = s, .end = end, .payload = text[s..end], .complete = e != null };
+            }
+            if (!no_tc and std.ascii.startsWithIgnoreCase(text[s..], "<tool_call>")) {
+                if (tool_json_close.find(text, s + 11)) |e| {
+                    break :blk .{ .start = s, .end = e + 12, .payload = strip(text[s + 11 .. e]) };
+                }
+                no_tc = true;
+            }
+            if (!no_gemma and std.mem.startsWith(u8, text[s..], "<|tool_call>")) {
+                if (find(text, "<tool_call|>", s + 12)) |e| {
+                    break :blk .{ .start = s, .end = e + 12, .payload = strip(text[s + 12 .. e]) };
+                }
+                no_gemma = true;
+            }
+            var j = s + 1;
+            if (j >= text.len or !(std.ascii.isAlphabetic(text[j]) or text[j] == '_')) break :blk null;
+            j += 1;
+            while (j < text.len and tool_closers.nameByte(text[j])) j += 1;
+            if (!std.ascii.startsWithIgnoreCase(text[j..], ":tool_call>")) break :blk null;
+            const e = (try closers.next(a, text[s + 1 .. j], j + 11)) orelse break :blk null;
+            break :blk .{ .start = s, .end = e + j - s + 12, .payload = strip(text[j + 11 .. e]) };
+        };
+        if (env) |item| {
+            try kept.append(a, item);
+            pos = item.end;
+            code.jumpTo(pos);
+        } else pos = s + 1;
+    }
     return kept.items;
 }
 
@@ -102,23 +110,28 @@ pub fn parse(a: Allocator, text: []const u8, tools: []const Value, max_calls: ?u
         const name = try tool_specs.toolName(a, tool);
         try known.put(a, try std.ascii.allocLowerString(a, name), name);
     }
+    if (try bareCalls(a, text, &known, max_calls)) |calls| return .{ .content = "", .calls = calls };
     const schemas = try tool_params.schemas(a, tools);
     const envs = try envelopes(a, text);
-    if (envs.len == 0) {
-        if (try bareCalls(a, text, &known, max_calls)) |calls| return .{ .content = "", .calls = calls };
-        return .{ .content = text, .calls = null };
-    }
+    if (envs.len == 0) return .{ .content = text, .calls = null };
     var calls: std.ArrayList(Value) = .empty;
     var residue: std.ArrayList(u8) = .empty;
+    var kept_names: std.ArrayList([]const u8) = .empty;
     var cursor: usize = 0;
-    for (envs) |env| {
+    var rejected: usize = 0;
+    var kept_unoffered: usize = 0;
+    var kept_malformed: usize = 0;
+    next_envelope: for (envs) |env| {
         try residue.appendSlice(a, text[cursor..env.start]);
         cursor = env.end;
+        if (!env.complete) {
+            try residue.appendSlice(a, text[env.start..env.end]);
+            continue;
+        }
         if (max_calls) |m| if (calls.items.len >= m) continue;
         const parsed: ?[]Call = blk: {
-            if (std.mem.startsWith(u8, env.payload, dsml_open)) {
-                const inner = env.payload[dsml_open.len .. env.payload.len - dsml_close.len];
-                break :blk dsmlCalls(a, inner) catch |e| switch (e) {
+            if (tool_dsml.whole(env.payload)) |b| {
+                break :blk tool_dsml.calls(a, b.inner, b.spelling) catch |e| switch (e) {
                     error.OutOfMemory => return error.OutOfMemory,
                     error.Invalid => null,
                 };
@@ -134,29 +147,57 @@ pub fn parse(a: Allocator, text: []const u8, tools: []const Value, max_calls: ?u
             }
             break :blk null;
         };
-        const good = if (parsed) |list| list.len > 0 and for (list) |c| {
-            if ((try callName(a, c, &known)) == null) break false;
-        } else true else false;
-        if (!good) {
-            // a malformed or unoffered call stays text when calls are unlimited, and drops out of a one-call reply
-            if (max_calls == null) try residue.appendSlice(a, text[env.start..env.end]);
+        const reject: enum { none, unoffered, malformed } = blk: {
+            const list = parsed orelse break :blk .malformed;
+            if (list.len == 0) break :blk .malformed;
+            var unoffered = false;
+            for (list) |c| if ((try callName(a, c, &known)) == null) {
+                unoffered = true;
+                try keepName(a, &kept_names, strip(c.name));
+            };
+            break :blk if (unoffered) .unoffered else .none;
+        };
+        if (reject != .none) {
+            try residue.appendSlice(a, text[env.start..env.end]);
+            rejected += 1;
+            if (reject == .unoffered) kept_unoffered += 1 else kept_malformed += 1;
             continue;
         }
         for (parsed.?) |c| {
-            if (max_calls == null or calls.items.len < max_calls.?) try calls.append(a, try openaiCall(a, (try callName(a, c, &known)).?, c.arguments));
+            if (max_calls != null and calls.items.len >= max_calls.?) continue;
+            const call = (try openaiCall(a, (try callName(a, c, &known)).?, c.arguments)) orelse {
+                try residue.appendSlice(a, text[env.start..env.end]);
+                rejected += 1;
+                kept_malformed += 1;
+                continue :next_envelope;
+            };
+            try calls.append(a, call);
         }
     }
     try residue.appendSlice(a, text[cursor..]);
-    return .{ .content = strip(residue.items), .calls = if (calls.items.len > 0) calls.items else null };
+    return .{
+        .content = strip(residue.items),
+        .calls = if (calls.items.len > 0) calls.items else null,
+        .rejected_envelopes = rejected,
+        .kept_unoffered = kept_unoffered,
+        .kept_malformed = kept_malformed,
+        .unoffered_names = kept_names.items,
+    };
+}
+
+/// Keeps one unoffered name as the model wrote it: once, eight names at most, 64 UTF-8 bytes each.
+fn keepName(a: Allocator, names: *std.ArrayList([]const u8), raw: []const u8) Allocator.Error!void {
+    var end = @min(raw.len, 64);
+    while (end > 0 and end < raw.len and (raw[end] & 0xc0) == 0x80) end -= 1;
+    const name = raw[0..end];
+    if (name.len == 0 or names.items.len >= 8) return;
+    for (names.items) |kept| if (std.mem.eql(u8, kept, name)) return;
+    try names.append(a, name);
 }
 
 /// What closes the call ``text`` ends inside (the model's end token came before its ``
 pub fn closeCall(a: Allocator, text: []const u8, tools: []const Value) Allocator.Error![]const u8 {
-    var pos: usize = 0;
-    // the opener ``envelopes`` leaves without a closer, so the one appended pairs with it
-    const start = while (findCI(text, "<tool_call>", pos)) |s| {
-        pos = (findCI(text, "</tool_call>", s + 11) orelse break s) + 12;
-    } else return "";
+    const start = openCall(text) orelse return "";
     const block = text[start + 11 ..];
     const tail = try argumentsClose(a, strip(block));
     const closed = try std.mem.concat(a, u8, &.{ "<tool_call>", block, tail, "</tool_call>" });
@@ -165,9 +206,39 @@ pub fn closeCall(a: Allocator, text: []const u8, tools: []const Value) Allocator
     return std.mem.concat(a, u8, &.{ tail, "</tool_call>" });
 }
 
+/// Where the reply's open call starts: the opener ``envelopes`` leaves without a closer, so one appended pairs with it.
+pub fn openCall(text: []const u8) ?usize {
+    var pos: usize = 0;
+    var code: reply_code.Scanner = .{};
+    var dsml = tool_dsml.findOpen(text, 0); // as in ``envelopes``
+    return while (findCI(text, "<tool_call>", pos)) |s| {
+        if (dsml != null and dsml.?.at < pos) dsml = tool_dsml.findOpen(text, pos);
+        if (dsml) |outer| if (outer.at < s) {
+            if (code.check(text, outer.at, true) == .skip) {
+                pos = code.skip_end;
+                continue;
+            }
+            pos = tool_dsml.blockEnd(text, outer) orelse return null;
+            code.jumpTo(pos);
+            continue;
+        };
+        if (code.check(text, s, true) == .skip) {
+            pos = code.skip_end;
+            continue;
+        }
+        pos = (tool_json_close.find(text, s + 11) orelse break s) + 12;
+        code.jumpTo(pos);
+    } else null;
+}
+
 /// What a call's arguments lack to close: XML's ``
 fn argumentsClose(a: Allocator, body: []const u8) Allocator.Error![]const u8 {
     if (std.ascii.startsWithIgnoreCase(body, "<function=")) return if (std.ascii.endsWithIgnoreCase(body, "</function>")) "" else "</function>";
+    // GLM's value the end token left open closes as #285 closed it; the strict parse then decides
+    if (std.mem.lastIndexOf(u8, body, "<arg_value>")) |v| {
+        const closed = std.mem.lastIndexOf(u8, body, "</arg_value>");
+        if (closed == null or closed.? < v) return "</arg_value>";
+    }
     if (body.len == 0 or (body[0] != '{' and body[0] != '[')) return "";
     const closed = try tool_params.closedJson(a, body) orelse return "";
     return closed[body.len..];
@@ -179,8 +250,9 @@ fn callName(a: Allocator, c: Call, known: *const std.StringArrayHashMapUnmanaged
     return if (known.get(try std.ascii.allocLowerString(a, name))) |offered| offered else null;
 }
 
-/// ``_openai_tool_call``: the call under ``name`` (``callName``), arguments as compact JSON.
-fn openaiCall(a: Allocator, name: []const u8, arguments: Value) Allocator.Error!Value {
+/// A named ``_openai_tool_call`` with compact JSON arguments, or null when arguments are non-finite.
+fn openaiCall(a: Allocator, name: []const u8, arguments: Value) Allocator.Error!?Value {
+    if (!tool_params.finiteDecoded(arguments)) return null;
     const function = try json.newObject(a);
     try function.put(a, "name", .{ .string = name });
     try function.put(a, "arguments", .{ .string = try json.stringify(a, arguments, .{ .ascii = false, .compact = true }) });
@@ -193,6 +265,7 @@ fn openaiCall(a: Allocator, name: []const u8, arguments: Value) Allocator.Error!
 
 fn bareCalls(a: Allocator, text: []const u8, known: *const std.StringArrayHashMapUnmanaged([]const u8), max_calls: ?usize) Allocator.Error!?[]Value {
     const stripped = stripFence(strip(text));
+    if (!tool_params.finiteJson(stripped)) return null;
     if (stripped.len == 0 or (stripped[0] != '[' and stripped[0] != '{')) return null;
     const value = switch (try json.parseText(a, stripped)) {
         .ok => |v| v,
@@ -214,7 +287,11 @@ fn bareCalls(a: Allocator, text: []const u8, known: *const std.StringArrayHashMa
         const c = parsed orelse return null;
         // bare JSON naming a tool the request did not offer is a structured answer, the reply's content
         const name = known.get(try std.ascii.allocLowerString(a, c.name)) orelse return null;
-        try calls.append(a, try openaiCall(a, name, c.arguments));
+        const call = (try openaiCall(a, name, c.arguments)) orelse {
+            if (max_calls == null) return null;
+            continue;
+        };
+        try calls.append(a, call);
     }
     return if (calls.items.len > 0) calls.items else null;
 }
@@ -242,6 +319,8 @@ fn payload(a: Allocator, block: []const u8, schemas: ?*const tool_params.Schemas
         .ok => |v| v,
         .err => null,
     };
+    // JSON's NaN and Infinity literals refuse a block read as JSON; XML, GLM and Gemma values are text
+    if (decoded != null and !tool_params.finiteJson(block)) return error.Invalid;
     if (decoded) |v| {
         if (v == .array) {
             for (v.array) |item| {
@@ -271,7 +350,7 @@ fn payload(a: Allocator, block: []const u8, schemas: ?*const tool_params.Schemas
             };
             if (name.len == 0) return error.Invalid;
             const object = try jsonObject(a, args);
-            if (complete and !tool_params.finite(object)) return error.Invalid;
+            if (!tool_params.finiteDecoded(object)) return error.Invalid;
             return .{ .name = name, .arguments = object };
         }
     }
@@ -291,12 +370,7 @@ fn jsonObject(a: Allocator, v: Value) Error!Value {
         .string => |s| {
             const doc = strip(s);
             if (doc.len == 0) return .{ .object = try json.newObject(a) };
-            const parsed = switch (try json.parseText(a, doc)) {
-                .ok => |p| p,
-                .err => return error.Invalid,
-            };
-            if (parsed == .object) return parsed;
-            return error.Invalid;
+            return try tool_params.parseObject(a, doc) orelse error.Invalid;
         },
         else => return error.Invalid,
     }
@@ -323,7 +397,7 @@ fn functionBlock(a: Allocator, block: []const u8, schemas: ?*const tool_params.S
     const arguments = try json.newObject(a);
     for (params.items) |p| {
         const key = strip(p.key);
-        const schema: Value = if (schemas) |s| try tool_params.schemaOf(s, name, key, a) else .{ .object = try json.newObject(a) };
+        const schema: tool_params.Schema = if (schemas) |s| try tool_params.schemaOf(s, name, key, a) else try tool_params.emptySchema(a);
         try arguments.put(a, key, try tool_params.decode(a, p.value, schema, true));
     }
     return .{ .name = name, .arguments = .{ .object = arguments } };
@@ -359,42 +433,92 @@ fn parameterBlocks(a: Allocator, body: []const u8) Allocator.Error!Params {
     return .{ .items = items.items, .residue = residue.items };
 }
 
+const GlmTag = enum { key_open, key_close, value_open, value_close };
+const glm_tags = [_]struct { GlmTag, []const u8 }{ .{ .key_open, "<arg_key>" }, .{ .key_close, "</arg_key>" }, .{ .value_open, "<arg_value>" }, .{ .value_close, "</arg_value>" } };
+
+/// The next GLM argument tag at or after `from`: which, and where it starts and ends.
+fn nextGlmTag(block: []const u8, from: usize) ?struct { tag: GlmTag, start: usize, end: usize } {
+    var i = std.mem.indexOfScalarPos(u8, block, from, '<') orelse return null;
+    while (true) : (i = std.mem.indexOfScalarPos(u8, block, i + 1, '<') orelse return null) {
+        for (glm_tags) |t| if (std.mem.startsWith(u8, block[i..], t[1])) return .{ .tag = t[0], .start = i, .end = i + t[1].len };
+    }
+}
+
+/// A GLM call whose ``<arg_key>`` the model wrote as whitespace gets it back before the word ahead of each lone tag.
+pub fn repairGlmKeys(a: Allocator, block: []const u8) Allocator.Error![]const u8 {
+    if (std.mem.count(u8, block, "</arg_key>") <= std.mem.count(u8, block, "<arg_key>")) return block;
+    var out: std.ArrayList(u8) = .empty;
+    var copied: usize = 0;
+    var prev: ?GlmTag = null;
+    var prev_end: usize = 0;
+    var pos: usize = 0;
+    while (nextGlmTag(block, pos)) |t| : (pos = t.end) {
+        if (t.tag == .key_close and (prev == null or prev.? == .value_close)) {
+            const seg = prev_end; // 0 before the first tag: the call's name lives there
+            var e = t.start;
+            while (e > seg and space(block[e - 1])) e -= 1;
+            var w = e;
+            while (w > seg and !space(block[w - 1])) w -= 1;
+            // no word, or (before any tag) no name left ahead of the word: not a key we can put back
+            if (w == e or (prev == null and allSpace(block[seg..w]))) return block;
+            try out.appendSlice(a, block[copied..w]);
+            try out.appendSlice(a, "<arg_key>");
+            copied = w;
+        }
+        prev = t.tag;
+        prev_end = t.end;
+    }
+    try out.appendSlice(a, block[copied..]);
+    return out.items;
+}
+
 /// GLM's ``NAME<arg_key>K</arg_key><arg_value>V</arg_value>...``, values decoded as Qwen's (without Python spellings).
-fn glmCall(a: Allocator, block: []const u8, schemas: ?*const tool_params.Schemas, complete: bool) Error!?Call {
+fn glmCall(a: Allocator, written: []const u8, schemas: ?*const tool_params.Schemas, complete: bool) Error!?Call {
+    const block = try repairGlmKeys(a, written);
     const cut = std.mem.indexOf(u8, block, "<arg_key>") orelse block.len;
     const name = strip(block[0..cut]);
     if (name.len == 0) return null;
-    for (name) |ch| if (!(word(ch) or ch == '.' or ch == ':' or ch == '-')) return null;
+    // any one-line name, spaces included: parse keeps a name the request did not declare as text
+    for (name) |ch| if (ch == '<' or ch == '>' or ch == '\n' or ch == '\r') return null;
     const rest = block[cut..];
     var pairs: std.ArrayList(Param) = .empty;
     var residue: std.ArrayList(u8) = .empty;
     var pos: usize = 0;
     var kept: usize = 0;
-    outer: while (find(rest, "<arg_key>", pos)) |s| {
+    var key_end = valueKey(rest, 9); // the first </arg_key> an <arg_value> follows, searched again only once passed
+    var value_end = find(rest, "</arg_value>", 0); // likewise the first </arg_value>
+    while (find(rest, "<arg_key>", pos)) |s| {
         pos = s + 1;
-        var key_end_at = s + 9;
-        while (find(rest, "</arg_key>", key_end_at)) |ke| : (key_end_at = ke + 1) {
-            var j = ke + 10;
-            while (j < rest.len and space(rest[j])) j += 1;
-            if (!std.mem.startsWith(u8, rest[j..], "<arg_value>")) continue;
-            const v_start = j + 11;
-            const ve = find(rest, "</arg_value>", v_start) orelse continue :outer;
-            try pairs.append(a, .{ .key = rest[s + 9 .. ke], .value = rest[v_start..ve] });
-            try residue.appendSlice(a, rest[kept..s]);
-            kept = ve + 12;
-            pos = kept;
-            continue :outer;
-        }
+        if (key_end != null and key_end.?[0] < s + 9) key_end = valueKey(rest, s + 9);
+        const k = key_end orelse continue;
+        if (value_end != null and value_end.? < k[1]) value_end = find(rest, "</arg_value>", k[1]);
+        const ve = value_end orelse return null; // the value never closes: no call (#2801)
+        if (find(rest, "<arg_key>", k[1])) |next| if (next < ve) return null; // nor for one that ran into the next pair
+        try pairs.append(a, .{ .key = rest[s + 9 .. k[0]], .value = rest[k[1]..ve] });
+        try residue.appendSlice(a, rest[kept..s]);
+        kept = ve + 12;
+        pos = kept;
     }
     try residue.appendSlice(a, rest[kept..]);
     if (complete and !allSpace(residue.items)) return null;
     const arguments = try json.newObject(a);
     for (pairs.items) |p| {
         const key = strip(p.key);
-        const schema: Value = if (schemas) |s| try tool_params.schemaOf(s, name, key, a) else .{ .object = try json.newObject(a) };
+        const schema: tool_params.Schema = if (schemas) |s| try tool_params.schemaOf(s, name, key, a) else try tool_params.emptySchema(a);
         try arguments.put(a, key, try tool_params.decode(a, p.value, schema, false));
     }
     return .{ .name = name, .arguments = .{ .object = arguments } };
+}
+
+/// The first ``</arg_key>`` at or after `from` that an ``<arg_value>`` follows, and where that value starts.
+fn valueKey(rest: []const u8, from: usize) ?[2]usize {
+    var at = from;
+    while (find(rest, "</arg_key>", at)) |ke| : (at = ke + 1) {
+        var j = ke + 10;
+        while (j < rest.len and space(rest[j])) j += 1;
+        if (std.mem.startsWith(u8, rest[j..], "<arg_value>")) return .{ ke, j + 11 };
+    }
+    return null;
 }
 
 /// Gemma 4's ``call:NAME{key:value,...}`` (or bare ``:NAME{...}``): strings between ``<|"|>``, keys bare.
@@ -413,6 +537,7 @@ fn gemmaCall(a: Allocator, block: []const u8) Error!?Call {
     if (std.mem.endsWith(u8, block, "}\n")) end -= 1;
     if (end <= i or block[end - 1] != '}') return null;
     const inner = block[i..end];
+    if (try tool_params.parseObject(a, inner)) |arguments| return .{ .name = name, .arguments = arguments };
     var strings: std.ArrayList([]const u8) = .empty;
     var marked: std.ArrayList(u8) = .empty;
     var pos: usize = 0;
@@ -444,57 +569,12 @@ fn gemmaCall(a: Allocator, block: []const u8) Error!?Call {
         p = j;
     }
     try keyed.appendSlice(a, src[copied..]);
-    var text: []const u8 = keyed.items;
-    for (strings.items, 0..) |value, idx| {
-        const mark = try std.fmt.allocPrint(a, "\x00{d}\x00", .{idx});
-        text = try std.mem.replaceOwned(u8, a, text, mark, try json.quote(a, value, .{ .ascii = false }));
-    }
-    return .{ .name = name, .arguments = try jsonObject(a, .{ .string = text }) };
+    const quoted = try a.alloc([]const u8, strings.items.len);
+    for (strings.items, quoted) |value, *q| q.* = try json.quote(a, value, .{ .ascii = false });
+    return .{ .name = name, .arguments = try jsonObject(a, .{ .string = try putBack(a, keyed.items, quoted) }) };
 }
 
-/// Every invoke of a DSML block, or Invalid when anything in it is not a well-formed invoke.
-fn dsmlCalls(a: Allocator, block: []const u8) Error![]Call {
-    var calls: std.ArrayList(Call) = .empty;
-    var at: usize = 0;
-    var pos: usize = 0;
-    while (find(block, invoke_open, pos)) |s| {
-        pos = s + 1;
-        const name_start = s + invoke_open.len;
-        const q = std.mem.indexOfScalarPos(u8, block, name_start, '"') orelse continue;
-        if (!std.mem.startsWith(u8, block[q..], "\">")) continue;
-        const e = find(block, invoke_close, q + 2) orelse continue;
-        if (!allSpace(block[at..s])) return error.Invalid;
-        at = e + invoke_close.len;
-        pos = at;
-        const body = block[q + 2 .. e];
-        const arguments = try json.newObject(a);
-        var p: usize = 0;
-        var kept: usize = 0;
-        var residue: std.ArrayList(u8) = .empty;
-        while (find(body, param_open, p)) |ps| {
-            p = ps + 1;
-            const ns = ps + param_open.len;
-            const nq = std.mem.indexOfScalarPos(u8, body, ns, '"') orelse continue;
-            const flag = body[nq..];
-            const is_string = std.mem.startsWith(u8, flag, "\" string=\"true\">");
-            if (!is_string and !std.mem.startsWith(u8, flag, "\" string=\"false\">")) continue;
-            const v_start = nq + (if (is_string) "\" string=\"true\">".len else "\" string=\"false\">".len);
-            const pe = find(body, param_close, v_start) orelse continue;
-            const value = body[v_start..pe];
-            try residue.appendSlice(a, body[kept..ps]);
-            kept = pe + param_close.len;
-            p = kept;
-            if (is_string) {
-                try arguments.put(a, body[ns..nq], .{ .string = value });
-            } else switch (try json.parseText(a, value)) {
-                .ok => |v| try arguments.put(a, body[ns..nq], v),
-                .err => return error.Invalid,
-            }
-        }
-        try residue.appendSlice(a, body[kept..]);
-        if (!allSpace(residue.items)) return error.Invalid;
-        try calls.append(a, .{ .name = strip(block[name_start..q]), .arguments = .{ .object = arguments } });
-    }
-    if (calls.items.len == 0 or !allSpace(block[at..])) return error.Invalid;
-    return calls.items;
+test {
+    _ = @import("tool_protocol_security_test.zig");
+    _ = @import("tool_json_close.zig");
 }

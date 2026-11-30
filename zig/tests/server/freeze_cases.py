@@ -1,4 +1,4 @@
-"""Freeze the server-parity corpus for the Zig golden check: every case's raw bytes, per phase, as golden/cases.json the Zig checker walks without Python."""
+# Freeze server-parity corpus for the Zig golden check: raw bytes per case/phase as golden/cases.json (no Python).
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import corpus  # noqa: E402
-import parity  # noqa: E402
 from fake_text import FakeTokenizer  # noqa: E402
 from wire import request  # noqa: E402
 
@@ -119,7 +118,7 @@ def main() -> int:
                   for name, method, path, body, headers in key_cases]}
         , {"kind": "cases", "cases": [
             {"group": "keys", "name": "twice-x-api-key",
-             "raws": raw_bytes([b"GET /v1/models HTTP/1.1\r\nx-api-key: sk-cli\r\nx-api-key: sk-cli\r\n\r\n"]), "opts": {}},
+             "raws": raw_bytes([b"GET /v1/models HTTP/1.1\r\nHost: parity\r\nx-api-key: sk-cli\r\nx-api-key: sk-cli\r\n\r\n"]), "opts": {}},
             {"group": "keys", "name": "chat-with-key",
              "raws": raw_bytes([request("POST", "/v1/chat/completions", chat, {"x-api-key": "sk-cli"})]), "opts": {}},
             {"group": "keys", "name": "expect-without-key",
@@ -148,7 +147,24 @@ def main() -> int:
         ],
     })
 
-    # the responses group's id-following requests stay templates: the id comes from an earlier reply, resolved here into templates with markers
+    # the namespaced-tools server: one level of namespaces, whole and streamed, on its own step
+    ns_tools = [{"type": "namespace", "name": "weather", "description": "weather tools",
+                 "tools": [{"type": "function", "name": "get_weather"}]}]
+    steps.append({
+        "kind": "serve",
+        "args": [],
+        "env": {},
+        "cases": [
+            {"group": "responses", "name": "namespace-tools",
+             "raws": raw_bytes([corpus.post("/v1/responses", {"input": "x @script=ns_tool", "tools": ns_tools})]), "opts": {}},
+            {"group": "responses", "name": "namespace-tools-stream",
+             "raws": raw_bytes([corpus.post("/v1/responses",
+                                            {"input": "x @script=ns_tool", "stream": True, "tools": ns_tools})]), "opts": {}},
+        ],
+        "then": [{"kind": "terminate"}],
+    })
+
+    # The responses group's id-following requests stay templates; the id comes from an earlier reply, resolved here.
     doc = {"steps": steps}
     (GOLDEN / "cases.json").write_text(json.dumps(doc))
     print(f"{sum(len(s.get('cases', [])) + sum(len(t.get('cases', [])) for t in s.get('then', [])) for s in steps)} cases frozen to {GOLDEN / 'cases.json'}")

@@ -66,7 +66,7 @@ def chat_cases() -> list[tuple[str, str, list[Any]]]:
 
 def tool_cases() -> list[tuple[str, str, list[Any]]]:
     out: list[tuple[str, str, list[Any]]] = []
-    for s in ("qwen_tool", "qwen_tool_think", "xml_tool", "two_tools", "glm_tool", "gemma_tool", "dsml_tool", "bare_json", "bad_tool", "plain"):
+    for s in ("qwen_tool", "qwen_tool_think", "xml_tool", "two_tools", "glm_tool", "gemma_tool", "dsml_tool", "lfm2_tool", "lfm2_json", "lfm2_typed", "lfm2_two", "bare_json", "bad_tool", "plain"):
         for stream in (False, True):
             out.append(("tools", f"{s}{'-stream' if stream else ''}", [post("/v1/chat/completions", chat(s, tools=TOOLS, stream=stream))]))
         out.append(("tools", f"{s}-single", [post("/v1/chat/completions", chat(s, tools=TOOLS, parallel_tool_calls=False))]))
@@ -91,7 +91,7 @@ def error_cases() -> list[tuple[str, str, list[Any]]]:
     bodies = {
         "not-json": b"{nope", "list-body": b"[]", "null-body": b"null", "empty-body": b"", "string-body": b'"x"',
         "bad-utf8": b'{"messages": "\xff"}', "trailing-comma": b'{"a": 1,}',
-        "n-two": chat("plain", n=2), "logprobs": chat("plain", logprobs=True), "top-logprobs": chat("plain", top_logprobs=3),
+        "n-seventeen": chat("plain", n=17), "logprobs": chat("plain", logprobs=True), "top-logprobs": chat("plain", top_logprobs=3),
         "temperature-text": chat("plain", temperature="abc"), "min-p": chat("plain", min_p=2), "top-k-float": chat("plain", top_k=1.5),
         "ignore-eos-null": chat("plain", ignore_eos=None), "stop-empty": chat("plain", stop=[""]), "stop-int": chat("plain", stop=5),
         "messages-missing": {"model": "x"}, "messages-empty": {"messages": []}, "role-robot": {"messages": [{"role": "robot", "content": "x"}]},
@@ -151,8 +151,8 @@ def response_cases() -> list[tuple[str, str, list[Any]]]:
         ("responses", "delete-collection", [request("DELETE", "/v1/responses")]),
         ("responses", "post-with-id", [post("/v1/responses/resp_x", {"input": "x"})]),
     ]
-    refusals = {"include": {"input": "x", "include": ["reasoning.encrypted_content"]}, "truncation": {"input": "x", "truncation": "auto"},
-                "background": {"input": "x", "background": True}, "empty-input": {"input": []}, "item-type": {"input": [{"type": "bogus"}]},
+    refusals = {"include": {"input": "x", "include": ["reasoning.bogus"]}, "truncation": {"input": "x", "truncation": "auto"},
+                "background": {"input": "x", "background": True, "stream": True}, "empty-input": {"input": []}, "item-type": {"input": [{"type": "bogus"}]},
                 "tool-type": {"input": "x", "tools": [{"type": "web_search"}]}, "metadata": {"input": "x", "metadata": {str(i): "v" for i in range(17)}},
                 "not-json": b"{", "list-body": b"[1]", "format": {"input": "x", "text": {"format": {"type": "bogus"}}},
                 "content-part": {"input": [{"role": "user", "content": [{"type": "input_file"}]}]}, "role": {"input": [{"role": "robot", "content": "x"}]},
@@ -210,7 +210,7 @@ def token_cases() -> list[tuple[str, str, list[Any]]]:
 
 def framing_cases() -> list[tuple[str, str, list[Any], dict[str, Any]]]:
     hi = chat("plain")
-    head = "POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\n"
+    head = "POST /v1/chat/completions HTTP/1.1\r\nHost: parity\r\n"
     bad = [("Transfer-Encoding: chunked\r\nContent-Length: 2", b"0\r\n\r\n"), ("Transfer-Encoding: gzip", b""),
            ("Transfer-Encoding: gzip, chunked", b"0\r\n\r\n"), ("Transfer-Encoding: chunked, chunked", b"0\r\n\r\n"),
            ("Content-Length: bad", b""), ("Content-Length: -1", b""), ("Content-Length: 2\r\nContent-Length: 3", b"{}"),
@@ -241,13 +241,13 @@ def framing_cases() -> list[tuple[str, str, list[Any], dict[str, Any]]]:
         ("framing", "bad-version", [b"GET / HTTX/1.1\r\n\r\n"], {}),
         ("framing", "http09", [b"GET /health\r\n"], {}),
         ("framing", "http09-post", [b"POST /health\r\n"], {}),
-        ("framing", "four-words", [b"GET / x HTTP/1.1\r\nHost: x\r\n\r\n"], {}),
+        ("framing", "four-words", [b"GET / x HTTP/1.1\r\nHost: parity\r\n\r\n"], {}),
         ("framing", "http2", [b"GET / HTTP/2.0\r\n\r\n"], {}),
         ("framing", "long-header", [b"GET / HTTP/1.1\r\nX: " + b"a" * 70000 + b"\r\n\r\n"], {}),
         ("framing", "many-headers", [b"GET / HTTP/1.1\r\n" + b"".join(b"X-%d: y\r\n" % i for i in range(105)) + b"\r\n"], {}),
         ("framing", "blank-line", [b"\r\n"], {}),
         ("framing", "double-slash", [get("//health")], {}),
-        ("framing", "latin1-path", [b"GET /caf\xe9 HTTP/1.1\r\n\r\n"], {}),
+        ("framing", "latin1-path", [b"GET /caf\xe9 HTTP/1.1\r\nHost: parity\r\n\r\n"], {}),
         ("framing", "decisions", [post("/v1/decisions", {"input": "x"})], {}),
     ]
     return out

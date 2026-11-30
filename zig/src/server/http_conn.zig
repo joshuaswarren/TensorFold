@@ -1,8 +1,11 @@
 //! One HTTP/1.1 connection as Python's BaseHTTPRequestHandler serves it: bounded heads, keep-alive, error pages.
 const std = @import("std");
-const posix = std.posix;
+const platform = @import("sys");
+const posix = platform.posix;
 const Allocator = std.mem.Allocator;
 const log = @import("log.zig");
+const deadline = @import("http_deadline.zig");
+const scope = @import("auth_scope.zig");
 
 pub const max_line = 65536;
 pub const max_headers = 100;
@@ -13,6 +16,7 @@ pub const Timeouts = struct {
     idle_ms: i32 = 900_000, // a kept-alive connection waiting for its next request
     read_ms: i32 = 120_000, // a request whose next bytes stop arriving
     write_ms: i32 = 300_000, // a client that stops reading
+    request: deadline.Policy = .{},
 };
 
 pub const IoError = error{ Closed, Timeout };
@@ -26,10 +30,26 @@ pub const StatusHook = struct {
     call: *const fn (ctx: *anyopaque, conn: *Conn, code: u16) void,
 };
 
+pub const ReadHooks = struct {
+    ctx: *anyopaque,
+    now: *const fn (*anyopaque) i64,
+    read: *const fn (*anyopaque, []u8, i32) IoError!usize,
+};
+
+/// A cancellation check that replaces ``peerGone``'s socket probe.
+pub const GoneHook = struct { ctx: *anyopaque, call: *const fn (*anyopaque) bool };
+
 pub const Conn = struct {
     fd: posix.socket_t,
     peer: []const u8,
     timeouts: Timeouts = .{},
+    budget: deadline.Budget = .{},
+    read_hooks: ?ReadHooks = null,
+    /// Asked each second while no request is in progress; true gives the connection's slot up.
+    shed: ?@import("http_admission.zig").Shed = null,
+    /// No byte of the next request has arrived yet; set by ``readRequest``.
+    awaiting: bool = false,
+    write_hooks: ?struct { ctx: *anyopaque, write: *const fn (*anyopaque, []const u8) error{Closed}!void } = null,
     buf: []u8,
     start: usize = 0,
     end: usize = 0,
@@ -37,17 +57,28 @@ pub const Conn = struct {
     gpa: Allocator,
     /// Per request, reset by ``readRequest``.
     close: bool = true,
+    response_complete: bool = false,
     version: []const u8 = "HTTP/0.9",
     method: []const u8 = "",
     path: []const u8 = "",
     requestline: []const u8 = "",
+    /// The reply id once assigned (chatcmpl-, cmpl-, speech-, images-); null until then.
+    id: ?[]const u8 = null,
     headers: []Header = &.{},
     key_label: ?[]const u8 = null,
+    cors_vary: bool = false,
+    cors_origin: ?[]const u8 = null, // admitted origin for this request; every response start, including SSE, uses it
+    key_scopes: scope.Scopes = scope.full,
+    key_digest: ?[32]u8 = null,
     auth_enabled: bool = false,
     counted: bool = false,
+    /// The admission lease of the request a route handler runs, set by routes (n choices widen it); else null.
+    lease: ?*@import("request_admission.zig").Lease = null,
     hook: ?StatusHook = null,
     broken: bool = false,
     quiet_log: bool = false,
+    /// Answers ``peerGone`` in place of the socket probe (a WebSocket session reads its own frames).
+    gone_hook: ?GoneHook = null,
 
     pub fn init(gpa: Allocator, fd: posix.socket_t, peer: []const u8) !Conn {
         return .{ .fd = fd, .peer = peer, .gpa = gpa, .buf = try gpa.alloc(u8, 2 * max_line + 8192) };
@@ -58,7 +89,8 @@ pub const Conn = struct {
         c.out.deinit(c.gpa);
     }
 
-    fn fill(c: *Conn, timeout_ms: i32) IoError!usize {
+    /// Reads what the socket has into the buffer, waiting up to ``timeout_ms``; 0 is EOF.
+    pub fn readSome(c: *Conn, timeout_ms: i32) IoError!usize {
         if (c.start == c.end) {
             c.start = 0;
             c.end = 0;
@@ -67,12 +99,46 @@ pub const Conn = struct {
             c.end -= c.start;
             c.start = 0;
         }
-        var fds = [_]posix.pollfd{.{ .fd = c.fd, .events = posix.POLL.IN, .revents = 0 }};
-        const ready = posix.poll(&fds, timeout_ms) catch return error.Closed;
-        if (ready == 0) return error.Timeout;
-        const got = posix.read(c.fd, c.buf[c.end..]) catch return error.Closed;
+        const wait = try c.budget.wait(c.nowMs(), timeout_ms);
+        const got = if (c.read_hooks) |h| try h.read(h.ctx, c.buf[c.end..], wait) else blk: {
+            try c.awaitInput(wait);
+            break :blk posix.read(c.fd, c.buf[c.end..]) catch return error.Closed;
+        };
+        if (got > 0) c.awaiting = false;
+        if (got > 0) c.budget.arrived(c.nowMs(), c.timeouts.request);
+        _ = try c.budget.wait(c.nowMs(), timeout_ms);
         c.end += got;
         return got;
+    }
+
+    /// The bytes read but not yet consumed.
+    pub fn pending(c: *const Conn) []u8 {
+        return c.buf[c.start..c.end];
+    }
+
+    /// Marks the first ``n`` pending bytes consumed.
+    pub fn consume(c: *Conn, n: usize) void {
+        std.debug.assert(n <= c.end - c.start);
+        c.start += n;
+    }
+
+    /// Waits up to `wait` ms for input; with no request in progress it wakes each second to ask ``shed``.
+    fn awaitInput(c: *Conn, wait: i32) IoError!void {
+        var fds = [_]posix.pollfd{.{ .fd = c.fd, .events = posix.POLL.IN, .revents = 0 }};
+        var left = wait;
+        while (true) {
+            const slice = if (c.awaiting and c.shed != null) @min(left, 1000) else left;
+            const ready = posix.poll(&fds, slice) catch return error.Closed;
+            if (ready != 0) return;
+            left -= slice;
+            if (left <= 0) return error.Timeout;
+            if (c.shed.?.due(wait - left)) return error.Timeout;
+        }
+    }
+
+    pub fn nowMs(c: *const Conn) i64 {
+        if (c.read_hooks) |h| return h.now(h.ctx);
+        return @intCast(std.Io.Clock.awake.now(log.io()).toMilliseconds());
     }
 
     /// ``rfile.readline(limit)``: through the newline, ``limit`` bytes, or what is left before EOF.
@@ -80,6 +146,7 @@ pub const Conn = struct {
         var line: std.ArrayList(u8) = .empty;
         var wait = timeout_ms;
         while (true) {
+            _ = try c.budget.wait(c.nowMs(), wait);
             const avail = c.buf[c.start..c.end];
             const scan = avail[0..@min(avail.len, limit - line.items.len)];
             if (std.mem.indexOfScalar(u8, scan, '\n')) |i| {
@@ -90,7 +157,7 @@ pub const Conn = struct {
             try line.appendSlice(a, scan);
             c.start += scan.len;
             if (line.items.len >= limit) return line.items;
-            if (try c.fill(wait) == 0) return line.items;
+            if (try c.readSome(wait) == 0) return line.items;
             wait = c.timeouts.read_ms;
         }
     }
@@ -99,7 +166,8 @@ pub const Conn = struct {
     pub fn readExact(c: *Conn, a: Allocator, list: *std.ArrayList(u8), n: usize) (IoError || Allocator.Error)!usize {
         var want = n;
         while (want > 0) {
-            if (c.start == c.end and try c.fill(c.timeouts.read_ms) == 0) break;
+            _ = try c.budget.wait(c.nowMs(), c.timeouts.read_ms);
+            if (c.start == c.end and try c.readSome(c.timeouts.read_ms) == 0) break;
             const take = @min(want, c.end - c.start);
             try list.appendSlice(a, c.buf[c.start .. c.start + take]);
             c.start += take;
@@ -111,6 +179,7 @@ pub const Conn = struct {
     /// Whether the peer has gone: readable with nothing to read (Python's socket_cancellation).
     pub fn peerGone(c: *Conn) bool {
         if (c.broken) return true;
+        if (c.gone_hook) |h| return h.call(h.ctx);
         var fds = [_]posix.pollfd{.{ .fd = c.fd, .events = posix.POLL.IN | posix.POLL.PRI, .revents = 0 }};
         const ready = posix.poll(&fds, 0) catch return true;
         if (ready == 0) return false;
@@ -126,6 +195,7 @@ pub const Conn = struct {
     /// Writes ``data`` whole; a write that cannot progress for ``write_ms`` marks the client gone.
     pub fn writeAll(c: *Conn, data: []const u8) error{Closed}!void {
         if (c.broken) return error.Closed;
+        if (c.write_hooks) |h| return h.write(h.ctx, data) catch c.fail();
         var sent: usize = 0;
         while (sent < data.len) {
             var fds = [_]posix.pollfd{.{ .fd = c.fd, .events = posix.POLL.OUT, .revents = 0 }};
@@ -165,8 +235,17 @@ pub const Conn = struct {
 
     /// Reads and parses one request head; error replies are sent here, as ``parse_request`` sends them.
     pub fn readRequest(c: *Conn, a: Allocator, idle: bool) Allocator.Error!Outcome {
+        c.budget.head(c.nowMs(), idle and c.start == c.end, c.timeouts.request);
+        defer c.budget = .{};
+        c.awaiting = c.start == c.end;
         c.key_label = null;
+        c.cors_origin = null;
+        c.cors_vary = false;
+        c.key_scopes = scope.full;
+        c.key_digest = null;
+        c.id = null;
         c.counted = false;
+        c.response_complete = false;
         const raw = c.readLine(a, max_line + 1, if (idle) c.timeouts.idle_ms else c.timeouts.read_ms) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             else => {
@@ -238,10 +317,17 @@ pub const Conn = struct {
         while (true) {
             const line = c.readLine(a, max_line + 1, c.timeouts.read_ms) catch |e| switch (e) {
                 error.OutOfMemory => return error.OutOfMemory,
-                else => "",
+                else => {
+                    c.close = true;
+                    return false;
+                },
             };
             if (line.len > max_line) {
                 try c.sendError(a, 431, "Line too long", "got more than 65536 bytes when reading header line");
+                return false;
+            }
+            if (line.len == 0 or !std.mem.endsWith(u8, line, "\r\n")) {
+                try c.sendError(a, 400, "Incomplete or malformed request headers", null);
                 return false;
             }
             if (lines.items.len > max_headers) {
@@ -249,29 +335,31 @@ pub const Conn = struct {
                 return false;
             }
             try lines.append(a, line);
-            if (line.len == 0 or std.mem.eql(u8, line, "\r\n") or std.mem.eql(u8, line, "\n")) break;
+            if (std.mem.eql(u8, line, "\r\n")) break;
         }
         var headers: std.ArrayList(Header) = .empty;
         for (lines.items) |line| {
-            if (line.len == 0 or line[0] == '\r' or line[0] == '\n') break;
-            if (line[0] == ' ' or line[0] == '\t') {
-                if (headers.items.len == 0) continue;
-                const last = &headers.items[headers.items.len - 1];
-                last.value = try std.mem.concat(a, u8, &.{ last.value, "\r\n", std.mem.trimEnd(u8, line, "\r\n") });
-                continue;
-            }
-            const colon = std.mem.indexOfScalar(u8, line, ':') orelse break;
+            if (std.mem.eql(u8, line, "\r\n")) break;
+            if (line[0] == ' ' or line[0] == '\t') return c.badHead(a); // folded continuation lines are refused
+            const colon = std.mem.indexOfScalar(u8, line, ':') orelse return c.badHead(a);
             const name = line[0..colon];
-            if (!headerName(name)) break; // email's parser ends the head at a line that is not a header
-            const value = std.mem.trimEnd(u8, std.mem.trimStart(u8, line[colon + 1 ..], " \t"), "\r\n");
+            const value = std.mem.trim(u8, line[colon + 1 .. line.len - 2], " \t");
+            if (!headerName(name) or !headerValue(value)) return c.badHead(a);
             try headers.append(a, .{ .name = name, .value = value });
         }
         c.headers = headers.items;
         return true;
     }
 
+    fn badHead(c: *Conn, a: Allocator) Allocator.Error!bool {
+        c.close = true;
+        try c.sendError(a, 400, "Malformed HTTP headers", null);
+        return false;
+    }
+
     /// Python's ``send_response`` head: status line, Server and Date (nothing for HTTP/0.9).
     pub fn startResponse(c: *Conn, code: u16, phrase: ?[]const u8) Allocator.Error!void {
+        c.response_complete = false;
         c.out.clearRetainingCapacity();
         if (c.quiet_log) c.quiet_log = false else log.request(c, code);
         if (code >= 200 and !c.counted) {
@@ -281,6 +369,10 @@ pub const Conn = struct {
         if (std.mem.eql(u8, c.version, "HTTP/0.9")) return;
         var date: [40]u8 = undefined;
         try c.out.print(c.gpa, "HTTP/1.1 {d} {s}\r\nServer: TensorFold\r\nDate: {s}\r\n", .{ code, phrase orelse reason(code), httpDate(&date) });
+        if (c.cors_origin) |origin| {
+            try c.addHeader("Access-Control-Allow-Origin", origin);
+        }
+        if (c.cors_vary or c.cors_origin != null) try c.addHeader("Vary", "Origin");
     }
 
     pub fn addHeader(c: *Conn, name: []const u8, value: []const u8) Allocator.Error!void {
@@ -297,18 +389,25 @@ pub const Conn = struct {
         c.out.appendSlice(c.gpa, body) catch return c.fail();
         try c.writeAll(c.out.items);
         c.out.clearRetainingCapacity();
+        c.response_complete = true;
     }
 
     /// A JSON reply with Python's ``_send_json`` headers.
     pub fn sendJson(c: *Conn, code: u16, body: []const u8) void {
-        c.sendJsonOr(code, body) catch {};
+        c.sendJsonWith(code, body, &.{});
     }
 
-    fn sendJsonOr(c: *Conn, code: u16, body: []const u8) !void {
+    /// ``sendJson`` with ``extra`` name/value headers (``Retry-After``, say) before the body.
+    pub fn sendJsonWith(c: *Conn, code: u16, body: []const u8, extra: []const [2][]const u8) void {
+        c.sendJsonOr(code, body, extra) catch {};
+    }
+
+    fn sendJsonOr(c: *Conn, code: u16, body: []const u8, extra: []const [2][]const u8) !void {
         try c.startResponse(code, null);
         try c.addHeader("Content-Type", "application/json");
         var len: [24]u8 = undefined;
         try c.addHeader("Content-Length", try std.fmt.bufPrint(&len, "{d}", .{body.len}));
+        for (extra) |kv| try c.addHeader(kv[0], kv[1]);
         if (c.close) try c.addHeader("Connection", "close");
         try c.finish(body);
     }
@@ -355,7 +454,14 @@ const error_page =
 ;
 
 fn headerName(name: []const u8) bool {
-    for (name) |ch| if (ch < 0x21 or ch > 0x7e) return false;
+    for (name) |ch| {
+        if (!std.ascii.isAlphanumeric(ch) and std.mem.indexOfScalar(u8, "!#$%&'*+-.^_`|~", ch) == null) return false;
+    }
+    return name.len > 0;
+}
+
+fn headerValue(value: []const u8) bool {
+    for (value) |ch| if ((ch < 0x20 and ch != '\t') or ch == 0x7f) return false;
     return true;
 }
 
@@ -380,8 +486,11 @@ pub fn reason(code: u16) []const u8 {
         200 => "OK",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         414 => "URI Too Long",
+        429 => "Too Many Requests",
+        422 => "Unprocessable Entity",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         501 => "Not Implemented",

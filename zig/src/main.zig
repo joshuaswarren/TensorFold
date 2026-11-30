@@ -223,7 +223,7 @@ fn generateGpu(gpa: std.mem.Allocator, metal: *nemotron.backend.Metal, prompt: [
     return r;
 }
 
-/// A GPU round handing its stream to the lane core after `after` commits, as a server does when a request arrives; a second stream joins.
+/// GPU round handing its stream to the lane core after `after` commits; a second stream joins.
 fn generateHanded(gpa: std.mem.Allocator, io: std.Io, metal: *nemotron.backend.Metal, cfg: *const lanes.Config, prompt: []const u32, max_new: u32, eos: []const u32, o: nemotron.gpu_round.Options, after: usize) ![2][]const u32 {
     var clock = nemotron.timing.RoundClock{ .b = metal, .wall = .{ .io = io } };
     var engine = lanes.Engine.init(gpa, cfg, metal.backend(), clock.clock());
@@ -276,6 +276,7 @@ pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const argv = try init.minimal.args.toSlice(arena);
     if (cluster.cli.wants(@ptrCast(argv[1..]))) std.process.exit(try cluster.cli.main(init, argv[1..]));
+    if (cluster.validate.wants(@ptrCast(argv[1..]))) std.process.exit(try cluster.validate.main(init, argv[1..]));
     if (checkpoint_cli.wants(@ptrCast(argv[1..]))) std.process.exit(try checkpoint_cli.main(init, argv[1..]));
     const o = try parseArgs(arena, argv);
     cli_chunks = o.chunks;
@@ -298,7 +299,7 @@ pub fn main(init: std.process.Init) !void {
     defer metal.deinit();
     metal.concurrent = !o.serial;
     if (metal.head != null) {
-        try nemotron.timing.measure(metal);
+        try nemotron.timing.measure(metal, init.io);
         const k = metal.costs;
         std.debug.print("windows of 1 to {d} rows (ms):", .{k.windows});
         for (k.window[0..k.windows]) |w| std.debug.print(" {d:.2}", .{w.ms});

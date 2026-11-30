@@ -18,12 +18,28 @@ pub const Activation = struct {
 
 /// Macro nesting limit; Python's own frame budget runs out earlier, so this only guards the stack.
 const max_depth = 400;
+/// A render's steps, stack and scratch bytes; only a template written to exhaust the server reaches one of them.
+pub const Limits = struct { steps: u64 = 50_000_000, stack: usize = 4 << 20, bytes: usize = 1 << 30 };
 
 pub const Ctx = struct {
     rt: v.Rt,
     vars: *const v.Map,
-    out: *std.ArrayList(u8),
+    out: *v.Buffer,
     depth: usize = 0,
+    limits: Limits = .{},
+    steps: u64 = 0,
+    /// The stack where the render began; frames differ too much in size for a count of levels to bound it.
+    base: usize = 0,
+    /// Where each request message's own output began (template.zig `renderMarked`); null: not recorded.
+    marks: ?*Marks = null,
+
+    /// One more statement list or loop-filter test: a step of the render, taken only while the stack has room.
+    fn enter(c: *Ctx) Error!void {
+        c.steps += 1;
+        if (c.steps > c.limits.steps) return c.rt.fail("the chat template ran more than {d} steps", .{c.limits.steps});
+        if (c.base == 0) c.base = @frameAddress();
+        if (c.base -| @frameAddress() > c.limits.stack) return c.rt.fail("the chat template recursed more than {d} KiB of stack deep", .{c.limits.stack >> 10});
+    }
 
     fn resolve(c: *Ctx, name: []const u8) Error!Value {
         if (c.vars.get(name)) |x| return x;
@@ -31,6 +47,45 @@ pub const Ctx = struct {
         return c.rt.undef("'{s}' is undefined", .{name});
     }
 };
+
+pub const Marks = @import("marks.zig").Marks;
+
+const acc_min = 4096;
+
+fn accumulator(s: v.Str) ?*v.Buffer {
+    const b = s.accumulator orelse return null;
+    const current = b.str();
+    if (s.s.ptr != current.s.ptr or s.s.len != current.s.len) return null;
+    if (s.spans.ptr != current.spans.ptr or s.spans.len != current.spans.len) return null;
+    return b;
+}
+
+fn join(c: *Ctx, l: v.Str, r: v.Str) Error!v.Str {
+    const s = try joinText(c, l, r);
+    if (c.marks) |m| try m.joined(l, r, s);
+    return s;
+}
+
+fn joinText(c: *Ctx, l: v.Str, r: v.Str) Error!v.Str {
+    const a = c.rt.a;
+    const owned = accumulator(l);
+    if (l.s.len < acc_min and owned == null) {
+        var out: v.Buffer = .{};
+        try out.append(a, l);
+        try out.append(a, r);
+        return out.str();
+    }
+    const out = owned orelse blk: {
+        const b = try a.create(v.Buffer);
+        b.* = .{};
+        try b.appendRetained(a, l);
+        break :blk b;
+    };
+    try out.appendRetained(a, r);
+    var result = out.str();
+    result.accumulator = out;
+    return result;
+}
 
 const Flow = enum { normal, brk, cont };
 
@@ -82,20 +137,25 @@ fn assignByName(c: *Ctx, act: *Activation, t: ast.Target, x: Value) Error!void {
 }
 
 fn exec(c: *Ctx, act: *Activation, body: []const ast.Stmt) Error!Flow {
+    try c.enter();
     for (body) |st| switch (st) {
         .output => |pieces| for (pieces) |pc| switch (pc) {
-            .text => |t| try c.out.appendSlice(c.rt.a, t),
-            .expr => |e| try c.out.appendSlice(c.rt.a, try v.toStr(&c.rt, try eval(c, act, e))),
+            .text => |t| try c.out.literal(c.rt.a, t),
+            .expr => |e| try emit(c, try v.asStr(&c.rt, try eval(c, act, e))),
         },
         .for_ => |f| try execFor(c, act, f),
         .if_ => |n| {
             const flow = try execIf(c, act, n);
             if (flow != .normal) return flow;
         },
-        .assign => |as| try assign(c, act, as.target, try eval(c, act, as.value)),
+        .assign => |as| {
+            const x = try eval(c, act, as.value);
+            if (c.marks) |m| m.bind(c.out, x);
+            try assign(c, act, as.target, x);
+        },
         .block_set => |b| {
             const inner = try enter(c, act, b.frame);
-            var text = Value.string(try capture(c, inner, b.body));
+            var text = Value{ .str = try capture(c, inner, b.body) };
             if (b.filter) |f| text = try applyFilters(c, inner, f, text);
             try assign(c, act, b.target, text);
         },
@@ -104,20 +164,27 @@ fn exec(c: *Ctx, act: *Activation, body: []const ast.Stmt) Error!Flow {
             mv.* = .{ .node = m, .closure = act, .name = m.name.id };
             (try slotOf(c, act, m.name.frame, m.name.slot)).* = .{ .macro = mv };
         },
-        .scoped => |sc| try c.out.appendSlice(c.rt.a, try capture(c, try enter(c, act, sc.frame), sc.body)),
+        .scoped => |sc| try emit(c, try capture(c, try enter(c, act, sc.frame), sc.body)),
         .break_ => return .brk,
         .continue_ => return .cont,
     };
     return .normal;
 }
 
-fn capture(c: *Ctx, act: *Activation, body: []const ast.Stmt) Error![]const u8 {
+fn emit(c: *Ctx, s: v.Str) Error!void {
+    const base = c.out.text.items.len;
+    try c.out.append(c.rt.a, s);
+    if (c.marks) |m| try m.carry(c.out, s, base);
+}
+
+fn capture(c: *Ctx, act: *Activation, body: []const ast.Stmt) Error!v.Str {
     const saved = c.out;
-    var buf: std.ArrayList(u8) = .empty;
+    var buf: v.Buffer = .{};
     c.out = &buf;
     defer c.out = saved;
     _ = try exec(c, act, body);
-    return buf.items;
+    if (c.marks) |m| try m.close(&buf, buf.str());
+    return buf.str();
 }
 
 fn execIf(c: *Ctx, act: *Activation, n: *const ast.If) Error!Flow {
@@ -132,6 +199,7 @@ fn execFor(c: *Ctx, act: *Activation, f: *const ast.For) Error!void {
         const tf = try enter(c, act, f.test_frame);
         var kept: std.ArrayList(Value) = .empty;
         for (items) |item| {
+            try c.enter(); // the filter runs no statement list, so each item it tests is a step of its own
             try assignByName(c, tf, f.target, item);
             if (v.truthy(try eval(c, tf, t))) try kept.append(c.rt.a, item);
         }
@@ -145,7 +213,12 @@ fn execFor(c: *Ctx, act: *Activation, f: *const ast.For) Error!void {
         const body = try enter(c, act, f.body_frame);
         if (f.uses_loop) body.slots[f.loop_name.slot] = .{ .loop = loop };
         try assign(c, body, f.target, item);
-        switch (try exec(c, body, f.body)) {
+        const at = c.out.text.items.len;
+        var saved: Marks.Saved = undefined;
+        if (c.marks) |m| saved = m.begin(c.out);
+        const flow = try exec(c, body, f.body);
+        if (c.marks) |m| try m.end(saved, c.out, at, item);
+        switch (flow) {
             .brk => break,
             .cont => continue,
             .normal => completed = true,
@@ -157,8 +230,19 @@ fn execFor(c: *Ctx, act: *Activation, f: *const ast.For) Error!void {
 fn args(c: *Ctx, act: *Activation, a: ast.Args) Error!struct { []Value, []Kw } {
     const pos = try c.rt.a.alloc(Value, a.pos.len);
     for (a.pos, pos) |e, *x| x.* = try eval(c, act, e);
-    const kw = try c.rt.a.alloc(Kw, a.kw.len);
+    var kw = try c.rt.a.alloc(Kw, a.kw.len);
     for (a.kw, kw) |k, *x| x.* = .{ .name = k.name, .value = try eval(c, act, k.value) };
+    if (a.dyn_kw) |expr| {
+        const expanded = try eval(c, act, expr);
+        if (expanded != .dict) return c.rt.fail("argument after ** must be a mapping", .{});
+        kw = try c.rt.a.realloc(kw, a.kw.len + expanded.dict.map.count());
+        for (expanded.dict.map.keys(), expanded.dict.map.values(), kw[a.kw.len..]) |name, value, *x| {
+            for (kw[0..a.kw.len]) |existing| {
+                if (std.mem.eql(u8, name, existing.name)) return c.rt.fail("got multiple values for keyword argument '{s}'", .{name});
+            }
+            x.* = .{ .name = name, .value = value, .name_spans = (try v.key(&c.rt, expanded.dict, name)).str.spans };
+        }
+    }
     return .{ pos, kw };
 }
 
@@ -182,6 +266,10 @@ pub fn call(c: *Ctx, callee: Value, pos: []const Value, kw: []const Kw) Error!Va
 
 /// Jinja2's Macro.__call__: positions first, keywords only for the rest, then defaults in the macro's frame.
 fn callMacro(c: *Ctx, m: *const v.Macro, pos: []const Value, kw: []const Kw) Error!Value {
+    if (c.marks) |mk| {
+        for (pos) |x| mk.bind(c.out, x);
+        for (kw) |k| mk.bind(c.out, k.value); // keyword arguments bind as positional ones do
+    }
     const node: *const ast.Macro = @ptrCast(@alignCast(m.node));
     const params = node.params;
     if (pos.len > params.len) return c.rt.fail("macro '{s}' takes not more than {d} argument(s)", .{ m.name, params.len });
@@ -207,7 +295,7 @@ fn callMacro(c: *Ctx, m: *const v.Macro, pos: []const Value, kw: []const Kw) Err
     if (c.depth >= max_depth) return c.rt.fail("maximum recursion depth exceeded", .{});
     c.depth += 1;
     defer c.depth -= 1;
-    return Value.string(try capture(c, act, node.body));
+    return .{ .str = try capture(c, act, node.body) };
 }
 
 fn number(c: *Ctx, x: Value, op: []const u8) Error!Value {
@@ -251,7 +339,11 @@ fn htmlEscape(c: *Ctx, s: []const u8) Error![]const u8 {
 
 pub fn escape(c: *Ctx, x: Value) Error!Value {
     if (x == .str and x.str.safe) return x;
-    return .{ .str = .{ .s = try htmlEscape(c, try v.toStr(&c.rt, x)), .safe = true } };
+    const original = try v.asStr(&c.rt, x);
+    const text = try htmlEscape(c, original.s);
+    var out = if (std.mem.eql(u8, text, original.s)) original else try v.Str.derived(c.rt.a, text, original.spans.len > 0);
+    out.safe = true;
+    return .{ .str = out };
 }
 
 /// CPython's float floor division and modulo, signed like the divisor.
@@ -327,23 +419,29 @@ fn binop(c: *Ctx, op: ast.BinOp, l: Value, r: Value) Error!Value {
     if (isNum(l) and isNum(r)) return arith(c, op, l, r);
     if (op == .add and l == .str and r == .str) {
         const safe = l.str.safe or r.str.safe;
-        const ls = if (safe and !l.str.safe) try htmlEscape(c, l.str.s) else l.str.s;
-        const rs = if (safe and !r.str.safe) try htmlEscape(c, r.str.s) else r.str.s;
-        return .{ .str = .{ .s = try std.mem.concat(rt.a, u8, &.{ ls, rs }), .safe = safe } };
+        const ls = if (safe and !l.str.safe) (try escape(c, l)).str else l.str;
+        const rs = if (safe and !r.str.safe) (try escape(c, r)).str else r.str;
+        var out = try join(c, ls, rs);
+        out.safe = safe;
+        return .{ .str = out };
     }
     if (op == .add and l == .list and r == .list and l.list.seq == r.list.seq and (l.list.seq == .list or l.list.seq == .tuple))
-        return rt.list(try std.mem.concat(rt.a, Value, &.{ l.list.items, r.list.items }), l.list.seq);
+        return .{ .list = try l.list.concat(rt.a, r.list) };
     if (op == .mul and (l == .str or l == .list or r == .str or r == .list) and (isNum(l) or isNum(r)) and l != .float and r != .float) {
         const seq = if (isNum(l)) r else l;
-        const n = @max(0, intOf(if (isNum(l)) l else r));
+        // an empty sequence stays empty at any count, and the loops below would still count it out
+        const empty = if (seq == .str) seq.str.s.len == 0 else seq.list.items.len == 0;
+        const n = if (empty) 0 else @max(0, intOf(if (isNum(l)) l else r));
         if (seq == .str) {
-            var out: std.ArrayList(u8) = .empty;
-            for (0..@intCast(n)) |_| try out.appendSlice(rt.a, seq.str.s);
-            return .{ .str = .{ .s = out.items, .safe = seq.str.safe } };
+            var out: v.Buffer = .{};
+            for (0..@intCast(n)) |_| try out.append(rt.a, seq.str);
+            var text = out.str();
+            text.safe = seq.str.safe;
+            return .{ .str = text };
         }
         if (seq.list.seq == .list or seq.list.seq == .tuple) {
             var out: std.ArrayList(Value) = .empty;
-            for (0..@intCast(n)) |_| try out.appendSlice(rt.a, seq.list.items);
+            for (0..@intCast(n)) |_| try out.appendSlice(rt.a, try seq.list.values(rt.a));
             return rt.list(out.items, seq.list.seq);
         }
     }
@@ -387,7 +485,7 @@ pub fn eval(c: *Ctx, act: *Activation, e: *const ast.Expr) Error!Value {
             .int => |i| .{ .int = i },
             .big => |b| .{ .big = b },
             .float => |f| .{ .float = f },
-            .str => |s| Value.string(s),
+            .str => |s| Value.literal(s),
         },
         .name => |n| load(c, act, n),
         .getattr => |g| access.getattr(rt, try eval(c, act, g.obj), g.attr),
@@ -442,9 +540,9 @@ pub fn eval(c: *Ctx, act: *Activation, e: *const ast.Expr) Error!Value {
         },
         .binop => |b| binop(c, b.op, try eval(c, act, b.l), try eval(c, act, b.r)),
         .concat => |items| blk: {
-            var out: std.ArrayList(u8) = .empty;
-            for (items) |x| try out.appendSlice(rt.a, try v.toStr(rt, try eval(c, act, x)));
-            break :blk Value.string(out.items);
+            var out = try v.asStr(rt, try eval(c, act, items[0]));
+            for (items[1..]) |x| out = try join(c, out, try v.asStr(rt, try eval(c, act, x)));
+            break :blk .{ .str = out };
         },
         .list, .tuple => |items| blk: {
             const vals = try rt.a.alloc(Value, items.len);
@@ -457,6 +555,7 @@ pub fn eval(c: *Ctx, act: *Activation, e: *const ast.Expr) Error!Value {
             for (pairs) |p| {
                 const key = try eval(c, act, p.key);
                 if (key != .str) break :blk rt.fail("dict literals with non-string keys are not supported", .{});
+                if (key.str.spans.len > 0) try d.key_provenance.put(rt.a, key.str.s, key.str) else _ = d.key_provenance.remove(key.str.s);
                 try d.map.put(rt.a, key.str.s, try eval(c, act, p.value));
             }
             break :blk .{ .dict = d };

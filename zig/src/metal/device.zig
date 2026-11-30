@@ -1,10 +1,12 @@
 //! The GPU device: queues, buffers (zero-copy over mmap too), events and residency sets.
 const std = @import("std");
+const platform = @import("sys");
 const objc = @import("objc.zig");
 const types = @import("types.zig");
 const command = @import("command.zig");
 const sync = @import("sync.zig");
 const residency = @import("residency.zig");
+const metal4 = @import("metal4.zig");
 
 const Id = objc.Id;
 
@@ -28,11 +30,16 @@ pub const Buffer = struct {
         return @as([*]T, @ptrCast(@alignCast(self.contents())))[0..len];
     }
 
+    pub fn deviceId(self: Buffer) Id {
+        return objc.msg(Id, self.id, "device", .{});
+    }
+
     pub fn gpuAddress(self: Buffer) u64 {
         return objc.msg(u64, self.id, "gpuAddress", .{});
     }
 
     pub fn deinit(self: Buffer) void {
+        if (comptime metal4.enabled) metal4.forget(self.id);
         objc.release(self.id);
     }
 };
@@ -68,6 +75,11 @@ pub const Device = struct {
         return objc.msg(u64, self.id, "recommendedMaxWorkingSetSize", .{});
     }
 
+    /// The longest buffer this device makes, in bytes.
+    pub fn maxBufferLength(self: Device) u64 {
+        return objc.msg(u64, self.id, "maxBufferLength", .{});
+    }
+
     /// Bytes of every buffer and texture this device holds now.
     pub fn allocated(self: Device) u64 {
         return objc.msg(u64, self.id, "currentAllocatedSize", .{});
@@ -81,8 +93,23 @@ pub const Device = struct {
         return .{ .id = objc.msg(?Id, self.id, "newCommandQueue", .{}) orelse return error.NoQueue };
     }
 
+    /// Whether this Mac has Metal 4's command queues (macOS 26 and later).
+    pub fn hasMetal4(self: Device) bool {
+        return self.responds("newMTL4CommandQueue");
+    }
+
+    /// A queue taking `queue`'s calls through Metal 4, or error.Unsupported; TF_METAL4_TIMELINE=n stamps n rounds.
+    pub fn queue4(self: Device) Error!command.Queue {
+        if (comptime !metal4.enabled) return error.Unsupported;
+        if (!self.hasMetal4()) return error.Unsupported;
+        const rounds = platform.environment.read(u32, "TF_METAL4_TIMELINE", 0) catch 0;
+        const q = metal4.State.open(self.id, rounds) orelse return error.Unsupported;
+        return .{ .id = q.queue, .m4 = q };
+    }
+
     /// A new buffer of `len` bytes; `options` from types.ResourceOptions (shared storage by default).
     pub fn buffer(self: Device, len: usize, options: usize) Error!Buffer {
+        @import("pass_metrics.zig").buffer();
         const id = objc.msg(?Id, self.id, "newBufferWithLength:options:", .{ len, options });
         return .{ .id = id orelse return error.NoBuffer };
     }
@@ -139,10 +166,10 @@ pub const MappedFile = struct {
     size: usize,
 
     pub fn open(path: [*:0]const u8) !MappedFile {
-        const fd = std.c.open(path, .{ .ACCMODE = .RDONLY });
+        const fd = platform.c.open(path, .{ .ACCMODE = .RDONLY });
         if (fd < 0) return error.OpenFailed;
-        defer _ = std.c.close(fd);
-        const end = std.c.lseek(fd, 0, std.c.SEEK.END);
+        defer _ = platform.c.close(fd);
+        const end = platform.c.lseek(fd, 0, platform.c.SEEK.END);
         if (end <= 0) return error.EmptyFile;
         const size: usize = @intCast(end);
         const page = std.heap.pageSize();

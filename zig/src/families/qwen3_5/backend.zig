@@ -6,17 +6,32 @@ const c = @import("config.zig");
 const st = @import("state.zig");
 const fwd = @import("forward.zig");
 const Model = @import("model.zig").Model;
+const kvp = @import("../../core/metal_kv_pages.zig");
+const kv = @import("../../core/kv_pool.zig");
 const be = lanes.backend;
+
+test "zero grant: an attached Qwen drafter resumes after a long shared skip" {
+    var b: Metal = undefined;
+    b.width = 16;
+    b.options = .{ .capacity = 512, .streams = 16 };
+    try lanes.shared_draft_check.check(b.facts(), true);
+}
+const snapshot = @import("snapshot.zig");
+const prefill = @import("prefill.zig");
 
 pub const Options = struct { capacity: usize, chunk: usize = 128, streams: u32 = 8 };
 
 pub const Metal = struct {
+    residency: ?mtl.ResidencySet.Follow = null,
     gpa: std.mem.Allocator,
     model: *Model,
     options: Options,
     scratch: st.Scratch,
     width: u32 = 1,
     caches: std.AutoHashMapUnmanaged(*lanes.Stream, *st.Cache) = .empty,
+    pages: ?*kvp.Pages = null, // TF_QWEN35_METAL_KV_PAGES=1: the streams' keys and values in the core pool's pages
+    taken: []bool = &.{}, // a lane a paged stream holds
+    fills: std.AutoHashMapUnmanaged(*lanes.Stream, usize) = .empty, // each stepped prompt pass's next row (#3021)
 
     pub fn init(gpa: std.mem.Allocator, model: *Model, options: Options) !*Metal {
         const out = try gpa.create(Metal);
@@ -35,12 +50,16 @@ pub const Metal = struct {
     }
 
     pub fn deinit(self: *Metal) void {
+        mtl.resident.streams.set(self, null);
         var it = self.caches.valueIterator();
         while (it.next()) |cache| {
             cache.*.deinit();
             self.gpa.destroy(cache.*);
         }
         self.caches.deinit(self.gpa);
+        self.fills.deinit(self.gpa);
+        if (self.pages) |p| p.deinit();
+        self.gpa.free(self.taken);
         self.scratch.deinit();
         self.gpa.destroy(self);
     }
@@ -50,7 +69,7 @@ pub const Metal = struct {
     }
 
     pub fn backend(self: *Metal) be.Backend {
-        return .{ .ptr = self, .vtable = &.{ .prefill = prefillFn, .first = firstFn, .queue = queueFn, .read = readFn, .verify = verifyFn, .keep = keepFn, .draft = draftFn, .release = releaseFn } };
+        return .{ .ptr = self, .vtable = &.{ .prefill = prefillFn, .prefill_step = prefillStepFn, .cancel_prefill = cancelPrefillFn, .first = firstFn, .first_masked = firstMaskedFn, .queue = queueFn, .read = readFn, .verify = verifyFn, .keep = keepFn, .draft = draftFn, .release = releaseFn, .reports_fill = true } };
     }
 
     fn cast(ptr: *anyopaque) *Metal {
@@ -61,33 +80,98 @@ pub const Metal = struct {
         return self.caches.get(stream) orelse error.UnknownQwenStream;
     }
 
-    fn prefillFn(ptr: *anyopaque, stream: *lanes.Stream) !void {
-        const self = cast(ptr);
-        const ids = stream.prompt();
-        if (ids.len == 0 or ids.len + stream.max_new > self.options.capacity or self.caches.contains(stream)) return error.InvalidQwenPrompt;
+    /// `lanes_n` streams over `pages` pages of the planned layout, the arena and tables in the residency set.
+    pub fn attachPages(self: *Metal, l: kv.Layout, lanes_n: u32, pages: usize, most_tokens: u64) !void {
+        const sized = kvp.Pages.bytes(l, lanes_n, pages, most_tokens);
+        if (sized.arena > self.model.device.maxBufferLength()) return error.ArenaTooLarge;
+        const arena = try self.scratch.memory.alloc(@intCast(sized.arena));
+        const tables = try self.scratch.memory.alloc(@intCast(sized.tables));
+        self.taken = try self.gpa.alloc(bool, lanes_n);
+        @memset(self.taken, false);
+        self.pages = try kvp.Pages.initIn(self.gpa, l, lanes_n, pages, most_tokens, arena, tables);
+        self.options.streams = lanes_n;
+    }
+
+    pub fn newCache(self: *Metal, capacity: usize) !*st.Cache {
+        return self.newPagedCache(capacity, null);
+    }
+
+    fn newPagedCache(self: *Metal, capacity: usize, paged: ?st.Paged) !*st.Cache {
         const cache = try self.gpa.create(st.Cache);
         errdefer self.gpa.destroy(cache);
+        cache.* = try st.Cache.initPaged(self.gpa, self.model.device, capacity, paged);
+        cache.memory.setResident(self.residency);
+        return cache;
+    }
+
+    fn prefillFn(ptr: *anyopaque, stream: *lanes.Stream) !void {
+        const self = cast(ptr);
+        const cache = try self.opening(stream);
+        errdefer self.drop(stream);
+        try prefill.run(cache, stream, self.options.chunk, self, promptChunk);
+    }
+
+    /// The prompt checked, a lane admitted (paged) and the stream's cache made: what a pass runs on.
+    fn opening(self: *Metal, stream: *lanes.Stream) !*st.Cache {
+        const ids = stream.prompt();
+        if (ids.len == 0 or ids.len + stream.max_new > self.options.capacity or self.caches.contains(stream)) return error.InvalidQwenPrompt;
         const capacity = @min(self.options.capacity, ids.len + stream.max_new + st.window_rows);
-        cache.* = try st.Cache.init(self.gpa, self.model.device, capacity);
+        const paged = try admitLane(self, capacity);
+        errdefer if (paged) |p| leaveLane(self, p.lane);
+        const cache = try self.newPagedCache(capacity, paged);
+        errdefer self.gpa.destroy(cache);
         errdefer cache.deinit();
-        var at: usize = 0;
-        while (at < ids.len) {
-            var end: usize = @min(ids.len, at + self.options.chunk);
-            for (stream.chunks) |boundary| if (boundary > at) {
-                end = @min(end, boundary);
-                break;
-            };
-            try fwd.run(self.model, &self.scratch, &.{.{ .cache = cache, .rows = end - at }}, ids[at..end], false, .last);
-            at = end;
-        }
         try self.caches.put(self.gpa, stream, cache);
+        return cache;
+    }
+
+    /// One chunk a call at the whole pass's cuts, each through promptChunk (no chunk_invariant: `max_rows` unused).
+    fn prefillStepFn(ptr: *anyopaque, stream: *lanes.Stream, _: u32) !bool {
+        const self = cast(ptr);
+        if (!self.fills.contains(stream)) {
+            const cache = try self.opening(stream);
+            errdefer self.drop(stream);
+            try self.fills.put(self.gpa, stream, prefill.open(cache, stream));
+        }
+        errdefer self.drop(stream);
+        const done = try prefill.step(try self.cacheOf(stream), stream, self.fills.getPtr(stream).?, self.options.chunk, self, promptChunk);
+        if (done) _ = self.fills.remove(stream);
+        return done;
+    }
+
+    /// The host cancels between chunks: the state at the last chunk's end is kept (no prompt work runs).
+    fn cancelPrefillFn(ptr: *anyopaque, stream: *lanes.Stream) !void {
+        const self = cast(ptr);
+        if (self.fills.get(stream)) |at| stream.keepInterruptedPrefill(@intCast(at));
+    }
+
+    /// A pass that failed, or a stream that leaves (mid-pass too): its row, lane and cache go.
+    fn drop(self: *Metal, stream: *lanes.Stream) void {
+        _ = self.fills.remove(stream);
+        if (self.caches.fetchRemove(stream)) |entry| {
+            if (entry.value.paged) |p| leaveLane(self, p.lane);
+            entry.value.deinit();
+            self.gpa.destroy(entry.value);
+        }
+    }
+
+    fn promptChunk(self: *Metal, cache: *st.Cache, ids: []const u32) !void {
+        try coverRows(cache, cache.len + ids.len);
+        try fwd.run(self.model, &self.scratch, &.{.{ .cache = cache, .rows = ids.len }}, ids, false, .last);
     }
 
     fn firstFn(ptr: *anyopaque, stream: *lanes.Stream, position: u64) !u64 {
         const self = cast(ptr);
         const cache = try self.cacheOf(stream);
         if (position != cache.len) return error.InvalidQwenPosition;
-        return try draw(self.gpa, cache.logits.slice(u16, c.vocab), stream.sampling, position);
+        return try draw(self.gpa, cache.logits.slice(u16, c.vocab), stream.sampling, position, &.{});
+    }
+
+    fn firstMaskedFn(ptr: *anyopaque, stream: *lanes.Stream, position: u64, mask: []const u32) !u64 {
+        const self = cast(ptr);
+        const cache = try self.cacheOf(stream);
+        if (position != cache.len) return error.InvalidQwenPosition;
+        return try draw(self.gpa, cache.logits.slice(u16, c.vocab), stream.sampling, position, mask);
     }
 
     fn queueFn(ptr: *anyopaque, stream: *lanes.Stream, feed: be.Feed, position: u64) !u64 {
@@ -98,8 +182,9 @@ pub const Metal = struct {
             .value => |v| v,
             .handle => |h| @intCast(h),
         };
+        try coverRows(cache, cache.len + 1);
         try fwd.run(self.model, &self.scratch, &.{.{ .cache = cache, .rows = 1 }}, &.{token}, false, .all);
-        return try draw(self.gpa, cache.logits.slice(u16, c.vocab), stream.sampling, position);
+        return try draw(self.gpa, cache.logits.slice(u16, c.vocab), stream.sampling, position, &.{});
     }
 
     fn readFn(_: *anyopaque, handle: u64) !u32 {
@@ -116,8 +201,10 @@ pub const Metal = struct {
         for (windows, 0..) |w, i| {
             const rows = w.rows();
             if (w.parents != null or w.held != 0 or rows > st.window_rows or total + rows > st.batch_rows or w.positions.len != rows) return error.UnsupportedQwenWindow;
+            if (w.masks.len != 0 and w.masks.len != rows * mask_words) return error.InvalidQwenMasks;
             const cache = try self.cacheOf(w.stream);
             for (w.positions, 0..) |p, r| if (p != cache.len + r + 1) return error.InvalidQwenPosition;
+            try coverRows(cache, cache.len + rows);
             segments[i] = .{ .cache = cache, .rows = rows };
             ids[total] = w.pending;
             @memcpy(ids[total + 1 ..][0..w.tokens.len], w.tokens);
@@ -128,7 +215,10 @@ pub const Metal = struct {
         var base: usize = 0;
         for (windows, out) |w, o| {
             if (o.sampled.len != w.rows() or o.drafts.len != w.tokens.len) return error.InvalidQwenOutputs;
-            for (o.sampled, w.positions, 0..) |*t, p, r| t.* = try draw(self.gpa, logits[(base + r) * c.vocab ..][0..c.vocab], w.stream.sampling, p);
+            for (o.sampled, w.positions, 0..) |*t, p, r| {
+                const mask = if (w.masks.len > 0) w.masks[r * mask_words ..][0..mask_words] else &.{};
+                t.* = try draw(self.gpa, logits[(base + r) * c.vocab ..][0..c.vocab], w.stream.sampling, p, mask);
+            }
             @memcpy(o.drafts, w.tokens);
             base += w.rows();
         }
@@ -144,76 +234,58 @@ pub const Metal = struct {
     }
 
     fn releaseFn(ptr: *anyopaque, stream: *lanes.Stream) void {
-        const self = cast(ptr);
-        if (self.caches.fetchRemove(stream)) |entry| {
-            entry.value.deinit();
-            self.gpa.destroy(entry.value);
-        }
+        cast(ptr).drop(stream);
     }
 };
 
-pub fn value(word: u16) f64 {
-    return @as(f32, @bitCast(@as(u32, word) << 16));
+pub const Snaps = struct {
+    fn metal(ptr: *anyopaque) *Metal {
+        return @ptrCast(@alignCast(ptr));
+    }
+    pub fn bytes(_: *anyopaque, at: u32) u64 {
+        return snapshot.bytes(at);
+    }
+    pub fn save(ptr: *anyopaque, owner: ?*anyopaque, at: u32) anyerror!*anyopaque {
+        const self = metal(ptr);
+        const cache = try self.cacheOf(@ptrCast(@alignCast(owner orelse return error.NoStream)));
+        return @ptrCast(try snapshot.save(self.gpa, cache, at));
+    }
+    pub fn restore(_: *anyopaque, _: ?*anyopaque, _: *anyopaque) anyerror!void {
+        return error.RestoredInPrefill;
+    }
+    pub fn drop(ptr: *anyopaque, saved: *anyopaque) void {
+        snapshot.drop(metal(ptr).gpa, @ptrCast(@alignCast(saved)));
+    }
+};
+
+/// A free lane with `capacity` rows' pages promised, or null unpaged; LaneMemory: none free or the pool is full now.
+fn admitLane(self: *Metal, capacity: usize) !?st.Paged {
+    const p = self.pages orelse return null;
+    const lane = for (self.taken, 0..) |t, i| {
+        if (!t) break i;
+    } else return error.LaneMemory;
+    try p.admit(lane, p.layout.pages(capacity));
+    self.taken[lane] = true;
+    return .{ .pages = p, .lane = lane };
 }
 
-/// Select the unchanged top-k candidate set before calling the shared fp64 keyed sampler.
-pub fn draw(gpa: std.mem.Allocator, logits: []const u16, settings: ?lanes.Sampling, position: u64) !u32 {
-    var best: usize = 0;
-    for (logits, 0..) |word, id| {
-        const x = value(word);
-        if (!std.math.isFinite(x)) return error.NonfiniteQwenLogits;
-        if (x > value(logits[best])) best = id;
-    }
-    const sampling = settings orelse return @intCast(best);
-    if (sampling.temperature <= 0) return @intCast(best);
-    const k = if (sampling.top_k == 0) logits.len else @min(logits.len, sampling.top_k);
-    const values = try gpa.alloc(f64, k);
-    defer gpa.free(values);
-    const ids = try gpa.alloc(u64, k);
-    defer gpa.free(ids);
-    var filled: usize = 0;
-    for (logits, 0..) |word, id| {
-        const x = value(word);
-        if (k == logits.len) {
-            values[id] = x;
-            ids[id] = id;
-            continue;
-        }
-        if (filled == k and x <= values[k - 1]) continue;
-        var at = @min(filled, k - 1);
-        while (at > 0 and x > values[at - 1]) : (at -= 1) {
-            values[at] = values[at - 1];
-            ids[at] = ids[at - 1];
-        }
-        values[at] = x;
-        ids[at] = id;
-        filled = @min(filled + 1, k);
-    }
-    return @intCast(try lanes.sampling.choose(gpa, values, ids, position, sampling));
+/// A paged stream holds the pages of its first `rows` rows before a pass writes them.
+fn coverRows(cache: *st.Cache, rows: usize) !void {
+    if (cache.paged) |p| try p.pages.cover(p.lane, rows);
 }
 
-test "candidate selection preserves full-vocabulary keyed draws and tie order" {
-    const gpa = std.testing.allocator;
-    const words = try gpa.alloc(u16, c.vocab);
-    defer gpa.free(words);
-    const values = try gpa.alloc(f64, c.vocab);
-    defer gpa.free(values);
-    const ids = try gpa.alloc(u64, c.vocab);
-    defer gpa.free(ids);
-    for (words, values, ids, 0..) |*w, *v, *id, i| {
-        const x: f32 = @as(f32, @floatFromInt((i * 37) % 257)) / 8.0 - 16.0;
-        w.* = @intCast(@as(u32, @bitCast(x)) >> 16);
-        v.* = value(w.*);
-        id.* = i;
-    }
-    for ([_]u32{ 0, 1, 20, 257, c.vocab }) |k| {
-        for ([_]u64{ 0, 128, 65536 }) |position| {
-            const s: lanes.Sampling = .{ .seed = 1234, .top_k = k, .temperature = 0.7, .top_p = 0.95, .min_p = 0.1 };
-            const want = try lanes.sampling.choose(gpa, values, ids, position, s);
-            try std.testing.expectEqual(want, try draw(gpa, words, s, position));
-        }
-    }
-    try std.testing.expectEqual(try draw(gpa, words, null, 0), try draw(gpa, words, .{ .seed = 7, .temperature = 0 }, 99));
-    words[0] = 0x7fc0;
-    try std.testing.expectError(error.NonfiniteQwenLogits, draw(gpa, words, null, 0));
+/// The lane's stream ended: its pages and promise go back, the lane is free.
+fn leaveLane(self: *Metal, lane: usize) void {
+    self.pages.?.finish(lane);
+    self.taken[lane] = false;
+}
+
+const draws = @import("draw.zig");
+const mask_words = draws.mask_words;
+pub const value = draws.value;
+pub const draw = draws.draw;
+
+test {
+    _ = draws;
+    _ = @import("model.zig");
 }
