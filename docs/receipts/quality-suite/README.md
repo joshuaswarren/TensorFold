@@ -19,6 +19,11 @@ these files, and a host test checks that the two agree.
   d9d758fb passed 192 items on an M5 Max (Metal) and 191 on a GB10 (CUDA). The three items that differ are GSM8K
   problems, where the backends' rounding sends a long greedy calculation down different tokens. The catalog cites
   the first receipt measured.
+- **Fleet rerun, week of 2026-11-30.** `qwen3.8-27b-64k.jarvis-ml.json` re-runs the suite from upstream main
+  (`25c3d44`) against the fleet's served `qwen3.8-27b-64k` (llama.cpp on jarvis-ml). Two serving artifacts, not model
+  signals: MMLU is 2/100 — the server's chat template does not surface the choice-letter format the scorer greps for —
+  and long_context is 0/8 with every reply cut at 48 tokens by the server's per-request cap. The other categories
+  (GSM8K 82/100, instructions 19/20) read normally.
 
 Rerun one:
 
