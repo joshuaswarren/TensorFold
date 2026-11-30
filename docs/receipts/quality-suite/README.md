@@ -26,3 +26,19 @@ Rerun one:
 tensorfold serve REPO --port 8080
 python3 tools/quality_suite.py http://127.0.0.1:8080 out.json --checkpoint REPO@REVISION
 ```
+
+## Fleet rerun, week of 2026-11-30 (digest cb6d38c977a7)
+
+`qwen3.8-27b-64k.jarvis-ml.json` — the suite run from upstream main `25c3d44`
+plus the reply-budget fix (`MMLU_TOKENS` 32→512, `LONG_TOKENS` 48→1024, this
+branch's change) against the fleet's served `qwen3.8-27b-64k` (llama.cpp on
+jarvis-ml :8091, the router core leg). Overall **175/228 (76.8%)**: gsm8k
+80/100, mmlu 68/100, instructions 19/20, long_context 8/8.
+
+The budgets are part of the suite digest, so this is a new suite and is not
+comparable to runs under `d21a62442423`. The first fleet attempt under the old
+digest scored 103/228 (mmlu 2/100, long_context 0/8) because a thinking model
+through this chat template spends its whole reply budget inside `<think>`
+before any answer text exists — every failed item read "cut at N tokens (no
+answer)" with an empty reply; that run is superseded by this one and its
+receipt is kept only in the lane journal, not here.
