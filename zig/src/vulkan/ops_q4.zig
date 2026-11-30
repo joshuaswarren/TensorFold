@@ -33,8 +33,7 @@ pub fn chunkRows(l: Limits, k: u64, n: u64) Error!u64 {
     return (l.max_range / group_bytes) * step;
 }
 
-/// Chunked slices of bf16 scales/biases and a bf16 block ride whole words: an odd row-group or an odd bf16 m
-/// needs every chunk even, so the chunk size and n must both be even. f32 blocks take any m.
+/// Odd bf16 row-groups or an odd bf16 m tear whole words unless every chunk is even: rows and n must be even.
 pub fn evenChunks(act_f32: bool, m: u64, row_groups: u64, rows: u64, n: u64) bool {
     if (row_groups % 2 != 0 or (!act_f32 and m % 2 != 0)) return rows % 2 == 0 and n % 2 == 0;
     return true;
@@ -156,11 +155,9 @@ pub fn projectAs(o: *Ops, force: ?Qmm, cmds: *Commands, out: View, x: View, w: V
     }
     const row_words = k / 8;
     const row_groups = k / 64;
-    // Chunk slices of bf16 scales/biases and a bf16 block ride whole words: an odd row-group or odd bf16 m
-    // needs every chunk even, so rows and n must both be even.
+    // Odd row-groups or an odd bf16 m tear words unless every chunk is even, so rows and n must both be even.
     if (!evenChunks(act_f32, g.m, row_groups, rows, g.n)) return error.Invalid;
-    // `out` binds in the scatter while x/w/scales/biases ride the qmm: cross-dispatch byte overlap escapes
-    // bind's disjoint check, so it is refused here.
+    // The scatter-only `out` cannot alias a qmm input: byte overlap escapes bind's disjoint check.
     if (!outDistinct(out, x, w, scales, biases)) return error.Aliased;
     const block = try scratch.alloc(out.kind, g.m * rows);
     if (block.byteLen() > lim.max_range) return error.TooLarge;
