@@ -4,6 +4,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 
 ## Unreleased
 
+- CUDA dense_rows: `TF_DENSE_ROWS_COLS=1` selects column-batched `dense_rows` kernel variants (a warp covers a fixed tile of output columns and shares each x load) when the fatbin carries them; opt-in, off by default, outputs bit-identical either way (#5626).
+
 - Kolibri-1: Metal against CUDA on the seeded checkpoints, every token and ordered route equal on the decisive cases (#5653). Thanks to @jschmied.
 
 - DeepSeek-V4.1: three ranks' 24-head prefill shares run the padded 32-head core, checked under the kernel contract; serving still refuses three ranks (#5461, refs #2270). Thanks to @Defilan.
