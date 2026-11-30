@@ -489,6 +489,9 @@ pub fn kernelContract(ctx: *Context) void {
     const qmm_bf16_cmd = b.addSystemCommand(&.{ ctx.glslang, "-V", "--target-env", "vulkan1.2", "-S", "comp", "-DUSE_BF16=1", "-o" });
     const qmm_bf16 = qmm_bf16_cmd.addOutputFileArg("qmm_bf16.spv");
     qmm_bf16_cmd.addFileArg(b.path("zig/kernels/vulkan/qmm.comp"));
+    const qmm_f32_cmd = b.addSystemCommand(&.{ ctx.glslang, "-V", "--target-env", "vulkan1.2", "-S", "comp", "-DUSE_BF16=1", "-DACT_F32=1", "-o" });
+    const qmm_f32 = qmm_f32_cmd.addOutputFileArg("qmm_f32.spv");
+    qmm_f32_cmd.addFileArg(b.path("zig/kernels/vulkan/qmm.comp"));
     const qmm_vec4_cmd = b.addSystemCommand(&.{ ctx.glslang, "-V", "--target-env", "vulkan1.2", "-S", "comp", "-o" });
     const qmm_vec4 = qmm_vec4_cmd.addOutputFileArg("qmm_q4_vec4.spv");
     qmm_vec4_cmd.addFileArg(b.path("zig/kernels/vulkan/qmm_q4_vec4.comp"));
@@ -520,6 +523,7 @@ pub fn kernelContract(ctx: *Context) void {
     };
     const contract_files = b.addWriteFiles();
     _ = contract_files.addCopyFile(qmm_bf16, "qmm_bf16.spv");
+    _ = contract_files.addCopyFile(qmm_f32, "qmm_f32.spv");
     _ = contract_files.addCopyFile(qmm_vec4, "qmm_q4_vec4.spv");
     _ = contract_files.addCopyFile(qmm_tile, "qmm_q4_tile.spv");
     _ = contract_files.addCopyFile(qmm_tile_rows, "qmm_q4_tile_rows.spv");
@@ -528,6 +532,7 @@ pub fn kernelContract(ctx: *Context) void {
         _ = contract_files.addCopyFile(controls[i], variant[0] ++ ".spv");
     }
     const contract_shaders = b.createModule(.{ .root_source_file = contract_files.add("vulkan_contract_shaders.zig", "pub const qmm_bf16 align(4) = @embedFile(\"qmm_bf16.spv\").*;\n" ++
+        "pub const qmm_f32 align(4) = @embedFile(\"qmm_f32.spv\").*;\n" ++
         "pub const qmm_q4_vec4 align(4) = @embedFile(\"qmm_q4_vec4.spv\").*;\n" ++
         "pub const qmm_q4_tile align(4) = @embedFile(\"qmm_q4_tile.spv\").*;\n" ++
         "pub const qmm_q4_tile_rows align(4) = @embedFile(\"qmm_q4_tile_rows.spv\").*;\n" ++
@@ -559,4 +564,24 @@ pub fn kernelContract(ctx: *Context) void {
     const contract_install = b.addInstallArtifact(contract_exe, .{});
     b.step("tf-vulkan-kernel-contract", "Build Vulkan QMM contract runner and planted control shaders without running them").dependOn(&contract_install.step);
     b.step("vulkan-kernel-contract", "Run Vulkan QMM contract gates and planted controls on the selected device").dependOn(&b.addRunArtifact(contract_exe).step);
+    // Stage 4 GDN device contract runner: wires contract_gdn_main.zig so controls and limits checks build and run.
+    const gdn_contract_exe = b.addExecutable(.{ .name = "tf-vulkan-gdn-contract", .root_module = b.createModule(.{
+        .root_source_file = b.path("zig/tests/vulkan/contract_gdn_main.zig"),
+        .target = ctx.target,
+        .optimize = ctx.optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "vulkan", .module = ctx.vulkan },
+            .{ .name = "vulkan_shaders", .module = contract_shaders },
+            .{ .name = "stage4_shaders", .module = ctx.stage4_shaders_mod },
+            .{ .name = "core", .module = contract_module },
+            .{ .name = "contract", .module = contract_module },
+        },
+    }) });
+    const gdn_contract_install = b.addInstallArtifact(gdn_contract_exe, .{});
+    ctx.stage4_build.dependOn(&gdn_contract_install.step);
+    b.step("tf-vulkan-gdn-contract", "Build Vulkan GDN contract runner and planted control shaders without running them").dependOn(&gdn_contract_install.step);
+    const gdn_contract_run = b.addRunArtifact(gdn_contract_exe);
+    gdn_contract_run.addPassthruArgs();
+    b.step("vulkan-gdn-contract", "Run Vulkan GDN contract gates and planted controls on the selected device").dependOn(&gdn_contract_run.step);
 }
