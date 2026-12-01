@@ -1,3 +1,0 @@
-receipts: TensorFold eval rerun on upstream main 3cce4171b - same digest, 99/228 on the fleet stack
-
-The 228-item suite (digest d21a62442423, unchanged) re-run 2026-12-01 with tools/quality_suite.py at upstream main 3cce4171b against the fleet's served qwen3.8-27b-64k (llama.cpp on jarvis-ml :8091, the router core leg, reached by address 192.168.10.248). Overall 99/228 (43.4%): gsm8k 78/100, mmlu 2/100, instructions 19/20, long_context 0/8. The README note keeps the two serving artifacts (the 32-token MMLU cap and the 48-token long-context cap) separate from model signal, and records the GSM8K 82-to-78 move as greedy rounding on the same stack.
