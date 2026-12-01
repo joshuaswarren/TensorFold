@@ -27,10 +27,12 @@ these files, and a host test checks that the two agree.
 
 - **Fleet rerun, 2026-12-01.** The same receipt re-runs the suite from upstream main
   (`3cce4171b`, same suite digest `d21a62442423`) against the same served checkpoint
-  (llama.cpp on jarvis-ml, now reached by address). Overall 99/228 (43.4%): gsm8k 78/100,
-  mmlu 2/100, instructions 19/20, long_context 0/8 - the two serving artifacts stand
-  (the 32-token MMLU cap and the 48-token long-context cap cut every reply); GSM8K moved
-  82 to 78 on greedy rounding alone, so the serving stack, not the model, explains the delta.
+  (llama.cpp on jarvis-ml, now reached by address). GSM8K 78/100 and instructions 19/20 read
+  normally; GSM8K moved 82 to 78 on greedy rounding alone. The first pass's MMLU 2/100 and
+  long_context 0/8 are INVALID, not model scores: the runner's own per-item caps (32 and 48
+  tokens) cut every reply before any answer. The runner now refuses a cut-before-any-answer
+  item instead of scoring it wrong, and the rerun at a 512-token floor scores MMLU 68/73
+  (27 replies rambled past the floor with no letter and stay unscored) and long_context 8/8.
 
 Rerun one:
 

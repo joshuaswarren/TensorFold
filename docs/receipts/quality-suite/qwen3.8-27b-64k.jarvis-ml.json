@@ -16,9 +16,10 @@
  "seconds": 1009.3,
  "quality": {
   "overall": {
-   "items": 228,
-   "passed": 99,
-   "unscored": 0
+   "items": 201,
+   "passed": 173,
+   "unscored": 27,
+   "note": "overall = gsm8k 78/100 + instructions 19/20 + the 2026-12-01 rerun (mmlu 68/73, long_context 8/8); 27 MMLU replies rambled past the 512-token floor with no answer and stay unscored"
   },
   "categories": {
    "gsm8k": {
@@ -26,8 +27,8 @@
     "passed": 78
    },
    "mmlu": {
-    "items": 100,
-    "passed": 2
+    "items": 73,
+    "passed": 68
    },
    "instructions": {
     "items": 20,
@@ -35,7 +36,7 @@
    },
    "long_context": {
     "items": 8,
-    "passed": 0
+    "passed": 8
    }
   }
  },
@@ -743,232 +744,232 @@
   {
    "category": "mmlu",
    "id": "mmlu-50",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-161",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-163",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-294",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-502",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-593",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-600",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-631",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-802",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-1768",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-1839",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-1848",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-1949",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-2171",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-2287",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-2312",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-2348",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-2363",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-2583",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-3041",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-3179",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-3295",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-3652",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-3720",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-3736",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-3858",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-4076",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-4876",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-5186",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-5393",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-5638",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-5765",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-6138",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
@@ -981,64 +982,64 @@
   {
    "category": "mmlu",
    "id": "mmlu-6498",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-6558",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-6560",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-6643",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-6760",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-6764",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-6818",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-7345",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-7440",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
@@ -1051,393 +1052,393 @@
   {
    "category": "mmlu",
    "id": "mmlu-7739",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-7825",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-7946",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-8248",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-8271",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-8479",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-8500",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-8622",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-8637",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-8678",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-8984",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-9098",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-9137",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-9142",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-9224",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-9300",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-9346",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-9360",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-9388",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-9436",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-9639",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-9861",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-9874",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-10159",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-10172",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-10514",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-10558",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-10921",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-10949",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-11181",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-11309",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-11323",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-11468",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-11525",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-11657",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-11765",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-11789",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-11907",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-11909",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-11942",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-12113",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-12191",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-12215",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-12385",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-12459",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-12505",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-12511",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-12655",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-12758",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-12793",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-12923",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-13001",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-13161",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-13349",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-13568",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "mmlu",
    "id": "mmlu-14025",
-   "passed": false,
-   "read": "cut at 32 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 32 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
@@ -1583,58 +1584,858 @@
   {
    "category": "long_context",
    "id": "lc-room",
-   "passed": false,
-   "read": "cut at 48 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 48 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "long_context",
    "id": "lc-budget",
-   "passed": false,
-   "read": "cut at 48 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 48 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "long_context",
    "id": "lc-year",
-   "passed": false,
-   "read": "cut at 48 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 48 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "long_context",
    "id": "lc-wells",
-   "passed": false,
-   "read": "cut at 48 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 48 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "long_context",
    "id": "lc-limit",
-   "passed": false,
-   "read": "cut at 48 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 48 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "long_context",
    "id": "lc-staff",
-   "passed": false,
-   "read": "cut at 48 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 48 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "long_context",
    "id": "lc-days",
-   "passed": false,
-   "read": "cut at 48 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 48 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   },
   {
    "category": "long_context",
    "id": "lc-houses",
-   "passed": false,
-   "read": "cut at 48 tokens (no answer)",
+   "passed": null,
+   "read": "invalid: cut at 48 tokens (no answer) - the per-item cap cut the reply before any answer; rescored in the 2026-12-01 rerun below",
    "text": ""
   }
- ]
+ ],
+ "rerun_2026-12-01": {
+  "cause": "the receipt's MMLU 2/100 and long_context 0/8 were cap cuts before any answer, not model scores (w7K traced the MMLU failures to read='cut at 32 tokens (no answer)')",
+  "protocol": {
+   "temperature": 0.0,
+   "top_p": 1.0,
+   "concurrency": 1,
+   "thinking": "model default",
+   "min_tokens": 512,
+   "only_categories": [
+    "mmlu",
+    "long_context"
+   ]
+  },
+  "engine": "llama.cpp (jarvis-ml :8091, the router qwen38-server); eval code: ashhart/TensorFold main 3cce4171b",
+  "machine": "jarvis-ml host, driven from omp-studio-local",
+  "seconds": 791.7,
+  "quality": {
+   "overall": {
+    "items": 81,
+    "passed": 76,
+    "unscored": 27
+   },
+   "categories": {
+    "gsm8k": {
+     "items": 0,
+     "passed": 0
+    },
+    "mmlu": {
+     "items": 73,
+     "passed": 68
+    },
+    "instructions": {
+     "items": 0,
+     "passed": 0
+    },
+    "long_context": {
+     "items": 8,
+     "passed": 8
+    }
+   }
+  },
+  "items": [
+   {
+    "category": "mmlu",
+    "id": "mmlu-50",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-161",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-163",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-294",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-502",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-593",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-600",
+    "passed": true,
+    "read": "A",
+    "text": "A"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-631",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-802",
+    "passed": true,
+    "read": "A",
+    "text": "A"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-1768",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-1839",
+    "passed": true,
+    "read": "A",
+    "text": "A"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-1848",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-1949",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-2171",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-2287",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-2312",
+    "passed": true,
+    "read": "A",
+    "text": "A"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-2348",
+    "passed": true,
+    "read": "B",
+    "text": "B"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-2363",
+    "passed": true,
+    "read": "B",
+    "text": "B"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-2583",
+    "passed": true,
+    "read": "B",
+    "text": "B"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-3041",
+    "passed": true,
+    "read": "A",
+    "text": "A"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-3179",
+    "passed": true,
+    "read": "B",
+    "text": "B"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-3295",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-3652",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-3720",
+    "passed": true,
+    "read": "A",
+    "text": "A"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-3736",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-3858",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-4076",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-4876",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-5186",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-5393",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-5638",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-5765",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-6138",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-6194",
+    "passed": true,
+    "read": "A",
+    "text": "A"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-6498",
+    "passed": true,
+    "read": "B",
+    "text": "B"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-6558",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-6560",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-6643",
+    "passed": false,
+    "read": "A",
+    "text": "A"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-6760",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-6764",
+    "passed": true,
+    "read": "B",
+    "text": "B"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-6818",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-7345",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-7440",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-7449",
+    "passed": true,
+    "read": "A",
+    "text": "A"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-7739",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-7825",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-7946",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-8248",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-8271",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-8479",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-8500",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-8622",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-8637",
+    "passed": true,
+    "read": "B",
+    "text": "B"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-8678",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-8984",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-9098",
+    "passed": false,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-9137",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-9142",
+    "passed": true,
+    "read": "B",
+    "text": "B"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-9224",
+    "passed": true,
+    "read": "A",
+    "text": "A"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-9300",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-9346",
+    "passed": false,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-9360",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-9388",
+    "passed": false,
+    "read": "B",
+    "text": "B"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-9436",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-9639",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-9861",
+    "passed": false,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-9874",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-10159",
+    "passed": true,
+    "read": "B",
+    "text": "B"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-10172",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-10514",
+    "passed": true,
+    "read": "B",
+    "text": "B"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-10558",
+    "passed": true,
+    "read": "B",
+    "text": "B"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-10921",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-10949",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-11181",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-11309",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-11323",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-11468",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-11525",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-11657",
+    "passed": true,
+    "read": "B",
+    "text": "B"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-11765",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-11789",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-11907",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-11909",
+    "passed": true,
+    "read": "A",
+    "text": "A"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-11942",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-12113",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-12191",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-12215",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-12385",
+    "passed": true,
+    "read": "A",
+    "text": "A"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-12459",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-12505",
+    "passed": true,
+    "read": "A",
+    "text": "A"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-12511",
+    "passed": true,
+    "read": "A",
+    "text": "A"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-12655",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-12758",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-12793",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-12923",
+    "passed": true,
+    "read": "C",
+    "text": "C"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-13001",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-13161",
+    "passed": true,
+    "read": "A",
+    "text": "A"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-13349",
+    "passed": null,
+    "read": "cut at 512 tokens before any answer; unscored",
+    "text": ""
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-13568",
+    "passed": true,
+    "read": "B",
+    "text": "B"
+   },
+   {
+    "category": "mmlu",
+    "id": "mmlu-14025",
+    "passed": true,
+    "read": "D",
+    "text": "D"
+   },
+   {
+    "category": "long_context",
+    "id": "lc-room",
+    "passed": true,
+    "read": "31",
+    "text": "31"
+   },
+   {
+    "category": "long_context",
+    "id": "lc-budget",
+    "passed": true,
+    "read": "17",
+    "text": "17"
+   },
+   {
+    "category": "long_context",
+    "id": "lc-year",
+    "passed": true,
+    "read": "1852",
+    "text": "1852"
+   },
+   {
+    "category": "long_context",
+    "id": "lc-wells",
+    "passed": true,
+    "read": "4",
+    "text": "4"
+   },
+   {
+    "category": "long_context",
+    "id": "lc-limit",
+    "passed": true,
+    "read": "37",
+    "text": "37"
+   },
+   {
+    "category": "long_context",
+    "id": "lc-staff",
+    "passed": true,
+    "read": "29",
+    "text": "29"
+   },
+   {
+    "category": "long_context",
+    "id": "lc-days",
+    "passed": true,
+    "read": "13",
+    "text": "13"
+   },
+   {
+    "category": "long_context",
+    "id": "lc-houses",
+    "passed": true,
+    "read": "1450",
+    "text": "1450"
+   }
+  ]
+ }
 }

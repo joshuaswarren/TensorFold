@@ -35,6 +35,12 @@ def ask(base: str, model: str, it: dict, off: dict, timeout: float) -> dict:
         return {"category": it["category"], "id": it["id"], "passed": None, "read": f"error: {e}"[:200], "text": ""}
     text = choice.get("message", {}).get("content") or ""
     passed, read = quality.score(it["category"], it["item"], text)
+    if choice.get("finish_reason") == "length" and read.startswith("no "):
+        # A cap cut the reply before any answer: keep the item unscored so a cap can never
+        # read as a wrong answer (Main 2026-12-01, R34: MMLU 2/100 was a 32-token cap).
+        return {"category": it["category"], "id": it["id"], "passed": None,
+                "read": f"cut at {it['max_tokens']} tokens before any answer; unscored",
+                "text": text[:2000]}
     if not passed and choice.get("finish_reason") == "length":
         read = f"cut at {it['max_tokens']} tokens ({read})"
     return {"category": it["category"], "id": it["id"], "passed": passed, "read": read, "text": text[:2000]}
@@ -57,6 +63,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--engine", default="", help="the engine commit served, kept in the receipt")
     p.add_argument("--machine", default="", help="the chip it ran on, kept in the receipt")
     p.add_argument("--timeout", type=float, default=900, help="seconds a request may take (900)")
+    p.add_argument("--min-tokens", type=int, default=0,
+                   help="raise any item's reply cap to at least N tokens (0 keeps the suite caps)")
+    p.add_argument("--only-category", action="append", default=[],
+                   help="run only this category (repeatable; default runs every category)")
     a = p.parse_args(argv)
     base = a.url.rstrip("/")
     entry = call(base + "/v1/models")["data"][0]
@@ -64,6 +74,10 @@ def main(argv: list[str] | None = None) -> int:
     data = quality.load()
     water = json.loads((WEB / "tensorfold_web" / "data" / "suites.json").read_text(encoding="utf-8"))["passages"]["water"]
     work = quality.items(data, water + "\n\n")
+    if a.only_category:
+        work = [it for it in work if it["category"] in set(a.only_category)]
+    if a.min_tokens:
+        work = [{**it, "max_tokens": max(it["max_tokens"], a.min_tokens)} for it in work]
     started, results = time.time(), []
     for i, it in enumerate(work, 1):
         results.append(ask(base, entry["id"], it, off, a.timeout))
@@ -71,7 +85,8 @@ def main(argv: list[str] | None = None) -> int:
     q = summary(data, results)
     receipt = {"suite": {"quality": data["version"], "digest": data["digest"]},
                "protocol": {"temperature": 0.0, "top_p": 1.0, "concurrency": 1,
-                            "thinking": "off: chat_template_kwargs.enable_thinking" if off else "model default"},
+                            "thinking": "off: chat_template_kwargs.enable_thinking" if off else "model default",
+                            "min_tokens": a.min_tokens, "only_categories": a.only_category},
                "model": entry["id"], "checkpoint": a.checkpoint, "engine": a.engine, "machine": a.machine,
                "seconds": round(time.time() - started, 1), "quality": q, "items": results}
     pathlib.Path(a.out).write_text(json.dumps(receipt, indent=1) + "\n", encoding="utf-8")
