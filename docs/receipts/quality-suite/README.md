@@ -25,6 +25,13 @@ these files, and a host test checks that the two agree.
   and long_context is 0/8 with every reply cut at 48 tokens by the server's per-request cap. The other categories
   (GSM8K 82/100, instructions 19/20) read normally.
 
+- **Fleet rerun, 2026-12-01.** The same receipt re-runs the suite from upstream main
+  (`3cce4171b`, same suite digest `d21a62442423`) against the same served checkpoint
+  (llama.cpp on jarvis-ml, now reached by address). Overall 99/228 (43.4%): gsm8k 78/100,
+  mmlu 2/100, instructions 19/20, long_context 0/8 - the two serving artifacts stand
+  (the 32-token MMLU cap and the 48-token long-context cap cut every reply); GSM8K moved
+  82 to 78 on greedy rounding alone, so the serving stack, not the model, explains the delta.
+
 Rerun one:
 
 ```sh

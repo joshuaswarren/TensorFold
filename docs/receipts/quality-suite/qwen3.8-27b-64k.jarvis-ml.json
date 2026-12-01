@@ -11,19 +11,19 @@
  },
  "model": "qwen3.8-27b-64k",
  "checkpoint": "qwen3.8-27b-64k",
- "engine": "llama.cpp (jarvis-ml :8091, the router qwen38-server); eval code: ashhart/TensorFold main 25c3d44",
- "machine": "jarvis-ml host, driven from spark gn100-7f30",
- "seconds": 983.0,
+ "engine": "llama.cpp (jarvis-ml :8091, the router qwen38-server); eval code: ashhart/TensorFold main 3cce4171b",
+ "machine": "jarvis-ml host, driven from omp-studio-local",
+ "seconds": 1009.3,
  "quality": {
   "overall": {
    "items": 228,
-   "passed": 103,
+   "passed": 99,
    "unscored": 0
   },
   "categories": {
    "gsm8k": {
     "items": 100,
-    "passed": 82
+    "passed": 78
    },
    "mmlu": {
     "items": 100,
@@ -52,7 +52,7 @@
    "id": "gsm8k-5",
    "passed": true,
    "read": "64",
-   "text": "For 16 glasses, 8 are full price and 8 are discounted.\n\n- Full price: 8 \u00d7 $5 = $40  \n- Discounted price: 8 \u00d7 (60% of $5) = 8 \u00d7 $3 = $24  \n\nTotal: $40 + $24 = $64\n\nAnswer: 64"
+   "text": "For 16 glasses, 8 are full price and 8 are discounted.\n\n- Full price: 8 \u00d7 $5 = $40  \n- Discounted price: 60% of $5 = $3, so 8 \u00d7 $3 = $24  \n\nTotal: $40 + $24 = $64\n\nAnswer: 64"
   },
   {
    "category": "gsm8k",
@@ -66,7 +66,7 @@
    "id": "gsm8k-54",
    "passed": true,
    "read": "40",
-   "text": "They already have 7 adopted kittens.\n\nPatchy had thrice that many: 3 \u00d7 7 = 21 kittens.  \nTrixie had 12 kittens.\n\nTotal: 7 + 21 + 12 = 40.\n\nAnswer: 40"
+   "text": "They already have 7 adopted kittens.\n\nPatchy had thrice that many: 3 \u00d7 7 = 21 kittens.  \nTrixie had 12 kittens.\n\nTotal kittens: 7 + 21 + 12 = 40.\n\nAnswer: 40"
   },
   {
    "category": "gsm8k",
@@ -92,9 +92,9 @@
   {
    "category": "gsm8k",
    "id": "gsm8k-86",
-   "passed": true,
-   "read": "22",
-   "text": "The first alarm rang 4 times.  \nThe second rang 3 \u00d7 4 = 12 times.  \nThe third rang half as long as the second: 12 \u00f7 2 = 6 times.  \n\nTotal: 4 + 12 + 6 = 22.\n\nAnswer: 22"
+   "passed": false,
+   "read": "cut at 512 tokens (no answer)",
+   "text": ""
   },
   {
    "category": "gsm8k",
@@ -108,7 +108,7 @@
    "id": "gsm8k-118",
    "passed": true,
    "read": "4",
-   "text": "First day: 2 containers \u00d7 5 vehicles = 10 vehicles.\n\nTotal after second day: 30 vehicles.\n\nVehicles added on second day: 30 \u2212 10 = 20 vehicles.\n\nContainers added on second day: 20 \u00f7 5 = 4.\n\nAnswer: 4"
+   "text": "First day: 2 containers \u00d7 5 vehicles = 10 vehicles.\n\nTotal after second day: 30 vehicles, so total containers = 30 \u00f7 5 = 6.\n\nContainers imported on the second day: 6 \u2212 2 = 4.\n\nAnswer: 4"
   },
   {
    "category": "gsm8k",
@@ -136,21 +136,21 @@
    "id": "gsm8k-167",
    "passed": true,
    "read": "16",
-   "text": "Let Brooke\u2019s age be \\(B\\). Then Seth\u2019s age is \\(2B\\).\n\nIn 2 years, their ages will be \\(B+2\\) and \\(2B+2\\), so:\n\n\\[\n(B+2) + (2B+2) = 28\n\\]\n\n\\[\n3B + 4 = 28\n\\]\n\n\\[\n3B = 24\n\\]\n\n\\[\nB = 8\n\\]\n\nSeth is \\(2B = 16\\).\n\nAnswer: 16"
+   "text": "Let Brooke\u2019s age be \\(B\\). Then Seth\u2019s age is \\(2B\\).\n\nIn 2 years, their ages will be \\(B+2\\) and \\(2B+2\\), and their sum is 28:\n\n\\[\n(B+2) + (2B+2) = 28\n\\]\n\n\\[\n3B + 4 = 28\n\\]\n\n\\[\n3B = 24\n\\]\n\n\\[\nB = 8\n\\]\n\nSo Seth is \\(2B = 16\\).\n\nAnswer: 16"
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-174",
-   "passed": true,
-   "read": "95",
-   "text": "Each potato takes 1.5 minutes to peel plus 5 seconds to cut.\n\n5 seconds = 1/12 minute, so each potato takes 1.5 + 1/12 = 1.5833... minutes.\n\nFor 60 potatoes: 60 \u00d7 1.5833... = 95 minutes.\n\nAnswer: 95"
+   "passed": false,
+   "read": "cut at 512 tokens (no number)",
+   "text": "Each potato takes "
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-189",
    "passed": false,
-   "read": "cut at 512 tokens (no number)",
-   "text": "Tickets: $20.25  \nFood: $20.25 \u2212 $4.50 = $15.75  \nRides"
+   "read": "cut at 512 tokens (20.25)",
+   "text": "Tickets: $20.25"
   },
   {
    "category": "gsm8k",
@@ -227,7 +227,7 @@
    "id": "gsm8k-368",
    "passed": false,
    "read": "10",
-   "text": "Sara has 8 points. Erin now has three times as many, so Erin has 3 \u00d7 8 = 24 points. Since Erin scored 14 points to get there, she had 24 \u2212 14 = 10 points before.\n\nAnswer: 10"
+   "text": "Sara has 8 points. Erin now has three times as many, so Erin has 3 \u00d7 8 = 24 points. Since she scored 14 points to get there, she had 24 \u2212 14 = 10 points before.\n\nAnswer: 10"
   },
   {
    "category": "gsm8k",
@@ -241,14 +241,14 @@
    "id": "gsm8k-393",
    "passed": true,
    "read": "20",
-   "text": "4 hours writing + 2 hours recording + 1.5 hours editing = 7.5 hours total.\n\nEditing percentage = 1.5 / 7.5 = 0.20 = 20%.\n\nAnswer: 20"
+   "text": "Writing: 4 hours  \nRecording: half of 4 = 2 hours  \nEditing: 90 minutes = 1.5 hours  \n\nTotal time = 4 + 2 + 1.5 = 7.5 hours  \n\nEditing percentage = (1.5 / 7.5) \u00d7 100 = 20%\n\nAnswer: 20"
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-429",
    "passed": true,
    "read": "13",
-   "text": "Indras has 6 letters.\n\nHalf of 6 is 3, and 4 more than that is 7, so her sister\u2019s name has 7 letters.\n\nTotal: 6 + 7 = 13.\n\nAnswer: 13"
+   "text": "Indras has 6 letters.\n\nHalf of 6 is 3, and 4 more than that is 7.\n\nTotal letters: 6 + 7 = 13.\n\nAnswer: 13"
   },
   {
    "category": "gsm8k",
@@ -262,21 +262,21 @@
    "id": "gsm8k-440",
    "passed": true,
    "read": "98",
-   "text": "The length is 3 yards = 9 feet.\n\nWidth = 360 \u00f7 9 = 40 feet.\n\nPerimeter = 2(9 + 40) = 98 feet.\n\nAnswer: 98"
+   "text": "The length is 3 yards = 9 feet.\n\nWidth = area \u00f7 length = 360 \u00f7 9 = 40 feet.\n\nPerimeter = 2 \u00d7 (9 + 40) = 98 feet.\n\nAnswer: 98"
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-443",
    "passed": false,
-   "read": "cut at 512 tokens (40)",
-   "text": "Jon\u2019s total time: 40 + 80 + 50 = 170 minutes.\n\nJames\u2019s total time: 170 + 10 = 180 minutes.\n\nJames\u2019s swim: 10% faster than 40 minutes = "
+   "read": "cut at 512 tokens (no answer)",
+   "text": ""
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-462",
    "passed": true,
    "read": "71",
-   "text": "Leila gave Ali half of $100, which is $50.\n\nAli now has $21 + $50 = $71.\n\nAnswer: 71"
+   "text": "Ali had $21.  \nLeila gave him half of $100, which is $50.  \n\n$21 + $50 = $71.\n\nAnswer: 71"
   },
   {
    "category": "gsm8k",
@@ -310,8 +310,8 @@
    "category": "gsm8k",
    "id": "gsm8k-531",
    "passed": false,
-   "read": "cut at 512 tokens (no answer)",
-   "text": ""
+   "read": "cut at 512 tokens (59)",
+   "text": "Start: 48\n\nFirst stop:\n- 8 get off: 48 \u2212 8 = 40\n- 5 \u00d7 8 = 40 get on: 40 + 40 = 80\n\nSecond stop:\n- 21 get off: 80 \u2212 21 = 59\n- 3 times fewer than 21 get on: 21 \u00f7 3 = 7, so 59 +"
   },
   {
    "category": "gsm8k",
@@ -331,8 +331,8 @@
    "category": "gsm8k",
    "id": "gsm8k-547",
    "passed": false,
-   "read": "cut at 512 tokens (no answer)",
-   "text": ""
+   "read": "cut at 512 tokens (1)",
+   "text": "Ali\u2019s first round notifies 3 families. Each round multiplies the number of newly notified families by 3:\n\n- Round 1:"
   },
   {
    "category": "gsm8k",
@@ -374,7 +374,7 @@
    "id": "gsm8k-612",
    "passed": true,
    "read": "30",
-   "text": "6 + 8 + 16 = 30\n\nAnswer: 30"
+   "text": "The first player ate 6 ounces.  \nThe second player ate 8 \u00d7 1 = 8 ounces.  \nThe third player ate 1 pound = 16 ounces.  \nThe vegetarian meals added 0 ounces.\n\nTotal: 6 + 8 + 16 = 30 ounces.\n\nAnswer: 30"
   },
   {
    "category": "gsm8k",
@@ -395,7 +395,7 @@
    "id": "gsm8k-645",
    "passed": true,
    "read": "48",
-   "text": "One bag has 8 \u00d7 2 = 16 kg of flour.\n\nThree bags have 3 \u00d7 16 = 48 kg.\n\nAnswer: 48"
+   "text": "One bag has 8 \u00d7 2 = 16 kg of flour.  \nThree bags have 3 \u00d7 16 = 48 kg.\n\nAnswer: 48"
   },
   {
    "category": "gsm8k",
@@ -430,7 +430,7 @@
    "id": "gsm8k-687",
    "passed": true,
    "read": "13",
-   "text": "Let the twins each be \\(t\\) and the triplets each be \\(p\\).\n\nSince one twin is 7 years older than one triplet:\n\\[\nt = p + 7\n\\]\n\nTheir combined ages are 44:\n\\[\n2t + 3p = 44\n\\]\n\nSubstitute:\n\\[\n2(p+7) + 3p = 44\n\\]\n\\[\n5p + 14 = 44\n\\]\n\\[\n5p = 30\n\\]\n\\[\np = 6\n\\]\n\nSo:\n\\[\nt = 6 + 7 = 13\n\\]\n\nAnswer: 13"
+   "text": "Let the twins each be \\(t\\) years old and the triplets each be \\(p\\) years old.\n\n\\[\n2t + 3p = 44\n\\]\n\nOne twin is 7 years older than one triplet:\n\n\\[\nt = p + 7\n\\]\n\nSubstitute:\n\n\\[\n2(p+7) + 3p = 44\n\\]\n\\[\n5p + 14 = 44\n\\]\n\\[\n5p = 30\n\\]\n\\[\np = 6\n\\]\n\nSo:\n\n\\[\nt = 6 + 7 = 13\n\\]\n\nAnswer: 13"
   },
   {
    "category": "gsm8k",
@@ -442,9 +442,9 @@
   {
    "category": "gsm8k",
    "id": "gsm8k-709",
-   "passed": true,
-   "read": "3000",
-   "text": "Chocolate rate: 100 \u00f7 2 = 50 quarts/hour  \nVanilla rate: 50 \u00f7 4 = 12.5 quarts/hour  \nTotal rate: 50 + 12.5 = 62.5 quarts/hour  \n\nIn 48 hours: 62.5 \u00d7 48 = 3000 quarts\n\nAnswer: 3000"
+   "passed": false,
+   "read": "cut at 512 tokens (no answer)",
+   "text": ""
   },
   {
    "category": "gsm8k",
@@ -465,7 +465,7 @@
    "id": "gsm8k-791",
    "passed": true,
    "read": "100",
-   "text": "172 \u2212 47 = 125  \n125 + 13 = 138  \n138 \u2212 38 = 100  \n\nAnswer: 100"
+   "text": "172 \u2212 47 + 13 = 138  \n138 \u2212 38 = 100  \n\nAnswer: 100"
   },
   {
    "category": "gsm8k",
@@ -478,15 +478,15 @@
    "category": "gsm8k",
    "id": "gsm8k-806",
    "passed": false,
-   "read": "cut at 512 tokens (no number)",
-   "text": "Third graders:"
+   "read": "cut at 512 tokens (8)",
+   "text": "Third graders: 340 passed  \nFourth graders: 40 passed  \nFourth-grade pass rate: 40/100 = 40%  \nFifth-grade pass rate: 2 \u00d7 40% = 8"
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-808",
    "passed": true,
    "read": "12",
-   "text": "4 students \u00d7 1.5 quarts = 6 quarts  \n16 students \u00d7 2 quarts = 32 quarts  \nTotal drunk = 6 + 32 = 38 quarts  \nBeginning amount = 38 + 10 = 48 quarts  \n48 quarts \u00f7 4 = 12 gallons\n\nAnswer: 12"
+   "text": "4 students \u00d7 1.5 quarts = 6 quarts  \n16 students \u00d7 2 quarts = 32 quarts  \nTotal drunk = 6 + 32 = 38 quarts  \n\nBeginning amount = 38 + 10 = 48 quarts  \n48 quarts \u00f7 4 = 12 gallons  \n\nAnswer: 12"
   },
   {
    "category": "gsm8k",
@@ -500,14 +500,14 @@
    "id": "gsm8k-824",
    "passed": true,
    "read": "52",
-   "text": "Kimberly bought 8 \u00d7 11 = 88 tins of cat food.  \nShe bought 6 \u00d7 6 = 36 tins of dog food.  \n\n88 \u2212 36 = 52\n\nAnswer: 52"
+   "text": "Kimberly bought 8 \u00d7 11 = 88 tins of cat food.  \nShe bought 6 \u00d7 6 = 36 tins of dog food.  \nDifference: 88 \u2212 36 = 52.\n\nAnswer: 52"
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-840",
    "passed": true,
    "read": "16",
-   "text": "The unused lengths are:\n\n- \\( \\frac{1}{6} \\times 12 = 2 \\) mm  \n- \\( \\frac{2}{3} \\times 12 = 8 \\) mm  \n- \\( \\frac{1}{2} \\times 12 = 6 \\) mm  \n\nTotal unused length: \\(2 + 8 + 6 = 16\\) mm.\n\nAnswer: 16"
+   "text": "The unused portions are:\n\n- \\( \\frac{1}{6} \\times 12 = 2 \\) mm\n- \\( \\frac{2}{3} \\times 12 = 8 \\) mm\n- \\( \\frac{1}{2} \\times 12 = 6 \\) mm\n\nTotal unused length: \\(2 + 8 + 6 = 16\\) mm.\n\nAnswer: 16"
   },
   {
    "category": "gsm8k",
@@ -563,14 +563,14 @@
    "id": "gsm8k-930",
    "passed": true,
    "read": "14",
-   "text": "31 + 8 + 9 = 48 toys before the bouncy balls.  \n62 \u2212 48 = 14 bouncy balls.\n\nAnswer: 14"
+   "text": "Sophie already has 31 + 8 + 9 = 48 toys.\n\nThe tube of bouncy balls brings the total to 62, so the tube had 62 \u2212 48 = 14 bouncy balls.\n\nAnswer: 14"
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-993",
    "passed": true,
    "read": "11",
-   "text": "The second plane makes 44 trips, which is half the first plane\u2019s trips, so the first plane makes 88 trips.\n\nThree-quarters of 88 go to Greece: 66.  \nThe remaining 22 are split equally between France and Germany, so France gets 11.\n\nAnswer: 11"
+   "text": "The second plane makes 44 trips, which is half the first plane\u2019s trips, so the first plane makes 88 trips.\n\nThree-quarters of 88 go to Greece: 66.  \nThe remaining 22 trips are split equally between France and Germany, so France gets 11.\n\nAnswer: 11"
   },
   {
    "category": "gsm8k",
@@ -582,16 +582,16 @@
   {
    "category": "gsm8k",
    "id": "gsm8k-1005",
-   "passed": true,
-   "read": "1490",
-   "text": "Female porcupines: \\( \\frac{3}{5} \\times 50 = 30 \\)\n\nBabies born per month: \\( 30 \\times 4 = 120 \\)\n\nBabies born in a year: \\( 120 \\times 12 = 1440 \\)\n\nTotal after a year: \\( 50 + 1440 = 1490 \\)\n\nAnswer: 1490"
+   "passed": false,
+   "read": "cut at 512 tokens (no answer)",
+   "text": ""
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-1050",
    "passed": false,
-   "read": "cut at 512 tokens (no answer)",
-   "text": ""
+   "read": "cut at 512 tokens (no number)",
+   "text": "Bernice drove 325 km each day for 4 days:\n\n325 \u00d7 4 = 1300 km\n\nRemaining distance:\n\n1955 \u2212 1300 = 655 km\n\nAnswer: "
   },
   {
    "category": "gsm8k",
@@ -605,7 +605,7 @@
    "id": "gsm8k-1079",
    "passed": true,
    "read": "10",
-   "text": "Original price = $2000.\n\nMr. Rogers bought it at 75%:  \n$2000 \u00d7 0.75 = $1500.\n\nHe sold it at 120% of his buying price:  \n$1500 \u00d7 1.20 = $1800.\n\nDiscount from original price:  \n$2000 \u2212 $1800 = $200.\n\nPercentage discount:  \n$200 / $2000 = 0.10 = 10%.\n\nAnswer: 10"
+   "text": "The watch was bought by Mr. Rogers at 75% of $2000:\n\n\\[\n0.75 \\times 2000 = 1500\n\\]\n\nHe sold it at 120% of his buying price:\n\n\\[\n1.20 \\times 1500 = 1800\n\\]\n\nThe friend paid $1800 instead of $2000, so the discount is:\n\n\\[\n2000 - 1800 = 200\n\\]\n\nAs a percentage of the original price:\n\n\\[\n\\frac{200}{2000} \\times 100 = 10\\%\n\\]\n\nAnswer: 10"
   },
   {
    "category": "gsm8k",
@@ -640,7 +640,7 @@
    "id": "gsm8k-1118",
    "passed": true,
    "read": "5",
-   "text": "Initial males: 4 + 3 = 7  \nInitial females: 7 + 5 = 12  \n\nBought males: 2 + 2 = 4  \nBought females: 1 + 3 = 4  \n\nTotal males: 7 + 4 = 11  \nTotal females: 12 + 4 = 16  \n\nDifference: 16 \u2212 11 = 5  \n\nAnswer: 5"
+   "text": "Initial males: 4 + 3 = 7  \nInitial females: 7 + 5 = 12  \n\nAdded males: 2 + 2 = 4  \nAdded females: 1 + 3 = 4  \n\nTotal males: 7 + 4 = 11  \nTotal females: 12 + 4 = 16  \n\nDifference: 16 \u2212 11 = 5\n\nAnswer: 5"
   },
   {
    "category": "gsm8k",
@@ -674,8 +674,8 @@
    "category": "gsm8k",
    "id": "gsm8k-1161",
    "passed": false,
-   "read": "cut at 512 tokens (40)",
-   "text": "He starts with 80 m\u00b2.\n\n- Sells half: 80 \u00d7 1/2 = 40 m\u00b2 for"
+   "read": "cut at 512 tokens (0.5)",
+   "text": "He starts with 80 m\u00b2.\n\n- Sells half: 80 \u00d7 1/2"
   },
   {
    "category": "gsm8k",
@@ -689,7 +689,7 @@
    "id": "gsm8k-1211",
    "passed": true,
    "read": "448",
-   "text": "One dose uses 14 mL + 3 \u00d7 14 mL = 56 mL.\n\nFor 8 doses: 8 \u00d7 56 = 448 mL.\n\nAnswer: 448"
+   "text": "One dose is 14 + 3(14) = 56 mL.\n\nFor 8 doses: 8 \u00d7 56 = 448 mL.\n\nAnswer: 448"
   },
   {
    "category": "gsm8k",
@@ -723,8 +723,8 @@
    "category": "gsm8k",
    "id": "gsm8k-1284",
    "passed": false,
-   "read": "cut at 512 tokens (2)",
-   "text": "At the end of the first street: 5 children.\n\nSecond street: each of the 5 is joined by 1 more child, so the group doubles to 10.\n\nThird street: each of the 10 is joined by 2 more"
+   "read": "cut at 512 tokens (10)",
+   "text": "At the end of the first street, there are 5 children.\n\nOn the second street, each of the 5 children is joined by 1 more child:\n5 + 5 = 10 children.\n\nOn the third street, each of the 10 children is joined by 2 more children:\n10 + "
   },
   {
    "category": "gsm8k",
@@ -738,7 +738,7 @@
    "id": "gsm8k-1315",
    "passed": true,
    "read": "5",
-   "text": "Ana peels 1 orange every 3 minutes, so in 60 minutes she peels:\n\n60 \u00f7 3 = 20 oranges\n\nJane peels 1 orange every 4 minutes, so in 60 minutes she peels:\n\n60 \u00f7 4 = 15 oranges\n\nDifference:\n\n20 \u2212 15 = 5\n\nAnswer: 5"
+   "text": "Ana peels 1 orange every 3 minutes, so in 60 minutes she peels 60 \u00f7 3 = 20 oranges.\n\nJane peels 1 orange every 4 minutes, so in 60 minutes she peels 60 \u00f7 4 = 15 oranges.\n\nDifference: 20 \u2212 15 = 5.\n\nAnswer: 5"
   },
   {
    "category": "mmlu",
@@ -1487,7 +1487,7 @@
    "id": "if-uppercase",
    "passed": true,
    "read": "all checks",
-   "text": "SAFETY FIRST. ALWAYS WEAR PROTECTIVE GEAR."
+   "text": "SAFETY FIRST. CHECK YOUR SURROUNDINGS."
   },
   {
    "category": "instructions",
@@ -1508,21 +1508,21 @@
    "id": "if-bullets-4",
    "passed": true,
    "read": "all checks",
-   "text": "- Replace incandescent light bulbs with LED bulbs to reduce electricity consumption.\n- Unplug electronics and appliances when not in use to eliminate standby power draw.\n- Adjust your thermostat by lowering it in winter and raising it in summer to cut heating and cooling costs.\n- Wash clothes in cold water and air-dry them when possible to save energy."
+   "text": "- Replace incandescent light bulbs with LED bulbs to reduce electricity usage.\n- Unplug electronics and appliances when not in use to eliminate standby power consumption.\n- Adjust your thermostat by lowering it in winter and raising it in summer to reduce heating and cooling costs.\n- Wash clothes in cold water and air-dry them when possible to save energy."
   },
   {
    "category": "instructions",
    "id": "if-bullets-3",
    "passed": true,
    "read": "all checks",
-   "text": "- It improves cognitive flexibility and problem-solving skills.\n- It opens up career opportunities and global communication.\n- It deepens cultural understanding and personal connections."
+   "text": "- It improves cognitive flexibility and problem-solving skills.\n- It increases career opportunities and global mobility.\n- It deepens cultural understanding and communication."
   },
   {
    "category": "instructions",
    "id": "if-paragraphs-2",
    "passed": true,
    "read": "all checks",
-   "text": "The sea is a vast body of saltwater that covers most of the Earth's surface. Its waves, tides, and currents shape coastlines and support countless forms of marine life.\n\nThe sea has long inspired human curiosity, trade, exploration, and art. From fishing villages to distant horizons, it remains a powerful symbol of both beauty and mystery."
+   "text": "The sea is a vast body of saltwater that covers most of the Earth's surface. Its waves, tides, and currents shape coastlines and support countless forms of marine life.\n\nThe sea has long inspired human curiosity, trade, exploration, and art. From quiet shorelines to deep ocean trenches, it remains both beautiful and mysterious."
   },
   {
    "category": "instructions",
@@ -1564,7 +1564,7 @@
    "id": "if-french",
    "passed": true,
    "read": "all checks",
-   "text": "Boire de l'eau est indispensable pour maintenir l'hydratation et le bon fonctionnement du corps."
+   "text": "Boire de l'eau est essentiel pour maintenir l'hydratation du corps et le bon fonctionnement de tous les organes."
   },
   {
    "category": "instructions",
