@@ -1,0 +1,31 @@
+name: mac host imports probe
+on:
+  push:
+    branches: [tf2/mac-imports-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        side:
+          - { name: main, repo: ashhart/TensorFold, ref: 202e7e26ae8d85807d397a8c35454fa9f71b56f8 }
+          - { name: head, repo: joshuaswarren/TensorFold, ref: 6a98d9d380d0d1cb409271999ba66711458891cb }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ matrix.side.repo }}
+          ref: ${{ matrix.side.ref }}
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.0
+          use-cache: false
+      - name: adapter compile checks
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          zig build check-qwen35-cache-host test-step5-host --test-timeout 15m --summary all
