@@ -255,7 +255,7 @@ fn perChunk(run: *const Run, mid: usize, half: usize, stride: usize) ?struct { u
     return .{ .us = per(run.ns.items[last] - run.ns.items[f], 1e3 * chunks), .worst_us = worst };
 }
 
-pub const Case = struct { family: scan.Family, route: Route, stride: usize, probs: bool = false };
+pub const Case = struct { family: scan.Family, route: Route, stride: usize, probs: bool = false, shape: ?scan.Shape = null };
 
 /// ``n`` over ``unit``, for printing.
 fn per(n: i96, unit: f64) f64 {
@@ -317,7 +317,7 @@ pub const cases = [_]Case{
     .{ .family = .qwen, .route = .messages, .stride = 1 },            .{ .family = .qwen, .route = .responses, .stride = 1 },
     .{ .family = .glm, .route = .chat, .stride = 1 },                 .{ .family = .dsml, .route = .chat, .stride = 1 },
     .{ .family = .kimi, .route = .chat, .stride = 1 },                .{ .family = .none, .route = .chat, .stride = 1 },
-    .{ .family = .none, .route = .chat, .stride = 1, .probs = true },
+    .{ .family = .none, .route = .chat, .stride = 1, .probs = true }, .{ .family = .qwen, .route = .chat, .stride = 1, .shape = .{ .reasoning = 500, .content = 200, .value = 30_000 } },
 };
 
 test "stream scan bench: the request arena as the reasoning doubles" {
@@ -346,7 +346,7 @@ test "stream scan bench: the request arena as the reasoning doubles" {
 
 test "stream scan bench: long thinking replies stream their reasoning, prose and call on every route" {
     const shape: scan.Shape = if (full) .{ .reasoning = 30_000, .content = 1_000, .value = 1_000 } else .{ .reasoning = 300, .content = 40, .value = 40 };
-    for (cases) |case| try measure(case, shape);
+    for (cases) |case| try measure(case, case.shape orelse shape);
 }
 
 fn boundedArena(family: scan.Family, route: Route) !void {

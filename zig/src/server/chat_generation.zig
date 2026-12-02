@@ -71,6 +71,11 @@ pub const Generation = struct {
     rewrite_close: ?reply_text.Close = null, // the found close token's rewritten offset: the text before it is final
     mini_open: ?usize = null, // where a MiniMax call block first opened in the visible text, if one did
     mini_scanned: usize = 0, // the visible text searched for one, to here
+    lfm_open: ?usize = null, // where an lfm2 call first opened in the answer, if one did
+    lfm_scanned: usize = 0, // the answer searched for one, to here
+    hide_scan: reply_text.HideScan = .{}, // the answer's call-hiding scan, while the buffer stays the same
+    split_ptr: ?[*]const u8 = null, // the buffer the lfm positions index
+    answer_ptr: ?[*]const u8 = null, // the buffer hide_scan's positions index
     kimi: ?@import("kimi_reply.zig").Stream = null,
     inkling2: ?@import("inkling2_reply.zig").Stream = null,
     hidden: std.ArrayList(u8) = .empty, // reused for the answer without its call blocks
@@ -193,15 +198,34 @@ pub const Generation = struct {
                 const scan: ?*reply_text.SplitScan = if (text.ptr == raw_visible.ptr) &g.split_scan else null;
                 break :blk try reply_text.splitThinkingAt(g.a, text, false, g.srv.markers, close, scan);
             };
-            thought = g.streamed_reasoning.after(reply_text.pyStrip(split.reasoning), true); // the whole reply strips it
+            thought = g.streamed_reasoning.after(reply_text.pyStrip(split.reasoning), true, false); // the whole reply strips it
             if (thought.len > 0) try g.streamed_reasoning.set(g.a, reply_text.pyStrip(split.reasoning), thought);
             answer = split.answer;
         }
-        answer = try tool_lfm2.dsml(g.a, answer, g.tools, false); // the answer only, so a call the reasoning mentions is not made
-        const shown = if (g.calls != null) try reply_text.hideInto(g.a, &g.hidden, answer, false, true, reply_text.openersOf(g.srv.markers)) else answer;
+        // The scans' positions index their buffer: a rewrite (MiniMax, lfm2) moves it, so they restart there
+        if (g.split_ptr != answer.ptr) {
+            g.split_ptr = answer.ptr;
+            g.lfm_open = null;
+            g.lfm_scanned = 0;
+        }
+        // the answer only, so a call the reasoning mentions is not made
+        if (g.lfm_open == null) {
+            const open = @import("tool_lfm2.zig").open;
+            if (g.tools.len > 0 and open.len > 0) {
+                const at = reply_text.findTag(answer, @min(answer.len, g.lfm_scanned -| (open.len - 1)), open);
+                if (at) |found| g.lfm_open = found else g.lfm_scanned = answer.len;
+            }
+        }
+        answer = if (g.lfm_open != null) try tool_lfm2.dsml(g.a, answer, g.tools, false) else answer;
+        const epoch = g.hide_scan.epoch;
+        if (g.answer_ptr != answer.ptr) {
+            g.answer_ptr = answer.ptr;
+            g.hide_scan = .{ .epoch = epoch + 1 };
+        }
+        const shown = if (g.calls != null) try reply_text.hideIntoScan(g.a, &g.hidden, answer, false, true, reply_text.openersOf(g.srv.markers), &g.hide_scan) else answer;
         const vis = reply_text.heldBack(if (g.srv.info.capability(.reasoning)) reply_text.streamingVisible(shown) else shown, g.calls != null);
         const copied = @intFromPtr(vis.ptr) >= @intFromPtr(g.hidden.items.ptr) and @intFromPtr(vis.ptr) <= @intFromPtr(g.hidden.items.ptr) + g.hidden.items.len;
-        const delta = g.streamed.after(vis, !copied);
+        const delta = g.streamed.after(vis, !copied, g.hide_scan.epoch == epoch);
         if (delta.len > 0) try g.streamed.set(g.a, vis, delta);
         // each chunk carries the entries its text settles: reasoning ones before the answer's first text
         const rows = if (live) |l| try l.settle(g.srv, g.a, g.collected.items[0..l.spelled.ends.items.len], g.thinking, g.stops, g.streamed.text.items, g.streamed_reasoning.text.items) else null;

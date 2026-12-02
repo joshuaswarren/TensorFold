@@ -4,6 +4,17 @@ const json = @import("json");
 const Value = json.Value;
 const Allocator = std.mem.Allocator;
 
+pub const calls = reply_hide.calls;
+pub const Openers = reply_hide.Openers;
+pub const shared_openers = reply_hide.shared_openers;
+pub const openersOf = reply_hide.openersOf;
+pub const payloadOf = reply_hide.payloadOf;
+pub const HideScan = reply_hide.HideScan;
+pub const hideInto = reply_hide.hideInto;
+pub const hideIntoScan = reply_hide.hideIntoScan;
+pub const hideToolCalls = reply_hide.hideToolCalls;
+const reply_hide = @import("reply_hide.zig");
+
 pub const Markers = struct { open: []const u8, close: []const u8, optional: bool = false };
 /// Qwen's prompt opens the think block; Gemma 4's reply opens its thought channel.
 pub const think_markers: Markers = .{ .open = "", .close = "</think>" };
@@ -16,40 +27,6 @@ fn openerOf(m: Markers) []const u8 {
     return if (std.mem.eql(u8, m.close, mm_markers.close)) "<mm:think>" else think_open;
 }
 pub const channel_markers: Markers = .{ .open = "<|channel>thought", .close = "<channel|>" };
-/// (opener, closer) of a tool call's markup: Qwen's, Gemma 4's, DeepSeek-V4's DSML block, LFM2's, V4.1's spaced DSML.
-pub const calls = [_][2][]const u8{
-    .{ "<tool_call>", "</tool_call>" },
-    .{ "<|tool_call>", "<tool_call|>" },
-    .{ "<\u{ff5c}DSML\u{ff5c}tool_calls>", "</\u{ff5c}DSML\u{ff5c}tool_calls>" },
-    .{ "<|tool_call_start|>", "<|tool_call_end|>" },
-    .{ "<\u{ff5c}DSML\u{ff5c} calls>", "</\u{ff5c}DSML\u{ff5c} calls>" },
-    .{ "<｜DSML｜function_calls>", "</｜DSML｜function_calls>" },
-};
-/// Each opener's payload lead: Gemma 4's ``call:`` (26B: ``:``), DSML's invoke; the other openers have none.
-const leads = [calls.len][]const []const u8{ &.{}, &.{ "call:", ":" }, &.{"<\u{ff5c}DSML\u{ff5c}invoke"}, &.{}, &.{"<\u{ff5c}DSML\u{ff5c} invoke"}, &.{"<｜DSML｜invoke"} };
-
-/// The call openers a stream watches for, with their payload leads.
-pub const Openers = struct { calls: []const [2][]const u8, leads: []const []const []const u8 };
-pub const shared_openers: Openers = .{ .calls = &calls, .leads = &leads };
-/// MiniMax-M3's servers also watch for its own block, which tool_minimax.zig rewrites as DSML once it closes.
-const mm_calls = calls ++ [_][2][]const u8{.{ "]<]minimax[>[<tool_call>", "]<]minimax[>[</tool_call>" }};
-const mm_leads = leads ++ [_][]const []const u8{&.{}};
-const mm_openers: Openers = .{ .calls = &mm_calls, .leads = &mm_leads };
-
-/// The openers for a server's markers: MiniMax-M3's block only where the markers are MiniMax-M3's.
-pub fn openersOf(m: Markers) Openers {
-    return if (std.mem.eql(u8, m.close, mm_markers.close)) mm_openers else shared_openers;
-}
-
-/// Whether the text after an opener is a call's payload, may still become one, or is prose that names the opener.
-pub fn payloadOf(rest: []const u8, o: Openers, which: usize, finished: bool) enum { call, wait, prose } {
-    if (o.leads[which].len == 0) return .call;
-    const body = std.mem.trimStart(u8, rest, " \t\r\n");
-    for (o.leads[which]) |lead| if (std.mem.startsWith(u8, body, lead)) return .call;
-    if (!finished) for (o.leads[which]) |lead| if (std.mem.startsWith(u8, lead, body)) return .wait;
-    return .prose;
-}
-
 /// ``text.find(tag, from)`` led by a vector scan for the tag's first byte: markup is rare in prose, so it is fast.
 pub fn findTag(text: []const u8, from: usize, tag: []const u8) ?usize {
     if (tag.len == 0) return if (from <= text.len) from else null;
@@ -222,74 +199,6 @@ pub fn splitThinkingAt(a: Allocator, full: []const u8, finished: bool, m: Marker
     return .{ .reasoning = text[0 .. text.len - held], .answer = "" };
 }
 
-/// Hides tool-call blocks and partial opening tags while streaming, so calls arrive as deltas instead.
-pub fn hideToolCalls(a: Allocator, text: []const u8, finished: bool) Allocator.Error![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
-    return hideInto(a, &out, text, finished, false, shared_openers);
-}
-
-/// ``hideToolCalls`` into ``out`` (cleared first) for openers ``o``; text without a call block is a slice of ``text``.
-pub fn hideInto(a: Allocator, out: *std.ArrayList(u8), text: []const u8, finished: bool, defer_closed: bool, o: Openers) Allocator.Error![]const u8 {
-    out.clearRetainingCapacity();
-    var pos: usize = 0;
-    var search: usize = 0;
-    var code: @import("reply_code.zig").Scanner = .{};
-    var next_buf: [mm_calls.len]?usize = undefined; // each opener at or after `search`, re-searched when passed
-    const next = next_buf[0..o.calls.len];
-    for (o.calls, next) |c, *n| n.* = findTag(text, 0, c[0]);
-    while (true) {
-        var start: ?usize = null;
-        var which: usize = 0;
-        for (o.calls, next, 0..) |c, *n, i| {
-            if (n.* != null and n.*.? < search) n.* = findTag(text, search, c[0]);
-            if (n.*) |at| if (start == null or at < start.?) {
-                start = at;
-                which = i;
-            };
-        }
-        if (start == null) {
-            const tail = text[pos..];
-            var held: usize = 0;
-            if (!finished) {
-                const scan = text[@min(text.len, @max(pos, search))..];
-                for (o.calls) |c| held = @max(held, partialTag(scan, c[0]));
-            }
-            if (pos == 0) return text[0 .. text.len - held];
-            try out.appendSlice(a, tail[0 .. tail.len - held]);
-            return out.items;
-        }
-        const st = code.check(text, start.?, finished);
-        if (st == .skip) {
-            search = st.skip;
-            continue;
-        }
-        const after = start.? + o.calls[which][0].len;
-        switch (if (st == .pending) .wait else payloadOf(text[after..], o, which, finished)) {
-            .call => {},
-            .wait => {
-                if (pos == 0) return text[0..start.?];
-                try out.appendSlice(a, text[pos..start.?]);
-                return out.items;
-            },
-            .prose => {
-                search = after;
-                continue;
-            },
-        }
-        try out.appendSlice(a, text[pos..start.?]);
-        const end = findTag(text, after, o.calls[which][1]) orelse {
-            // a finished reply's envelope that never closed is text, as tool_parse.parse keeps it in the content
-            if (finished) try out.appendSlice(a, text[start.?..]);
-            return out.items;
-        };
-        // Final parsing may retain this envelope, so later prose must not overtake it.
-        if (defer_closed) return out.items;
-        pos = end + o.calls[which][1].len;
-        search = pos;
-        code.jumpTo(pos);
-    }
-}
-
 /// With tools, a stream holds trailing whitespace back until more text comes: a reply with a call does not show it.
 pub fn heldBack(text: []const u8, tools: bool) []const u8 {
     // Only final call acceptance decides whether leading whitespace survives.
@@ -432,10 +341,10 @@ pub const Shown = struct {
     at: ?[*]const u8 = null, // where the last shown text lay; the decode buffer only grows, so that prefix holds
     extends: bool = false,
 
-    /// Python's ``now[len(shown):]``; ``stable``: ``now`` lies in the append-only decode buffer.
-    pub fn after(s: *Shown, now: []const u8, stable: bool) []const u8 {
+    /// Python's ``now[len(shown):]``; ``stable``/``same`` tell it the prefix holds without a compare.
+    pub fn after(s: *Shown, now: []const u8, stable: bool, same: bool) []const u8 {
         const sent = s.text.items;
-        s.extends = (stable and s.at == now.ptr and now.len >= sent.len) or std.mem.startsWith(u8, now, sent);
+        s.extends = (now.len >= sent.len and (same or (stable and s.at == now.ptr))) or std.mem.startsWith(u8, now, sent);
         if (!s.extends) return afterChars(now, s.chars);
         if (stable) s.at = now.ptr; // the buffer moved but kept its bytes: the next check is free again
         return now[sent.len..];

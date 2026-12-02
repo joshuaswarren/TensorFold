@@ -27,12 +27,12 @@ pub fn stream(g: anytype, sink: chat.Sink) chat.Failure!void {
     } else try read(g, ids, false);
     const stable = if (g.kimi) |k| !k.revised and !k.fallback else false;
     const thought = reply_text.pyStrip(result.reasoning);
-    const reason = g.streamed_reasoning.after(thought, stable);
+    const reason = g.streamed_reasoning.after(thought, stable, false);
     if (reason.len > 0) {
         try g.streamed_reasoning.set(g.a, thought, reason);
         try g.emit(sink, try reply_text.deltaOf(g.a, "reasoning_content", reason));
     }
-    const delta = g.streamed.after(result.content, stable);
+    const delta = g.streamed.after(result.content, stable, false);
     if (delta.len > 0) {
         try g.streamed.set(g.a, result.content, delta);
         try g.emit(sink, .{ .string = delta });

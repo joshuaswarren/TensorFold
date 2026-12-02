@@ -219,14 +219,14 @@ pub fn stream(g: anytype, sink: chat.Sink) chat.Failure!void {
     if (g.chat and g.inkling2 == null) g.inkling2 = try parser.Stream.init(g.a, g.srv.text);
     const result = try read(g, ids, false);
     // The persistent token cursor grows monotonically; calls wait for its final close.
-    const reason = g.streamed_reasoning.after(result.reasoning, true);
+    const reason = g.streamed_reasoning.after(result.reasoning, true, false);
     if (reason.len > 0) {
         try g.streamed_reasoning.set(g.a, result.reasoning, reason);
         try g.emit(sink, try reply_text.deltaOf(g.a, "reasoning_content", reason));
     }
     // a bare reply offering tools may be a grammar's call envelope: its text waits for the finished reply
     if (g.chat and g.tools.len > 0 and result.bare) return;
-    const delta = g.streamed.after(result.content, true);
+    const delta = g.streamed.after(result.content, true, false);
     if (delta.len > 0) {
         try g.streamed.set(g.a, result.content, delta);
         try g.emit(sink, .{ .string = delta });
