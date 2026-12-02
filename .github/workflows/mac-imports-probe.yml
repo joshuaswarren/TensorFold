@@ -13,7 +13,7 @@ jobs:
       matrix:
         side:
           - { name: main, repo: ashhart/TensorFold, ref: 202e7e26ae8d85807d397a8c35454fa9f71b56f8 }
-          - { name: head, repo: joshuaswarren/TensorFold, ref: 6a98d9d380d0d1cb409271999ba66711458891cb }
+          - { name: head, repo: joshuaswarren/TensorFold, ref: 07ceea1b4ac5d61ec2a1d3530921589c448bc4d3 }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
