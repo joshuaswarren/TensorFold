@@ -41,9 +41,6 @@ fn keyChain(s: c.Shape) usize {
 /// Gate 4's live keys a stream: their sums stay below 2^24 in fp32; the rest score alike with values 0.
 const stress_keys = 2048;
 
-/// tf_q35_attn_merge skips a chunk whose l is not above 0, so a NaN there drops out rather than spreading.
-const nan_key = "a NaN key in one of a row's several chunks leaves the row finite: tf_q35_attn_merge skips that chunk";
-
 pub fn spec(f: Form) c.Spec {
     const name = if (f.w2) (if (f.control) "control qwen35 w2 fp8 whole attention dropping each row's last chunk" else "cuda qwen35 w2 fp8 whole attention (TF_QWEN_DECODE_W2)") else if (f.all_rows) "cuda qwen35 opt-in all-length BF16 rows attention" else if (f.mt2) (if (f.whole) "cuda qwen35 MT2 fp8 whole attention" else "cuda qwen35 MT2 fp8 paged attention") else switch (f.cache) {
         .bf16 => if (f.control) "control qwen35 attention dropping each row's last chunk" else "cuda qwen35 decode attention, bf16 cache (tf_q35_attn_partial, tf_q35_attn_merge)",
@@ -59,7 +56,7 @@ pub fn spec(f: Form) c.Spec {
         .{ .rows = 1, .n = qh, .k = 7168 },  .{ .rows = 4, .n = qh, .k = 7168 },  .{ .rows = 8, .n = qh, .k = 7168 },  .{ .rows = 16, .n = qh, .k = 7168 },
         .{ .rows = 1, .n = qh, .k = 16384 }, .{ .rows = 4, .n = qh, .k = 16384 }, .{ .rows = 8, .n = qh, .k = 16384 }, .{ .rows = 16, .n = qh, .k = 16384 },
     } else if (f.mt2) &.{ .{ .rows = 1, .n = qh, .k = 512 }, .{ .rows = 1, .n = qh, .k = 8191 }, .{ .rows = 1, .n = qh, .k = 8192 }, .{ .rows = 3, .n = qh, .k = 32768 }, .{ .rows = 5, .n = qh, .k = 9000 }, .{ .rows = 6, .n = qh, .k = 9000 }, .{ .rows = 16, .n = qh, .k = 65535 }, .{ .rows = 1, .n = qh, .k = 122779 } } else &.{ .{ .rows = 16, .n = qh, .k = 2100 }, .{ .rows = 64, .n = qh, .k = 700 }, .{ .rows = 128, .n = qh, .k = 300 }, .{ .rows = 16, .n = qh, .k = 9000 }, .{ .rows = 64, .n = qh, .k = 9000 } };
-    return .{ .name = name, .accum = .f32, .depth = keyChain, .ops = 3, .out = .bf16, .replaces = if (f.mt2) "the four-MMA FP8 row tile" else if (f.w2) "tf_q35_attn_rows8_whole's row tile (a warp a 16-line m-tile)" else "the chunk-major grid (each row alone)", .tiles = .{ .{ .size = if (f.mt2) 32 / group else if (f.w2) 64 / group else width }, .{}, .{ .size = 128 } }, .served = served, .sums = .{ .why = attn.why }, .known = .{ .gate = .nonfinite, .finding = nan_key } };
+    return .{ .name = name, .accum = .f32, .depth = keyChain, .ops = 3, .out = .bf16, .replaces = if (f.mt2) "the four-MMA FP8 row tile" else if (f.w2) "tf_q35_attn_rows8_whole's row tile (a warp a 16-line m-tile)" else "the chunk-major grid (each row alone)", .tiles = .{ .{ .size = if (f.mt2) 32 / group else if (f.w2) 64 / group else width }, .{}, .{ .size = 128 } }, .served = served, .sums = .{ .why = attn.why } };
 }
 
 pub const Q35 = struct {

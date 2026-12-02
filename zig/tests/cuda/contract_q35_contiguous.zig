@@ -40,9 +40,6 @@ fn keyChain(s: c.Shape) usize {
 /// Gate 4's live keys a stream: their sums stay below 2^24 in fp32; the rest score alike with values 0.
 const stress_keys = 2048;
 
-/// tf_q35_attn_merge skips a chunk whose l is not above 0, so a NaN there drops out rather than spreading.
-const nan_key = "a NaN key in one of a row's several chunks leaves the row finite: tf_q35_attn_merge skips that chunk";
-
 pub fn spec(f: Form) c.Spec {
     const name = switch (f.cache) {
         .bf16 => if (f.control) "control qwen35 contiguous attention dropping each row's last chunk" else "cuda qwen35 contiguous attention, bf16 cache (tf_q35_attn_partial_legacy, tf_q35_attn_merge)",
@@ -50,7 +47,7 @@ pub fn spec(f: Form) c.Spec {
     };
     // Verify windows, prompt chains, chunk-width seams and long cold prefixes keep their original key order.
     const served: []const c.Shape = &.{ .{ .rows = 16, .n = qh, .k = 2100 }, .{ .rows = 64, .n = qh, .k = 700 }, .{ .rows = 128, .n = qh, .k = 300 }, .{ .rows = 16, .n = qh, .k = 9000 }, .{ .rows = 1, .n = qh, .k = 32768 }, .{ .rows = 1, .n = qh, .k = 65536 } };
-    return .{ .name = name, .accum = .f32, .depth = keyChain, .ops = 3, .out = .bf16, .replaces = "the union page-table kernel over the identical contiguous cache", .tiles = .{ .{ .size = width }, .{}, .{ .size = 128 } }, .served = served, .sums = .{ .why = attn.why }, .known = .{ .gate = .nonfinite, .finding = nan_key } };
+    return .{ .name = name, .accum = .f32, .depth = keyChain, .ops = 3, .out = .bf16, .replaces = "the union page-table kernel over the identical contiguous cache", .tiles = .{ .{ .size = width }, .{}, .{ .size = 128 } }, .served = served, .sums = .{ .why = attn.why } };
 }
 
 pub const Q35 = struct {
