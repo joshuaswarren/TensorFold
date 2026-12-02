@@ -1,7 +1,7 @@
-name: mac host imports probe
+name: mac step5 probe
 on:
   push:
-    branches: [tf2/mac-imports-probe]
+    branches: [tf2/mac-step5-probe]
 permissions:
   contents: read
 jobs:
@@ -13,7 +13,7 @@ jobs:
       matrix:
         side:
           - { name: main, repo: ashhart/TensorFold, ref: 202e7e26ae8d85807d397a8c35454fa9f71b56f8 }
-          - { name: head, repo: joshuaswarren/TensorFold, ref: 6cb2431a66c8efcfc1d56941b000be0c62a38a09 }
+          - { name: head, repo: joshuaswarren/TensorFold, ref: 985a1e8bd0bdb5623f01aa3b51bc8a0ff6138bf7 }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -28,4 +28,4 @@ jobs:
         shell: bash
         run: |
           git rev-parse HEAD
-          zig build check-qwen35-cache-host --test-timeout 15m --summary all
+          zig build test-step5-host --test-timeout 15m --summary all
