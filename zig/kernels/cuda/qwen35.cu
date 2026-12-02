@@ -500,12 +500,12 @@ extern "C" __global__ void __launch_bounds__(32) tf_q35_attn_merge(Geo geo, cons
     const size_t base = (m * QH + qh) * MAXCH;
     float mx = -INFINITY;
     for (int c = 0; c < nch; c++)
-        if (PL[base + c] > 0.0f) mx = fmaxf(mx, PM[base + c]);
+        if (PL[base + c] != 0.0f) mx = fmaxf(mx, PM[base + c]);
     float lsum = 0.0f, acc[DPL];
 #pragma unroll
     for (int i = 0; i < DPL; i++) acc[i] = 0.0f;
     for (int c = 0; c < nch; c++) {
-        if (!(PL[base + c] > 0.0f)) continue;
+        if (PL[base + c] == 0.0f) continue;
         const float e = __expf(PM[base + c] - mx);
         lsum = fmaf(PL[base + c], e, lsum);
 #pragma unroll
