@@ -1,0 +1,38 @@
+name: mac paced_read probe
+on:
+  push:
+    branches: [tf2/mac-paced-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        side:
+          - { name: main, repo: ashhart/TensorFold, ref: 202e7e26ae8d85807d397a8c35454fa9f71b56f8 }
+          - { name: head, repo: joshuaswarren/TensorFold, ref: 2b7a400153c1355a3fafade69580439d69f96bc2 }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ matrix.side.repo }}
+          ref: ${{ matrix.side.ref }}
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.0
+          use-cache: false
+      - name: memory and paced_read tests
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          sysctl hw.memsize hw.pagesize vm.page_free_count vm.page_pageable_external_count vm.page_purgeable_count
+          for i in 1 2 3; do
+            echo "== run $i"
+            zig build test-lane-api-host --test-timeout 15m --summary all 2>&1 | grep -E "paced_read|MemoryShort|Build Summary|run test" || true
+            echo "exit=${PIPESTATUS[0]}"
+            sysctl vm.page_free_count vm.page_pageable_external_count
+            find .zig-cache/o -name test -type f -newer build.zig -exec touch build.zig \; -quit
+          done
