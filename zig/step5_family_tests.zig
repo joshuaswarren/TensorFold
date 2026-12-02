@@ -1,5 +1,4 @@
 //! Real Step-5 geometry code with Metal objects left untouched by every selected fixture.
-// core/checkpoint_metal.zig, imported by path below, reads these through @import("core"): this module is its own core
 pub const safetensors = @import("src/core/safetensors.zig");
 pub const checkpoint_file_cache = @import("src/core/checkpoint_file_cache.zig");
 
