@@ -483,3 +483,48 @@ test "config refuses unusable MoE expert dims" {
         }
     }
 }
+
+test "config refuses unrecognised model_type, keeps known set" {
+    const a = std.testing.allocator;
+    const cache_dir = try os.getCacheDir(a);
+    defer a.free(cache_dir);
+    const hf_dir = try std.fs.path.join(a, &.{ cache_dir, "vktf_mtype_refusal" });
+    defer a.free(hf_dir);
+    os.ensureDir(a, hf_dir);
+    const hf_cfg_path = try std.fs.path.join(a, &.{ hf_dir, "config.json" });
+    defer a.free(hf_cfg_path);
+    defer deleteTempFile(a, hf_cfg_path);
+
+    const dense_json =
+        \\{"model_type":"MODEL_TYPE","hidden_size":1024,"intermediate_size":2816,"num_hidden_layers":4,"vocab_size":32000,"num_attention_heads":8,"num_key_value_heads":4,"rms_norm_eps":1e-5}
+    ;
+    const moe_json =
+        \\{"model_type":"MODEL_TYPE","hidden_size":1024,"intermediate_size":2816,"num_hidden_layers":4,"vocab_size":32000,"num_attention_heads":8,"num_key_value_heads":4,"num_experts":8,"num_experts_per_tok":2,"moe_intermediate_size":768,"rms_norm_eps":1e-5}
+    ;
+
+    // Unrecognised types must refuse at parse instead of loading as hybrid.
+    for ([_][]const u8{ "qwen4_moe", "qwen4_exp", "qwen4_exp_text", "qwen3_8", "qwen3_8_moe", "no_such_arch" }) |bad| {
+        const json = try std.mem.replaceOwned(u8, a, moe_json, "MODEL_TYPE", bad);
+        defer a.free(json);
+        try os.writeFile(a, hf_cfg_path, json);
+        try std.testing.expectError(error.UnsupportedArchitecture, ModelConfig.loadAuto(a, hf_dir));
+    }
+
+    // The known set still parses as it did before the refusal.
+    for ([_][]const u8{ "qwen3_5", "qwen3_5_moe", "qwen3_5_moe_text", "qwen3_next", "qwen3_6_moe", "qwen3_6_moe_text", "qwen3_5_text" }) |good| {
+        const json = try std.mem.replaceOwned(u8, a, moe_json, "MODEL_TYPE", good);
+        defer a.free(json);
+        try os.writeFile(a, hf_cfg_path, json);
+        const cfg = try ModelConfig.loadAuto(a, hf_dir);
+        try std.testing.expectEqual(@as(usize, 4), cfg.num_layers);
+    }
+
+    // Dense families are unaffected.
+    for ([_][]const u8{ "llama", "qwen3", "qwen3_moe", "gemma3", "glm4" }) |good| {
+        const json = try std.mem.replaceOwned(u8, a, dense_json, "MODEL_TYPE", good);
+        defer a.free(json);
+        try os.writeFile(a, hf_cfg_path, json);
+        const cfg = try ModelConfig.loadAuto(a, hf_dir);
+        try std.testing.expectEqual(@as(usize, 4), cfg.num_layers);
+    }
+}

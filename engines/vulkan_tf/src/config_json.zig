@@ -11,11 +11,43 @@ const max_layers = config.max_layers;
 const max_eos = config.max_eos;
 const addEos = config.addEos;
 const ergo_fields = @import("ergo_config.zig");
+const os = @import("os.zig");
 const values = @import("config_values.zig");
 const getUsize = values.getUsize;
 const getUsizeOr = values.getUsizeOr;
 const asF64 = values.asF64;
 const parseRopeScaling = values.parseRopeScaling;
+
+// Known but unsupported model types: named so the refusal can say
+// "recognised, not yet supported", and so wiring one up later is a
+// deliberate edit here rather than a silent behaviour change.
+const known_unsupported_model_types = [_][]const u8{
+    "qwen4_moe",
+    "qwen4_exp",
+    "qwen4_exp_text",
+    "qwen3_8",
+    "qwen3_8_moe",
+    "qwen3_8_moe_text",
+    "qwen3_8_text",
+};
+
+fn refuseUnsupportedModelType(mtype: []const u8) void {
+    var recognised = std.mem.startsWith(u8, mtype, "qwen3_8");
+    if (!recognised) {
+        for (known_unsupported_model_types) |known| {
+            if (std.mem.eql(u8, mtype, known)) {
+                recognised = true;
+                break;
+            }
+        }
+    }
+    var buf: [192]u8 = undefined;
+    const msg = if (recognised)
+        std.fmt.bufPrint(&buf, "model_type '{s}' is recognised but not supported by the Vulkan engine\n", .{mtype}) catch ""
+    else
+        std.fmt.bufPrint(&buf, "unrecognised model_type '{s}' for the Vulkan engine\n", .{mtype}) catch "";
+    os.writeStderr(msg);
+}
 
 pub fn parse(a: std.mem.Allocator, bytes: []const u8) !ModelConfig {
     const parsed = try std.json.parseFromSlice(std.json.Value, a, bytes, .{});
@@ -56,6 +88,12 @@ pub fn parse(a: std.mem.Allocator, bytes: []const u8) !ModelConfig {
     const is_lfm2_moe = std.mem.eql(u8, mtype, "lfm2_moe");
     const is_lfm = is_lfm2 or is_lfm2_moe;
     const is_dense_attn = is_qwen2 or is_llama or is_mistral or is_mixtral or is_qwen3 or is_qwen3_moe or is_gemma or is_mla or is_glm or is_lfm;
+    const is_qwen35_hybrid = is_qwen35_moe or std.mem.eql(u8, mtype, "qwen3_5") or
+        std.mem.eql(u8, mtype, "qwen3_5_text");
+    if (!is_ergo and !is_nemotron and !is_dense_attn and !is_qwen35_hybrid) {
+        refuseUnsupportedModelType(mtype);
+        return error.UnsupportedArchitecture;
+    }
     const arch: Arch = if (is_ergo) .ergo else if (is_nemotron) .nemotron_h else if (is_dense_attn) .qwen2_dense else .qwen35_hybrid;
 
     const hidden_size = getUsize(tc, "hidden_size");
