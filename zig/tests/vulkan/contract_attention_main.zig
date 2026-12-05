@@ -473,16 +473,12 @@ fn sdpaTileGate(a: std.mem.Allocator, clock: Elapsed, dev: *const vk.Device, cmd
     return true;
 }
 
-// Full-mantissa bf16 in [-2, 2): only dense data exposes an accumulation-order or FMA-contraction
-// difference; the dyadic fixture's exact products round identically under every order.
+// Full-mantissa bf16 in [-2, 2): dense data is required to expose accumulation-order/FMA differences.
 fn sampleDense(rng: std.Random) u16 {
     return cx.toBf16(rng.float(f32) * 4.0 - 2.0);
 }
 
-// Served-shape P*V parity: dense data at the fitted 254-token prompt's chunk geometry; the
-// tiled P*V must byte-match each row decoded alone by sdpa_rows, the parent's path. A FAIL
-// prints the flat output index (decoded to row/head/dim) and both values of the first
-// differing P*V element. On a corrected head indexOfDiff is null in both arms.
+// Served-shape P*V parity: tiled P*V byte-matches each row decoded alone by sdpa_rows (the parent path).
 fn sdpaPvGate(a: std.mem.Allocator, clock: Elapsed, dev: *const vk.Device, cmds: *vk.Commands, staging: vk.Buffer, attn: *vk.Attention, case: ca.PvCase, seed: u64, timeout: u64, comptime wide: bool) !bool {
     const El = if (wide) u32 else u16;
     const arm: []const u8 = if (wide) "f32" else "bf16";
@@ -551,9 +547,9 @@ fn sdpaPvGate(a: std.mem.Allocator, clock: Elapsed, dev: *const vk.Device, cmds:
         const rem = at % @as(usize, @intCast(row_elems));
         std.debug.print("FAIL sdpa-pv case=\"{s}\" {s}: first differing P*V value at flat element {d} " ++
             "(row {d}, head {d}, dim {d}): tiled={d} per-row={d} delta={e}\n", .{
-            case.name,                   arm,                        at,
+            case.name,                            arm,                                     at,
             at / @as(usize, @intCast(row_elems)), rem / @as(usize, @intCast(fx.head_dim)), rem % @as(usize, @intCast(fx.head_dim)),
-            tv, ov, tv - ov,
+            tv,                                   ov,                                      tv - ov,
         });
         return false;
     }

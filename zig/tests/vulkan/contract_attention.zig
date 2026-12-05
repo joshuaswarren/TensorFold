@@ -107,21 +107,7 @@ pub fn finiteRows(case: TileCase) u64 {
     return case.poison_from - case.prefix;
 }
 
-/// A served-shape P*V parity case against the parent's per-row kernel: the tiled prefill's
-/// output must byte-match the row decoded alone at the same geometry, in the bf16 and f32 arms.
-///
-/// The geometry is the fitted 254-token prompt's real chunk and key counts: four prefill
-/// chunks of at most 64 rows at prefixes 0/64/128/192 inside the served 1024-key context;
-/// row r sees prefix+r+1 keys.
-///
-/// The reported divergence (PR #3431 vs its #3417 parent, RTX 5060 Ti) is one f32 ULP in
-/// P*V with scores and softmax byte-identical. The dyadic fixture values cannot show it:
-/// every dyadic product and sum is exact, so any accumulation order or FMA contraction
-/// yields identical bits. These cases plant dense full-mantissa bf16 data instead.
-///
-/// Equality on a corrected head: this case passes when `tiled` is byte-identical to the
-/// per-row output (`std.mem.indexOfDiff` null) in both arms, and `tf-attention-contract`
-/// returns passed=total with the sdpa-pv MILESTONE lines printed.
+/// Served-shape P*V parity vs the parent per-row kernel at the real 254-token chunk/key geometry, bf16 + f32.
 pub const PvCase = struct {
     name: []const u8,
     rows: u64,
