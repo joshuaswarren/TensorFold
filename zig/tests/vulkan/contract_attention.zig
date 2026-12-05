@@ -107,6 +107,22 @@ pub fn finiteRows(case: TileCase) u64 {
     return case.poison_from - case.prefix;
 }
 
+/// Served-shape P*V parity vs the parent per-row kernel at the real 254-token chunk/key geometry, bf16 + f32.
+pub const PvCase = struct {
+    name: []const u8,
+    rows: u64,
+    prefix: u64,
+    capacity: u64 = 1024, // the served --context; valid keys per call are prefix + rows
+};
+
+// The served 254-token prompt decomposes into these 64-row prefill chunks (last is 62 rows).
+pub const pv_parity_cases = [_]PvCase{
+    .{ .name = "served-254 chunk0 64r@0", .rows = 64, .prefix = 0 },
+    .{ .name = "served-254 chunk1 64r@64", .rows = 64, .prefix = 64 },
+    .{ .name = "served-254 chunk2 64r@128", .rows = 64, .prefix = 128 },
+    .{ .name = "served-254 chunk3 62r@192", .rows = 62, .prefix = 192 },
+};
+
 // Attend f64 dots/max/softmax/output for n=prefix+r+1 in (kv_head,capacity,head_dim); matches fx.Attend.init order.
 pub fn attendRef(
     a: std.mem.Allocator,
