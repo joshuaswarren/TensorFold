@@ -1,6 +1,10 @@
 //! Row-store host regressions, kept separate from the storage owner.
 
 test {
+    _ = @import("handover_stores.zig");
+    _ = @import("handover_bundle.zig");
+    _ = @import("handover_bundle_test.zig");
+    _ = @import("handover_copy.zig");
     _ = @import("rows_image.zig");
     _ = @import("rows_chain.zig");
     _ = @import("rows_file.zig");
@@ -13,6 +17,7 @@ test {
     _ = @import("rows_async_test.zig");
     _ = @import("rows_close_test.zig");
     _ = @import("rows_stage_test.zig");
+    _ = @import("rows_slice_test.zig");
     _ = @import("rows_select_test.zig");
     _ = @import("rows_recall_select_test.zig");
     _ = @import("rows_serial_test.zig");

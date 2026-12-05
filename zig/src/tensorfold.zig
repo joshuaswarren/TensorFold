@@ -38,6 +38,7 @@ pub const ids_json = @import("core/ids_json.zig");
 pub const lanes = @import("lanes");
 pub const explain = @import("core/explain.zig");
 pub const inkling2_native = @import("inkling2_native.zig");
+pub const inkling2_small_native = @import("inkling2_small_native.zig");
 pub const inkling2_metal_host = @import("families/inkling2/metal/metal.zig");
 pub const inkling2_draft_head_q4 = @import("families/inkling2/metal/draft_head_q4.zig");
 pub const inkling2_dspark_host = @import("families/inkling2/metal/dspark_kernels.zig");
@@ -150,15 +151,19 @@ test {
     _ = @import("families/deepseek_v41/metal/vision.zig"); // its config refusals; no other test root reaches it
     _ = @import("families/inkling2/metal/small_forward_test.zig");
     _ = @import("families/inkling2/metal/small_oracle_test.zig");
+    _ = @import("families/inkling2/metal/small_backend_test.zig");
+    _ = @import("native/inkling2_small.zig");
 }
 
 pub const lane_projection = @import("core/lane_projection.zig");
+pub const myelin = @import("core/myelin/root.zig");
 
 pub const recurrent_forks = @import("core/recurrent_forks.zig");
 
 pub const shared_kv = @import("core/shared_kv.zig");
 
 pub const kv_pool = @import("core/kv_pool.zig");
+pub const kv_prompts = @import("core/kv_prompts.zig");
 
 pub const rope_freq = @import("core/rope_freq.zig");
 
@@ -206,3 +211,9 @@ pub const hc_pointwise_contract = @import("core/contract/hc_pointwise.zig");
 pub const attention_ref = @import("core/attention_ref.zig");
 
 pub const metal_penalties = @import("families/flashnext/penalties.zig");
+
+pub const tfq5_metal = @import("core/tfq5_metal.zig");
+pub const tfq5_metal_store = @import("core/tfq5_metal_store.zig");
+
+pub const tfq6_format = @import("tfq3_format").tfq6;
+pub const tfq6_moe_layout = @import("tfq3_format").tfq6_moe_layout;

@@ -183,6 +183,9 @@ pub fn toolHostTests(b: *std.Build, parser: *std.Build.Module, server: *std.Buil
     const tool_choice = b.addRunArtifact(b.addTest(.{ .root_module = server, .filters = &.{ "tool choice admission:", "required tools:", "structure field:", "auto tools:" } }));
     b.step("test-tool-choice-admission-host", "Required and named tool choices without a grammar refused before prompt work; grammar paths unchanged").dependOn(&tool_choice.step);
     all.dependOn(&tool_choice.step);
+    const request_limits = b.addRunArtifact(b.addTest(.{ .root_module = server, .filters = &.{ "request limits:", "model discovery", "capability audit" } }));
+    b.step("test-request-limits-host", "Per-request limits in /v1/models and the banner, and --check-request's live refusals").dependOn(&request_limits.step);
+    all.dependOn(&request_limits.step);
     const drafts = b.addRunArtifact(b.addTest(.{ .root_module = server, .filters = &.{"draft sources:"} }));
     b.step("test-draft-line-host", "Serving line draft provenance without devices").dependOn(&drafts.step);
     all.dependOn(&drafts.step);
@@ -214,6 +217,7 @@ pub fn toolHostTests(b: *std.Build, parser: *std.Build.Module, server: *std.Buil
     b.step("test-tool-finish-host", "A capped tool reply's finish_reason, whole and streamed, without devices").dependOn(&finish.step);
     const windows = b.addRunArtifact(b.addTest(.{ .root_module = server, .filters = &.{ "Nemotron window:", "model discovery", "thinking reserve" } }));
     b.step("test-nemotron-window-host", "Nemotron advertised capacity and unchanged chat admission without devices").dependOn(&windows.step);
+    b.step("test-handover-review-host", "Handover request, error mapping and HTTP lifecycle without devices").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server, .filters = &.{ "handover", "--handover:" } })).step);
     b.step("test-thinking-request-host", "Client refusals and internal note and lesson requests without devices").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server, .filters = &.{"thinking request:"} })).step);
     b.step("test-thinking-benchmark-host", "Benchmark thinking capability and request bodies without devices").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server, .filters = &.{"thinking benchmark:"} })).step);
     const deepseek = b.addRunArtifact(b.addTest(.{ .root_module = server, .filters = &.{"DeepSeek chat:"} }));
