@@ -169,6 +169,7 @@ pub const usage =
     \\  qwen-pages                qwen35.cu's attention cache through a page table: paged == contiguous, float64, red controls
     \\  qwen-mt2-paged            paged MT2 through the engine's dispatch == the four-tile kernel and the whole cache, red controls
     \\  qwen-prompt-split         TF_QWEN_PROMPT_SPLITK's passes == hpattn8's bytes, whole and paged, red controls
+    \\  qwen-prompt-coop          TF_QWEN_PROMPT_COOP's four shapes == hpattn8's bytes, whole and paged, red controls
     \\  qwen-shared-prefix [time] attn_rows's classes across streams on shared pages == each stream alone, red controls; time: A/B
     \\  qwen-norm-shift           qwen35.cu's _shift norms (BF16 checkpoints): 1 + w in FP32 within a BF16 ulp of float64, red controls
     \\  clef tiny DIR | head MODEL CASES OUT [--piece N]  Clef's joint schema head: the tiny fixture, gate 3's logits
@@ -183,6 +184,8 @@ pub const usage =
     \\  ricursive-contract        Ripple's glue, attention prep and attention (group 10) through gates 1-4, controls red
     \\  ripple-forward            Ripple's forward rounds (streams, verify windows, mixes) == one-row steps, bit for bit (synthetic)
     \\  ripple-serve              Ripple's lane backend: shared rounds, copied drafts, kept states, logprob rows (synthetic)
+    \\  ricursive-tp2-contract    Ripple's two-rank glue (ricursive_tp2.cu) through gates 1-4, controls red
+    \\  ricursive-tp2-draft-contract  Ripple's DFlash2 drafter glue (ricursive_tp2_draft.cu) through gates 1-4, controls red
     \\  moss-contract [ONLY..]    MOSS-Image's own kernels, its decoder's unpack and its encoder's mixer, gates 1-4, controls red
     \\  idol-decoder-contract     Idol's decoders' stem, to_kv, head norms and attention through gates 1-4, controls red
     \\  idol-contract             Idol's denoiser glue and head-64 attention through gates 1-4, controls red
@@ -205,6 +208,8 @@ pub const usage =
     \\  glm-solo-check <ckpt> <dc.json> <rank> <world> <idfile>  solo prompt passes against twins a chunk a step, logits and states byte for byte
     \\  glm-tap-split-check <ckpt> <drafter> <rank> <world> <idfile>  DFlash2 prompt taps: split and ring retained taps against gather, byte for byte, every rank
     \\  glm-paged-check <ckpt> <rank> <world> <idfile>  a paged stream (pages out of order, NaN first) against a whole-window twin
+    \\  glm-graph-check <ckpt> <rank> <world>  TF_GLM_GRAPHS' lone and shared windows against eager twins; ranks meet
+    \\    as the server's: NCCL_COMM_ID on every rank and one TF_RANK_SECRET_FILE key
     \\  dory MODEL LOOPS N TEXT     Dory (NVFP4): N greedy tokens from TEXT, then verify windows of 2 to 16 rows bit-equal
     \\  dory-serve MODEL LOOPS TEXT N   Dory served: eager == graphs, copy drafts == plain, 2/4/8 streams == solo
     \\  dory-states MODEL LOOPS TEXT N  Dory kept prompt states at 8k and 32k resumed into wiped caches == fresh

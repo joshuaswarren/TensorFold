@@ -115,7 +115,7 @@ pub fn loadConfigured(gpa: Allocator, io: std.Io, model_dir: []const u8, dump_di
     const pack_dir = route.dir orelse built_dir.?;
     const e = try gpa.create(Engine); // undefined memory: the literal below applies every declared default
     errdefer gpa.destroy(e);
-    e.* = .{ .gpa = undefined, .arena_state = undefined, .r = undefined, .m = undefined, .pr = undefined, .pr2 = undefined, .g_cs = undefined, .g_so = undefined, .o_cs = undefined, .o_so = undefined, .cins = undefined, .ring = undefined, .hist = undefined, .wids = undefined, .draw_at = undefined, .rows_w = undefined, .mdims_w = undefined, .host = undefined, .gpu_slots = undefined, .tsel = undefined, .msel = undefined };
+    e.* = .{ .gpa = undefined, .arena_state = undefined, .r = undefined, .m = undefined, .pr = undefined, .pr2 = undefined, .g_cs = undefined, .g_so = undefined, .o_cs = undefined, .o_so = undefined, .cins = undefined, .ring = undefined, .hist = undefined, .wids = undefined, .draw_at = undefined, .rows_w = undefined, .mdims_w = undefined, .host = undefined, .gpu_slots = undefined, .tsel = undefined, .msel = undefined, .ssd_depth = .{} };
     e.gpa = gpa;
     e.copy = true;
     e.copy_min = 3;
@@ -471,7 +471,10 @@ fn finishLoad(context: Construction, r: *Run) !*Engine {
     e.msel = try GSelect.init(r, 0);
     // speed-up mode: TP=2 with the peer the settings name (tp.zig); both ranks then run the same replies in...
     if (tp_path != null and !uniform) return error.SpeedUpNeeds6Bit32; // TP splits the 6/32 kernels only
-    if (tp_path) |path| r.tp = try fz.Tp2.init(arena, io, r.device, path);
+    if (tp_path) |path| {
+        if (r.fsr != null and try platform.environment.read(bool, "TF_TP_HOST_SYNC", false)) return error.TpSyncFsrUnsupported;
+        r.tp = try fz.Tp2.init(arena, io, r.device, path);
+    }
     if (r.tp) |t| try r.held.appendSlice(arena, &.{ t.wbuf, t.one, t.pick_tmp }); // every pair round uses them
     if (r.tp == null) try fz.rows_load.attach(
         e.pr,
@@ -487,7 +490,7 @@ fn finishLoad(context: Construction, r: *Run) !*Engine {
         r.gx = try @import("gx.zig").init(r, grouped_rows, gateup_mb2);
         std.log.info("flash next: grouped experts from {d} rows{s}", .{ r.gx.?.min_rows, if (gateup_mb2) ", gate/up MB=2" else "" });
     }
-    r.gx_shared = try platform.environment.read(bool, "TF_FN_GX_SHARED", false);
+    r.gx_shared = try @import("gx_shared.zig").on("metal", r.device.generation());
     if (r.sb_index) std.log.info("flash next: {d} expert tensors' scales and biases indexed, at most {d} pairs each", .{ r.sbix.count(), r.sb_pairs });
     if (platform.c.getenv("FZ_SKIP")) |v| r.skip = try std.fmt.parseInt(u32, std.mem.span(v), 10); // dev: knock-outs by Run.class bit
     // GPU-gated lanes at this probability product: 0.4 without tensor units (FZ_GATE=tau sets it, FZ_GATE=off none)

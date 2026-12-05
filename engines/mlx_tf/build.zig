@@ -1,0 +1,164 @@
+//! Build script for TensorFold `mlx_tf`:
+//! Builds the standalone `mlx_tf` CLI/server binary and `libmlxtf.dylib` C ABI shared library.
+const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseFast });
+
+    const shaders_mod = b.createModule(.{
+        .root_source_file = b.path("kernels/embed.zig"),
+    });
+
+    const exe_mod = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "shaders", .module = shaders_mod },
+        },
+    });
+    exe_mod.linkSystemLibrary("objc", .{});
+    exe_mod.linkFramework("Metal", .{});
+    exe_mod.linkFramework("Foundation", .{});
+    exe_mod.linkFramework("ImageIO", .{});
+    exe_mod.linkFramework("CoreGraphics", .{});
+    exe_mod.linkFramework("CoreFoundation", .{});
+
+    const exe = b.addExecutable(.{
+        .name = "mlx_tf",
+        .root_module = exe_mod,
+    });
+    b.installArtifact(exe);
+
+    const lib_mod = b.createModule(.{
+        .root_source_file = b.path("src/c_api.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "shaders", .module = shaders_mod },
+        },
+    });
+    lib_mod.linkSystemLibrary("objc", .{});
+    lib_mod.linkFramework("Metal", .{});
+    lib_mod.linkFramework("Foundation", .{});
+    lib_mod.linkFramework("ImageIO", .{});
+    lib_mod.linkFramework("CoreGraphics", .{});
+    lib_mod.linkFramework("CoreFoundation", .{});
+
+    const lib = b.addLibrary(.{
+        .name = "mlxtf",
+        .linkage = .dynamic,
+        .root_module = lib_mod,
+    });
+    b.installArtifact(lib);
+
+    const vision_config = b.createModule(.{ .root_source_file = b.path("src/vision_config.zig"), .target = b.graph.host, .optimize = .Debug, .link_libc = true });
+    const vision_root = b.createModule(.{ .root_source_file = b.path("../../zig/engine_vision_config_host.zig"), .target = b.graph.host, .optimize = .Debug, .link_libc = true, .imports = &.{.{ .name = "vision_config", .module = vision_config }} });
+    const vision_tests = b.addRunArtifact(b.addTest(.{ .root_module = vision_root }));
+    const vision_guards = b.addRunArtifact(b.addTest(.{ .root_module = vision_config }));
+    const vision_step = b.step("test-vision-config-host", "Published and refused vision config geometry without a GPU");
+    vision_step.dependOn(&vision_tests.step);
+    vision_step.dependOn(&vision_guards.step);
+
+    const bounds_mod = b.createModule(.{
+        .root_source_file = b.path("src/ergo_bounds_test.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+        .link_libc = true,
+        .imports = &.{.{ .name = "shaders", .module = shaders_mod }},
+    });
+    const bounds_test = b.addTest(.{ .root_module = bounds_mod, .filters = &.{"TFP5 header:"} });
+    b.step("test-tfq5-bounds-host", "Run TFQ5 header bounds tests without a GPU").dependOn(&b.addRunArtifact(bounds_test).step);
+
+    const test_filter = b.option([]const u8, "test-filter", "Only tests containing this text");
+    const mla_fixture = b.createModule(.{ .root_source_file = b.path("../../zig/mla_published_fixture.zig") });
+    const mla_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/weights_mla_test.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+        .link_libc = true,
+    }), .filters = if (test_filter) |filter| &.{filter} else &.{"MLA"} });
+    mla_tests.root_module.addImport("mla_published_fixture", mla_fixture);
+    b.step("test-mla-host", "Check split-MLA assembly before device upload").dependOn(&b.addRunArtifact(mla_tests).step);
+
+    const config_parse_test = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/config_json_test.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+        .link_libc = true,
+        .imports = &.{.{ .name = "shaders", .module = shaders_mod }},
+    }), .filters = if (test_filter) |filter| &.{filter} else &.{} });
+    const config_parse_step = b.step("test-config-parse-host", "Check config.json arch selection and model_type refusal without Metal");
+    config_parse_step.dependOn(&b.addRunArtifact(config_parse_test).step);
+
+    const test_step = b.step("test", "Run unit tests");
+    test_step.dependOn(vision_step);
+    test_step.dependOn(config_parse_step);
+    const ergo_ref = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/ergo_ref_test.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    }) }));
+    test_step.dependOn(&ergo_ref.step);
+    b.step("test-ergo-ref-host", "Ergo's bf16 roundings in its reference math, without Metal").dependOn(&ergo_ref.step);
+
+    const pack_test = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/pack_validate.zig"),
+        .link_libc = true,
+        .target = b.graph.host,
+        .optimize = .Debug,
+    }), .filters = if (test_filter) |filter| &.{filter} else &.{} });
+    const pack_validate_step = b.step("test-pack-validate-host", "Check byte-backed pack sources without Metal");
+    pack_validate_step.dependOn(&b.addRunArtifact(pack_test).step);
+    const pack_experts_test = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/pack_experts_test.zig"),
+        .link_libc = true,
+        .target = b.graph.host,
+        .optimize = .Debug,
+        .imports = &.{.{ .name = "shaders", .module = shaders_mod }},
+    }), .filters = &.{"packQkExperts"} });
+    pack_validate_step.dependOn(&b.addRunArtifact(pack_experts_test).step);
+    const loader_check = b.addObject(.{ .name = "weights-loader-check", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/weights_loader_check.zig"),
+        .target = b.resolveTargetQuery(.{ .cpu_arch = .aarch64, .os_tag = .macos }),
+        .optimize = .Debug,
+        .link_libc = true,
+        .imports = &.{.{ .name = "shaders", .module = shaders_mod }},
+    }) });
+    b.step("check-weights-loader", "Compile the actual Metal loader without linking frameworks").dependOn(&loader_check.step);
+
+    const test_tfq5_mod = b.createModule(.{
+        .root_source_file = b.path("src/tfq5.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "shaders", .module = shaders_mod },
+        },
+    });
+    test_tfq5_mod.addImport("mla_published_fixture", mla_fixture);
+    test_tfq5_mod.linkSystemLibrary("objc", .{});
+    test_tfq5_mod.linkFramework("Metal", .{});
+    test_tfq5_mod.linkFramework("Foundation", .{});
+    const test_tfq5 = b.addTest(.{ .root_module = test_tfq5_mod });
+    test_step.dependOn(&b.addRunArtifact(test_tfq5).step);
+
+    const test_ergo_mod = b.createModule(.{
+        .root_source_file = b.path("src/ergo.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "shaders", .module = shaders_mod },
+        },
+    });
+    test_ergo_mod.addImport("mla_published_fixture", mla_fixture);
+    test_ergo_mod.linkSystemLibrary("objc", .{});
+    test_ergo_mod.linkFramework("Metal", .{});
+    test_ergo_mod.linkFramework("Foundation", .{});
+    const test_ergo = b.addTest(.{ .root_module = test_ergo_mod });
+    test_step.dependOn(&b.addRunArtifact(test_ergo).step);
+}

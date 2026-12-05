@@ -1,6 +1,11 @@
 //! Host recording boundary. Tokens below are width sentinels, not Metal arithmetic results.
 const std = @import("std");
 pub const flashnext_recording = true;
+pub var producer_pending: bool = false;
+pub var producer_status: ?*const fn () void = null;
+pub var command_commits: usize = 0;
+pub var command_releases: usize = 0;
+pub var event_signals: usize = 0;
 pub const DispatchType = @import("src/metal/types.zig").DispatchType;
 pub const ResourceOptions = @import("src/metal/types.zig").ResourceOptions;
 pub const Size = @import("src/metal/types.zig").Size;
@@ -45,6 +50,9 @@ pub const Device = struct {
         @memset(data, 0);
         return .{ .id = @intFromPtr(data.ptr), .data = data };
     }
+    pub fn sharedEvent(_: Device) !SharedEvent {
+        return .{};
+    }
     pub fn event(_: Device) !Event {
         return .{};
     }
@@ -69,6 +77,10 @@ pub const Library = struct {
     pub fn fromSource(_: Device, text: []const u8, _: CompileOptions) !Library {
         return .{ .text = text };
     }
+    pub fn fromSourceWithLog(d: Device, source: []const u8, options: CompileOptions, _: []u8, len: *usize) !Library {
+        len.* = 0;
+        return fromSource(d, source, options);
+    }
     pub fn deinit(_: Library) void {}
 };
 pub const Pipeline = struct {
@@ -77,6 +89,10 @@ pub const Pipeline = struct {
     text: []const u8 = "",
     pub fn init(_: Device, lib: Library, name: []const u8, _: bool) !Pipeline {
         return .{ .name = name, .text = lib.text };
+    }
+    pub fn initWithLog(d: Device, lib: Library, name: []const u8, indirect: bool, _: []u8, len: *usize) !Pipeline {
+        len.* = 0;
+        return init(d, lib, name, indirect);
     }
     pub fn maxThreads(_: Pipeline) usize {
         return 1024;
@@ -158,6 +174,12 @@ pub const ComputeEncoder = struct {
     pub fn waitForFence(_: ComputeEncoder, _: objc.Id) void {
         fsr_fence_waits += 1;
     }
+    pub fn commandBuffer(_: ComputeEncoder) CommandBuffer {
+        return .{};
+    }
+    pub fn dispatchType(_: ComputeEncoder) DispatchType {
+        return .serial;
+    }
     pub fn end(_: ComputeEncoder) void {}
 };
 pub const Queue = struct {
@@ -170,15 +192,27 @@ pub const CommandBuffer = struct {
     pub fn retain(c: @This()) @This() {
         return c;
     }
-    pub fn release(_: @This()) void {}
+    pub fn release(_: @This()) void {
+        command_releases += 1;
+    }
     pub fn compute(_: CommandBuffer, _: DispatchType) ComputeEncoder {
         return .{};
     }
     pub fn blit(_: CommandBuffer) BlitEncoder {
         return .{};
     }
-    pub fn commit(_: CommandBuffer) void {}
+    pub fn commit(_: CommandBuffer) void {
+        command_commits += 1;
+    }
     pub fn wait(_: CommandBuffer) void {}
+    pub fn waitFor(_: CommandBuffer, _: SharedEvent, _: u64) void {}
+    pub fn status(_: CommandBuffer) @import("src/metal/types.zig").CommandBufferStatus {
+        if (producer_status) |notify| notify();
+        return if (producer_pending) .committed else .completed;
+    }
+    pub fn gpuTimes(_: CommandBuffer) ?[2]f64 {
+        return .{ 0, 0 };
+    }
     pub fn gpuSeconds(_: CommandBuffer) f64 {
         return 0;
     }
@@ -223,6 +257,9 @@ pub const ResidencySet = struct {
 };
 pub const SharedEvent = struct {
     id: usize = 0,
+    pub fn set(_: SharedEvent, _: u64) void {
+        event_signals += 1;
+    }
     pub fn deinit(_: @This()) void {}
 };
 pub const Event = struct {

@@ -123,6 +123,17 @@ test "confidential: accelerator plugin and kernel paths refuse empty values too"
     };
 }
 
+test "confidential: a credential the engine reads for an opt-in feature is named, and its value never shown" {
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var one: std.process.Environ.Map = .init(a);
+    try one.put("BRAVE_SEARCH_API_KEY", "bsk-planted-value");
+    const named = try confidential.settings(a, &one); // main: an empty list, so the key stays in the process
+    try t.expectEqual(@as(usize, 1), named.len);
+    try t.expectEqualStrings("BRAVE_SEARCH_API_KEY", named[0]);
+}
+
 test "confidential: tuning controls and MIOpen performance databases stay allowed" {
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
     defer arena.deinit();
@@ -472,4 +483,13 @@ test "confidential: this Mac's vm.swapusage reads through sysctlbyname" {
     if (!builtin.os.tag.isDarwin()) return error.SkipZigTest;
     const usage = try confidential.native_ops.swapUsage();
     try t.expect(usage.pagesize > 0);
+}
+
+test "spill age storage flags: the default is accepted and an explicit override names the age flag" {
+    for ([_]f64{ 0, 0.5, 1, 8 }) |days| {
+        const flag = confidential.kept(.{ .spill_max_age_days = days }) orelse return error.TestExpectedEqual;
+        try std.testing.expectEqualStrings("--spill-max-age", flag);
+    }
+    try std.testing.expectEqual(@as(?[]const u8, null), confidential.kept(.{}));
+    try std.testing.expectEqual(@as(?[]const u8, null), confidential.kept(.{ .spill_max_age_days = 7 }));
 }

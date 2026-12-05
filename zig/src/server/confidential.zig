@@ -29,6 +29,9 @@ const path_names = [_][]const u8{
     "MIOPEN_GCN_ASM_PATH",
 };
 
+/// Credentials the engine reads for opt-in features (--cortheon's web search): none stays in a confidential process.
+const credential_names = [_][]const u8{"BRAVE_SEARCH_API_KEY"};
+
 /// The first flag that keeps request content on disk, sends it to another process or fetches its URLs; null: none.
 pub fn kept(args: cli.Args) ?[]const u8 {
     const checks = [_]struct { []const u8, bool }{
@@ -40,6 +43,7 @@ pub fn kept(args: cli.Args) ?[]const u8 {
         .{ "--recall", args.recall },
         .{ "--slide", args.slide or args.slide_graph != null },
         .{ "--spill-gib", (args.spill_gib orelse 0) > 0 },
+        .{ "--spill-max-age", args.spill_max_age_days != 7 },
         .{ "--compact-memory", args.compact_memory != null },
         .{ "--fsr-route-trace", args.fsr_trace != null },
         .{ "--cortheon", args.cortheon },
@@ -69,6 +73,7 @@ pub fn settings(a: Allocator, env: *const std.process.Environ.Map) ![]const []co
 fn refused(name: []const u8) bool {
     for (prefixes) |p| if (std.mem.startsWith(u8, name, p)) return true;
     for (path_names) |p| if (std.mem.eql(u8, name, p)) return true;
+    for (credential_names) |p| if (std.mem.eql(u8, name, p)) return true;
     return std.mem.startsWith(u8, name, "NCCL_") and std.mem.endsWith(u8, name, "_PLUGIN");
 }
 

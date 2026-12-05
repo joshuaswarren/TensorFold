@@ -46,6 +46,18 @@ pub fn nativeFp(gpa: std.mem.Allocator, k: Kernel, on: bool) Kernel {
     return out;
 }
 
+/// Whether `sms` leaves at least one of `ks` a real image: every target below every kernel's min_sm embeds nothing.
+pub fn anyImage(ks: []const Kernel, sms: []const u8) bool {
+    var it = std.mem.tokenizeScalar(u8, sms, ',');
+    while (it.next()) |sm| {
+        const n = Target.parse(sm).number;
+        for (ks) |k| {
+            if (n >= k.min_sm) return true;
+        }
+    }
+    return false;
+}
+
 /// The torch-op replacements' qualification flags (runs/006): no contraction, no flush to zero.
 const torch_ops = &[_][]const u8{ "-O3", "--fmad=false", "--ftz=false" };
 
@@ -133,6 +145,8 @@ pub const kernels = [_]Kernel{
     .{ .name = "nemo_audio", .flags = glue }, // ours: Nemotron Transcribe's audio encoder glue and head-64 attention
     .{ .name = "moss_image_decoder", .flags = glue }, // ours: MOSS-Image's fp32 decoder (unpack, convolutions, norms)
     .{ .name = "moss_image_encoder", .flags = glue }, // ours: MOSS-Image's prompt encoder (Qwen3.5 norms, rotary, delta rule)
+    .{ .name = "ricursive_tp2_draft", .flags = &.{"-O3"} }, // ours: Ripple's DFlash2 drafter at two ranks (tap gathers, convolutions, attention, top-k)
+    .{ .name = "ricursive_tp2", .flags = glue }, // ours: two-rank Ripple (embedding, lerp, gate, SwiGLU, norms, sums)
     .{ .name = "tree_round", .flags = &.{"-O3"} }, // ours: verified tree rounds for every family (cuda/tree_round.zig)
     .{ .name = "act_rows", .flags = &.{"-O3"} }, // ours: SwiGLU, output gates, group sums (cuda/act_rows.zig)
     .{ .name = "gemma4_ple", .flags = &.{"-O3"} }, // ours: Gemma 4 E-series per-layer inputs (gemma4/cuda_ple.zig)
@@ -211,6 +225,8 @@ pub const kernels = [_]Kernel{
     .{ .name = "tfq4", .flags = &.{ "-O3", "--use_fast_math" }, .min_sm = 80 },
     // TFQ5 1.5..5.0 bpw Weyl-Golden-Angle Gaussian Trellis Split-K decode and FP16/FP8 MMA prefill kernels.
     .{ .name = "tfq5", .flags = &.{ "-O3", "--use_fast_math" }, .min_sm = 80, .arch_specific = true }, // sm_120a+ for the unit-scale mxf8f6f4 fp8 mma
+    .{ .name = "tfq5", .flags = &.{ "-O3", "--use_fast_math" }, .min_sm = 80 },
+    .{ .name = "tfq6", .flags = &.{ "-O3", "--use_fast_math" }, .min_sm = 80 },
     .{ .name = "glm_vision", .flags = &.{"-O3"} }, // ours: GLM's image tower steps around cuBLASLt (norms, rotary, softmax, merger)
     .{ .name = "glm_mm", .flags = &.{"-O3"} }, // ours: GLM's bf16 linears on tensor cores, weights tiled at load, row-stable
     .{ .name = "glm_dflash", .flags = &.{"-O3"} }, // the DFlash2 block drafter
@@ -240,6 +256,13 @@ pub const kernels = [_]Kernel{
     .{ .name = "fn_int4", .flags = &.{"-O3"} }, // GPTQ int4 g128 routed experts and lm_head (fn_int4.cu)
 };
 
+/// Production CUDA images constructed beside the main catalog by cuda.zig.
+pub const standalone = [_]Kernel{
+    .{ .name = "h3", .flags = &.{"-O3"} },
+    .{ .name = "h3_image_decoder", .flags = &.{ "-O3", "--fmad=false" }, .min_sm = 80 },
+    .{ .name = "h3_image_prompt", .flags = &.{"-O3"}, .min_sm = 80 },
+};
+
 /// torch.utils.cpp_extension's own nvcc flags (torch 2.13): C++20 and which half/bf16 operators the headers define.
 pub const torch_flags = [_][]const u8{
     "-D__CUDA_NO_HALF_OPERATORS__",
@@ -249,6 +272,15 @@ pub const torch_flags = [_][]const u8{
     "--expt-relaxed-constexpr",
     "-std=c++20",
 };
+
+test "anyImage: at least one kernel builds when a target reaches its min_sm, none below every floor" {
+    const a: Kernel = .{ .name = "a", .flags = &.{}, .min_sm = 80 };
+    const b_: Kernel = .{ .name = "b", .flags = &.{}, .min_sm = 120 };
+    const ks = [_]Kernel{ a, b_ };
+    try std.testing.expect(anyImage(&ks, "75,86"));
+    try std.testing.expect(anyImage(&ks, "120"));
+    try std.testing.expect(!anyImage(&ks, "60,70"));
+}
 
 test "nativeFp: off or a unit without the path keeps the kernel; on adds the define and sm_<n>a" {
     const p16: Kernel = .{ .name = "p16", .flags = &.{"-O3"}, .native_fp = true };
