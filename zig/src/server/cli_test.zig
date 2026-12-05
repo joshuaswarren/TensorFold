@@ -259,9 +259,9 @@ test "parse and capabilities share the table" {
     const dir = try parse(a, &.{ "m", "--learn-dir", "/x/y" }, &u);
     try std.testing.expect(dir.learn and std.mem.eql(u8, "/x/y", dir.learn_dir.?));
     const capped = try parse(a, &.{ "m", "--learn-gib", "8" }, &u);
-    try std.testing.expect(capped.learn and capped.learn_gib == 8);
+    try std.testing.expect(capped.learn and capped.learn_gib == 8 and !(try parse(a, &.{"m"}, &u)).learn_reclaim_others);
     const talks = try parse(a, &.{ "m", "--learn-conversations", "--learn-daily-gib", "2.5" }, &u);
-    try std.testing.expect(talks.learn and talks.learn_conversations and talks.learn_daily_gib == 2.5);
+    try std.testing.expect(talks.learn and talks.learn_conversations and talks.learn_daily_gib == 2.5 and (try parse(a, &.{ "m", "--learn-reclaim-others" }, &u)).learn_reclaim_others);
     try std.testing.expect((try request(a, "d", "t", talks)).learn_conversations);
     try std.testing.expect(!(try request(a, "d", "t", capped)).learn_conversations);
     try std.testing.expect(!(try parse(a, &.{"m"}, &u)).recall and (try parse(a, &.{ "m", "--recall" }, &u)).recall);

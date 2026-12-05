@@ -296,12 +296,14 @@ pub const Open = struct {
     learn: ?[]const u8 = null,
     /// --learn-min-free-gib: filesystem space kept free before any learned-state write.
     learn_min_free_gib: f64 = 4,
-    /// --learn-gib: what learned states may take on disk, every model and build together.
+    /// --learn-gib: learned-state disk space, this identity's directory only (others too under learn_reclaim_others).
     learn_gib: f64 = 32,
     /// --learn-conversations: every kept state written behind to disk too, not only shared cuts (under `learn`).
     learn_conversations: bool = false,
     /// --learn-daily-gib: what learned states may write a day under the root, every model together.
     learn_daily_gib: f64 = 32,
+    /// --learn-reclaim-others: the learn cap counts other identities' directories too and may remove them.
+    learn_reclaim_others: bool = false,
     /// --spill-gib: states evicted from RAM go to the store `learn_conversations` opens (off: written behind).
     spill: prompt_cache.rows.Spill = .off,
     /// --slide: Sliding Weights learns into the served weights, live (off: learn requests are refused).

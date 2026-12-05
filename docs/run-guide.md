@@ -180,7 +180,8 @@ The GLP flags are left out where the build cannot serve them (everything but Met
 | `--prompt-cache-over-cap` | Permit an explicit prefix budget past what 70% of RAM leaves once the server loads. |
 | `--learn` | Keep shared prompt prefixes on disk for new conversations to resume; the models are below the table. |
 | `--learn-dir DIR` | Where `--learn` keeps them, `~/.cache/tensorfold/learned` by default; implies `--learn`. Servers of one model and build may share it: one writes at a time, and a server that finds another writing skips that write. A learned index from another format version stops startup with its directory named; its files are kept. |
-| `--learn-gib GIB` | Disk for learned prefixes on each Mac, 32 by default; the least recently used go first. Implies `--learn`. |
+| `--learn-gib GIB` | Disk for learned prefixes on each Mac, 32 by default; the least recently used go first. Each store counts its own identity directory under the root (see `--learn-reclaim-others` for the alternative). Implies `--learn`. |
+| `--learn-reclaim-others` | `--learn-gib` also counts other identity directories under the learn root — stores of earlier versions or configurations — and making room may remove them, oldest first. Off by default; `TENSORFOLD_LEARN_RECLAIM_OTHERS=1` is the same opt-in. |
 | `--learn-min-free-gib GIB` | Free disk `--learn` leaves on each Mac, 4 by default; below it learning pauses and serving goes on. |
 | `--learn-conversations` | Keep every prompt state on disk too, each conversation's and the shared prefixes, in one store in place of `--learn`'s, so a next turn after a restart, a crash or an eviction reads it back. Implies `--learn`; see [Conversations on disk](api.md#conversations-on-disk). |
 | `--handover` | Open the conversation handover routes. Off unless given; refused at startup without `--prompt-cache-disk DIR` (or `--learn-conversations`). See [Conversation handover](handover.md). |

@@ -1,6 +1,7 @@
 //! Imprint.open's results at load: duplicate records, unindexed payloads, records without files, failed allocations.
 const std = @import("std");
 const platform = @import("sys");
+const env = @import("sys").env;
 const imp = @import("prompt_imprint.zig");
 const Imprint = imp.Imprint;
 const rmTree = @import("prompt_imprint_test.zig").rmTree;
@@ -395,6 +396,8 @@ test "a sweep past the cap keeps a held identity's lock file and removes an unhe
     const held = (try @import("lanes").learned_dirs.lockIdentity(others[0], false)).?;
     {
         defer held.release();
+        _ = env.setenv("TENSORFOLD_LEARN_RECLAIM_OTHERS", "1", 1); // fits() sweeps other identities only under the opt-in
+        defer _ = env.unsetenv("TENSORFOLD_LEARN_RECLAIM_OTHERS");
         var m = try Imprint.open(a, root, 1, 100);
         defer m.deinit();
         try std.testing.expect(m.others > 10); // the other identities' files, not their lock files

@@ -148,6 +148,7 @@ pub const flags = [_]Flag{
     .{ .name = "--learn-dir", .path = true, .native = true },
     .{ .name = "--learn-gib", .native = true },
     .{ .name = "--learn-min-free-gib", .native = true },
+    .{ .name = "--learn-reclaim-others", .kind = .store_true, .native = true },
     .{ .name = "--learn-conversations", .kind = .store_true, .native = true },
     .{ .name = "--handover", .kind = .store_true, .native = true },
     .{ .name = "--learn-daily-gib", .native = true },
@@ -376,7 +377,7 @@ fn apply(a: Allocator, out: *Args, name: []const u8, value: ?[]const u8, u: *Usa
     } else if (is(name, "--learn-conversations")) {
         out.learn = true;
         out.learn_conversations = true;
-    } else if (is(name, "--handover")) out.handover = true else if (is(name, "--learn-daily-gib")) {
+    } else if (is(name, "--learn-reclaim-others")) out.learn_reclaim_others = true else if (is(name, "--handover")) out.handover = true else if (is(name, "--learn-daily-gib")) {
         out.learn_daily_gib = try gib(u, a, name, v);
     } else if (is(name, "--decode-share")) {
         out.decode_share = try float(u, a, name, v);
@@ -457,6 +458,7 @@ pub fn request(a: Allocator, dir: []const u8, model_type: []const u8, args: Args
         .learn_min_free_gib = args.learn_min_free_gib,
         .learn_conversations = (args.learn and args.learn_conversations) or spills(args),
         .learn_daily_gib = args.learn_daily_gib,
+        .learn_reclaim_others = args.learn_reclaim_others,
         .spill = if (!spills(args)) .off else if (args.learn) .finish else .evicted,
         .slide = args.slide,
         .slide_forget = args.slide and args.slide_forget,

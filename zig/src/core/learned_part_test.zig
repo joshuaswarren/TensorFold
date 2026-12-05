@@ -1,5 +1,6 @@
 const std = @import("std");
 const platform = @import("sys");
+const env = @import("sys").env;
 const Imprint = @import("prompt_imprint.zig").Imprint;
 const life = @import("learned_fault_test.zig");
 
@@ -36,6 +37,8 @@ test "startup drops only regular owned temporary names before counting every ide
     }
     try put(root, "clock.part", 8);
     try put(root, "notes.part", 1);
+    _ = env.setenv("TENSORFOLD_LEARN_RECLAIM_OTHERS", "1", 1); // other identities count toward `im.others` only under the opt-in
+    defer _ = env.unsetenv("TENSORFOLD_LEARN_RECLAIM_OTHERS");
     var im = try Imprint.open(a, root, 2, 1 << 20);
     defer im.deinit();
     for (1..3) |id| {

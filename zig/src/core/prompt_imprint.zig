@@ -8,15 +8,21 @@ pub const Meta = struct { key: u64, at: u32, tokens: []u32, starts: []u32, bytes
 
 const MAGIC: u32 = 0x494d5052; // "IMPR"
 const VERSION: u32 = 2;
+
+/// TENSORFOLD_LEARN_RECLAIM_OTHERS=1: the learn cap counts other identities' directories and may remove them.
+pub fn reclaimOthersEnv() bool {
+    return std.mem.eql(u8, @import("profile").get(.TENSORFOLD_LEARN_RECLAIM_OTHERS) orelse "", "1");
+}
 const HEAD = 9; // a record's words before its tokens: magic, version, key (2), at, token and start counts, bytes (2)
 
 pub const Imprint = struct {
     gpa: Allocator,
     root: []u8,
     dir: [:0]u8, // root/<identity>: the index, the last-open stamp and each state's files (the family's)
-    cap: u64, // bytes of learned states this Mac keeps under `root`, every identity together
+    cap: u64, // bytes of learned states this Mac keeps under `root` in this identity's directory (others' too, with reclaim_others)
     admission: @import("lanes").learned_disk.Admission = .{},
     others: u64 = 0, // bytes other identities under `root` still hold
+    reclaim_others: bool = false, // the cap counts other identities' directories and making room may remove them
     metas: std.ArrayList(Meta) = .empty,
     keys: std.AutoHashMapUnmanaged(u64, usize) = .empty, // each meta's key to its place in `metas`, kept in step
     clock: u64 = 0, // a meta's `used`: the clock at its last write or read
@@ -53,7 +59,8 @@ pub const Imprint = struct {
         try m.load();
         try @import("lanes").learned_dirs.removeUnindexed(gpa, m.dir, m.metas.items);
         m.stamp();
-        m.others = @import("lanes").learned_dirs.totalOthers(root, m.dir) catch return error.ImprintRead;
+        m.reclaim_others = reclaimOthersEnv();
+        m.others = if (m.reclaim_others) @import("lanes").learned_dirs.totalOthers(root, m.dir) catch return error.ImprintRead else 0;
         m.unlock(); // before the copy returns: an error before here unlocks through deinit
         return m;
     }
@@ -121,9 +128,9 @@ pub const Imprint = struct {
         return @intCast(end);
     }
 
-    /// Whether `bytes` more fit under the cap; other identities give room first, least recently opened first.
+    /// Whether `bytes` more fit under the cap; with `reclaim_others` other identities give room first.
     pub fn fits(m: *Imprint, bytes: u64) bool {
-        if (m.others + m.total() + bytes > m.cap) m.others = sweep(m.gpa, m.root, m.dir, m.cap -| (m.total() + bytes));
+        if (m.reclaim_others and m.others + m.total() + bytes > m.cap) m.others = sweep(m.gpa, m.root, m.dir, m.cap -| (m.total() + bytes));
         return m.others + m.total() + bytes <= m.cap;
     }
 

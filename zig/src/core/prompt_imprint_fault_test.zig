@@ -1,5 +1,6 @@
 const std = @import("std");
 const platform = @import("sys");
+const env = @import("sys").env;
 const Imprint = @import("prompt_imprint.zig").Imprint;
 const imp = @import("prompt_imprint.zig");
 const dirs = @import("lanes").learned_dirs;
@@ -62,6 +63,8 @@ test "Imprint failed open releases each allocation once after another identity s
     try std.testing.expectEqual(@as(c_int, 0), platform.c.mkdir(unreadable, 0o700));
     defer _ = platform.c.rmdir(unreadable);
     var tracked: Tracked = .{};
+    _ = env.setenv("TENSORFOLD_LEARN_RECLAIM_OTHERS", "1", 1); // the sibling scan this test fails runs only under the opt-in
+    defer _ = env.unsetenv("TENSORFOLD_LEARN_RECLAIM_OTHERS");
     try std.testing.expectError(error.ImprintRead, Imprint.open(tracked.allocator(), root, 2, 1 << 20));
     try std.testing.expectEqual(@as(usize, 0), tracked.duplicate_frees);
     try std.testing.expectEqual(@as(usize, 0), tracked.outstanding());

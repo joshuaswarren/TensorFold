@@ -1,6 +1,7 @@
 //! Learned prompt states on disk: reopen, eviction order, removal and the sweep of other identities.
 const std = @import("std");
 const platform = @import("sys");
+const env = @import("sys").env;
 const imp = @import("prompt_imprint.zig");
 const Imprint = imp.Imprint;
 
@@ -118,6 +119,8 @@ test "other identities are swept, least recently opened first, until the cap fit
         try fill(m.dir, "state.bin", 100); // with its 8-byte stamp: 108 bytes an identity
         names[i] = try std.fmt.bufPrint(&dirs[i], "{s}", .{m.dir});
     }
+    _ = env.setenv("TENSORFOLD_LEARN_RECLAIM_OTHERS", "1", 1); // fits() sweeps other identities only under the opt-in
+    defer _ = env.unsetenv("TENSORFOLD_LEARN_RECLAIM_OTHERS");
     var m = try Imprint.open(gpa, root, 3, 150); // Opening never deletes either rank before coordinated admission.
     defer m.deinit();
     try std.testing.expect(exists(names[0]));

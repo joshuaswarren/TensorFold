@@ -1,5 +1,6 @@
 const std = @import("std");
 const platform = @import("sys");
+const env = @import("sys").env;
 const pc = @import("prompt_cache.zig");
 const Imprint = @import("prompt_imprint.zig").Imprint;
 const Fake = @import("prompt_cache_fake.zig").Fake;
@@ -294,6 +295,8 @@ test "other-identity cap pressure is planned before a current-identity write" {
         defer old.deinit();
         try put(old.dir, "state.bin", 300);
     }
+    _ = env.setenv("TENSORFOLD_LEARN_RECLAIM_OTHERS", "1", 1); // the sibling-pressure path this test plans
+    defer _ = env.unsetenv("TENSORFOLD_LEARN_RECLAIM_OTHERS");
     var im = try Imprint.open(a, r, 2, 440);
     defer im.deinit();
     try std.testing.expectEqual(@as(u64, 308), im.others);
@@ -425,6 +428,8 @@ test "failed rollback deletion survives restart and recovers before cap admissio
 
 test "Store learns after old zero-byte and torn used stamps under cap pressure" {
     const a = std.testing.allocator;
+    _ = env.setenv("TENSORFOLD_LEARN_RECLAIM_OTHERS", "1", 1); // the cap-pressure path removes siblings only under the opt-in
+    defer _ = env.unsetenv("TENSORFOLD_LEARN_RECLAIM_OTHERS");
     for (0..8) |length| {
         var tag: [32]u8 = undefined;
         var buf: [128]u8 = undefined;
