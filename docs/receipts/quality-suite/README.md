@@ -34,6 +34,17 @@ these files, and a host test checks that the two agree.
   item instead of scoring it wrong, and the rerun at a 512-token floor scores MMLU 68/73
   (27 replies rambled past the floor with no letter and stay unscored) and long_context 8/8.
 
+- **Fleet rerun, 2026-12-03.** The same receipt re-runs the suite from upstream main
+  (`fabe4c2fb5`) against the same served checkpoint (llama.cpp on jarvis-ml :8091). Upstream
+  changed the suite itself between runs (`c7f954433` raised the MMLU reply budget 32 -> 512
+  and the long-context budget 48 -> 1024), so the digest is new: `cb6d38c977a7` replaces
+  `d21a62442423`, and scores are not comparable across it. The new run: 176/228 (77.2%) —
+  gsm8k 83/100, mmlu 66/100, instructions 19/20, long_context 8/8, unscored 0. Two reads:
+  GSM8K's 78 -> 83 moves on the same items and the same 512 cap, inside greedy-rounding
+  noise; MMLU's 34 misses include the ~27 replies that rambled past 512 tokens with no
+  answer — the upstream runner scores a cap cut as a miss where the rescored receipt left
+  them unscored, so the count reads stricter, not worse.
+
 Rerun one:
 
 ```sh
