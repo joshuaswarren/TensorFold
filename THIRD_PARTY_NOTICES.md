@@ -1,5 +1,11 @@
 # Third-party notices
 
+## ByteHinge Qwen embedding codec
+
+Copyright 2026 Maharajahu. The CUDA row codec is adapted from
+[ByteHinge v1.1.0](https://github.com/Maharajahu/ByteHinge/tree/96fe21b8a8fe41d867b4045c5bfa9a59ac96b2ac/integrations/qwen-embedding)
+under the [Apache License, Version 2.0](LICENSES/Apache-2.0.txt).
+
 ## Kimi K3 and K3.1-Pro release fixtures and native text adapter
 
 The configuration fixtures in `zig/src/families/kimi_k3/fixtures/` are Moonshot AI's release files, Copyright (c) 2026
@@ -327,6 +333,8 @@ These follow a model's release code or a library's model code for their math, ro
 - `zig/src/families/ricursive/` (its layer order and rounding points), `zig/kernels/metal/ricursive/glue.metal`, `zig/kernels/cuda/ricursive.cu`, `ricursive.cuh`, `ricursive_prep.cu`, `ricursive_prep.cuh` and `tools/zig/ricursive_reference.py`: `modeling_ricursive.py` in [ricursiveAI/Ripple-65B-Preview](https://huggingface.co/ricursiveAI/Ripple-65B-Preview) at revision `240d5966cbe00f0627c699e59ef58560b60303cf`: the scaled embedding, the value residual, the per-head q/k norms, RoPE on sliding layers only, the fp32 sigmoid gate, the clamped SwiGLU and the four norms a layer. The release's SGLang model `inference/server/model.py` computes the same layers; what is in it alone is its serving (the W4A4 kernels, the capture of hidden states for a drafter), which this family does not take. Copyright ricursiveAI, Apache License 2.0; see [the license text](LICENSES/Apache-2.0.txt). The reference's `--release` and `--release-f64` modes import the release's own `modeling_ricursive.py` from the checkpoint at run time; TensorFold does not include it.
 - `zig/src/families/ricursive/dflash2.zig` and `zig/kernels/metal/ricursive/dflash2.metal` (the DFlash2 drafter for ricursiveAI/Ripple-65B-Preview-DFlash2): `DFlash2DraftModel`, `GroupedDynamicCausalConv` and `CandidateSelector` in `dflash/model.py` of [z-lab/dflash](https://github.com/z-lab/dflash) at revision `07ebd93db9f472af339b644bb70221ad8428328a`, MIT License, Copyright © 2026 Z Lab, with its `apply_rotary_pos_emb`'s rounding points; the RMSNorm, rotary cos and sin, and SiLU MLP of the release's `modeling_ricursive.py` above (`RicursiveRMSNorm`, `RicursiveRotaryEmbedding`, `RicursiveMLP`), at the drafter's config. The target's taps are the hidden states `extract_context_feature` in that `model.py` takes (`hidden_states[layer_id + 1]`), here of `modeling_ricursive.py`'s `output_hidden_states`: a tapped layer's output, before the final norm. The NoPE layer is `no_rope_layers` in the drafter's `config.json` ([ricursiveAI/Ripple-65B-Preview-DFlash2](https://huggingface.co/ricursiveAI/Ripple-65B-Preview-DFlash2) at revision `35609b3be3dd08a822b3ba1257c1ea5dd6f87632`, Apache License 2.0); `zig/src/families/ricursive/fixtures/dflash2_config.json` is that `config.json`, unchanged. The 16,384-token draft window is from `inference/server/README.md` in the release above.
 - `zig/src/vision/qwen_cuda.zig`: `Qwen3_5VisionModel` in transformers.
+- `zig/src/families/ricursive/tp2*.zig` and `zig/kernels/cuda/ricursive_tp2.cu` (Ripple-65B on two GPUs): the layer order and maths (the scaled bf16 embedding, the value residual, q/k norms, RoPE on sliding layers only, the sigmoid gate, the clamped SwiGLU, the post-norms) of `modeling_ricursive.py` in [ricursiveAI/Ripple-65B-Preview](https://huggingface.co/ricursiveAI/Ripple-65B-Preview) at revision `240d5966cbe00f0627c699e59ef58560b60303cf`, Copyright ricursiveAI, Apache License 2.0; see [the license text](LICENSES/Apache-2.0.txt). Activations stay in the release's bf16, with an fp32 residual stream and fp32 sums across the two ranks.
+- `zig/src/families/ricursive/tp2_draft*.zig` and `zig/kernels/cuda/ricursive_tp2_draft.cu` (Ripple's DFlash2 drafter on two GPUs): the drafter release ([ricursiveAI/Ripple-65B-Preview-DFlash2](https://huggingface.co/ricursiveAI/Ripple-65B-Preview-DFlash2) at revision `35609b3be3dd08a822b3ba1257c1ea5dd6f87632`, Apache License 2.0) holds only its config and weights. Its maths follow `inference/server/model.py` in [ricursiveAI/Ripple-65B-Preview](https://huggingface.co/ricursiveAI/Ripple-65B-Preview) at revision `240d5966cbe00f0627c699e59ef58560b60303cf` (the taps: post-block, pre-final-norm residuals in the config's order; no RoPE on the config's `no_rope_layers`; a global layer reaching 16,384 positions back; pre-norm blocks), Copyright ricursiveAI, Apache License 2.0, and the draft model that file runs, `DFlashDraftModel` in `python/sglang/srt/models/dflash.py` of [SGLang](https://github.com/sgl-project/sglang) 0.5.19 (its grouped dynamic convolutions, block attention and selector walk), Apache License 2.0, Copyright SGLang Team; see [the license text](LICENSES/Apache-2.0.txt). No SGLang code is included.
 - `zig/src/core/picture/patches_test.zig`: recorded image-processor output data from `Lfm3VlImageProcessor` and `Qwen2VLImageProcessor` in transformers; the processing implementation is described below.
 - `zig/src/families/flashnext/rotary_config.zig`: `_compute_yarn_parameters` in transformers, for the 64 rotary dims.
 - `zig/kernels/metal/idol.metal`, `zig/kernels/cuda/idol.cu` and `zig/kernels/cuda/idol_attention.cuh`: the rounding points of Idol's denoiser in [speridlabs/idol-sdk](https://github.com/speridlabs/idol-sdk) at `4702a7f0`. Copyright speridlabs, Apache License 2.0; see [the license text](LICENSES/Apache-2.0.txt).
@@ -658,3 +666,18 @@ against those outputs; no source is copied. `tools/zig/ernie5_5_fixtures.py` reb
 `Inkling2DSparkDecoder.mix`, `Inkling2DraftSelfAttention`, `Inkling2DraftMLP` and the recurrent `Inkling2MarkovHead`.
 The drafter's weights ship in Thinking Machines' Inkling 2 Small release under Apache-2.0. The kernels are TensorFold's
 own.
+
+## GigaChat 4 test fixtures
+
+`zig/src/families/gigachat4/fixtures/config_708b.json` is a byte-identical copy of the `config.json` of
+[ai-sage/GigaChat4-708B-A41B](https://huggingface.co/ai-sage/GigaChat4-708B-A41B) at revision
+`2baf8b0cf71f1528c14e7a274877d9c8fbf22697`, MIT License, Copyright (c) 2026 Giga (see
+[the license text](LICENSES/GigaChat4-MIT.txt)); `header_708b_fp8.txt` lists the names, dtypes and shapes in that
+release's 45 model shards' safetensors headers.
+
+TensorFold ships no GigaChat 4 37B weights or files. `tools/zig/gigachat4_fixtures.py` fetches their headers to a
+local folder outside the repository for the gated tests. Users obtain the checkpoint and accept its
+[Noncommercial License for individuals 1.0](https://huggingface.co/ai-sage/GigaChat4-37B-A4B)
+themselves: [FP8 release](https://huggingface.co/ai-sage/GigaChat4-37B-A4B),
+[BF16 release](https://huggingface.co/ai-sage/GigaChat4-37B-A4B-bf16). TensorFold's Apache-2.0 licence does not
+change those terms. The 37B tests read only user-supplied local config and header files.

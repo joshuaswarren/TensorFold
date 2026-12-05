@@ -94,11 +94,17 @@ pub const exl3_candidate = @import("exl3_candidate.zig");
 pub const exl3_grouped = @import("exl3_grouped.zig");
 pub const tfq3_format = @import("tfq3_format.zig");
 pub const tfq3 = @import("tfq3.zig");
+pub const tfq3_tp = @import("tfq3_tp.zig");
 pub const tfq4 = @import("tfq4.zig");
+pub const tfq5 = @import("tfq5.zig");
+pub const tfq6 = @import("tfq6.zig");
+pub const tfq6_format = @import("tfq3_format.zig").tfq6;
+pub const tfq6_moe_layout = @import("tfq3_format.zig").tfq6_moe_layout;
 
 pub const arena = @import("arena.zig");
 pub const pack = @import("pack.zig");
 pub const graph_cache = @import("graph_cache.zig");
+pub const keyed_graph = @import("keyed_graph.zig");
 
 test {
     _ = priority_copies;
@@ -160,7 +166,10 @@ test {
     _ = exl3_upload;
     _ = tfq3_format;
     _ = tfq3;
+    _ = tfq3_tp;
     _ = tfq4;
+    _ = tfq5;
+    _ = tfq6;
     _ = @import("modelopt.zig");
     _ = @import("ck.zig");
     _ = @import("tp_watch.zig");
@@ -204,6 +213,7 @@ test {
     _ = @import("graph_cache_ranks_test.zig");
     _ = @import("graph_cache_shapes_test.zig");
     _ = @import("graph_cache_refresh_test.zig");
+    _ = @import("keyed_graph_test.zig");
     _ = exl3.block.dense;
     _ = exl3.block.experts;
     _ = exl3.block.lin2;
@@ -225,4 +235,10 @@ test {
 
 test {
     _ = @import("prefill_attribution_test.zig");
+}
+
+pub const myelin = @import("myelin/root.zig");
+
+test {
+    _ = myelin;
 }

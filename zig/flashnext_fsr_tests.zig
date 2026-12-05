@@ -33,7 +33,7 @@ test "FSR native owner joins forecasts, loads actual multi-row demand and fails 
         try r.index.put(a, try a.dupe(u8, tensor), .{ .fd = file.fd, .at = (layer * 9 + 3 * pi + ci) * tensor_bytes, .len = tensor_bytes });
     };
     r.window.ssd_experts = 512 * 9 * stride;
-    r.fsr = try Runtime.init(&r, "mtp", null, 42);
+    r.fsr = try Runtime.init(&r, io, "mtp", null, 42);
     const s = r.fsr.?;
     defer r.deinit();
     r.route_pipe = .{ .name = "record-only-route" };
@@ -79,6 +79,12 @@ test "FSR native owner joins forecasts, loads actual multi-row demand and fails 
     try s.after(&r);
     try std.testing.expectEqual(warm_signals, mtl.fsr_fence_updates);
     try std.testing.expect(s.commands.pending == null);
+    s.forecast_enabled = false;
+    @memset(s.forecast_pick.b.slice(u32, 20), 512);
+    try s.prepare(&r, 3, lg, rows, pick, wts, 2, lg, lg, false);
+    try s.after(&r);
+    try std.testing.expectEqual(warm_signals, mtl.fsr_fence_updates);
+    try std.testing.expect(try s.pool.?.arena.clock.peek(3 * 512 + 7) != null);
     // Unguarded six-bit rows still read their encoded upper bound when a verdict ignores their results.
     rows.b.slice(u32, 1)[0] = 0;
     try s.prepare(&r, 48, lg, rows, pick, wts, 1, lg, null, true);
@@ -162,7 +168,7 @@ test "FSR native PLE stages duplicate and shard-edge rows without changing logic
         offset += 4 * width;
     };
     r.window.ple_on_ssd = true;
-    r.fsr = try Runtime.init(&r, "unused", null, 42);
+    r.fsr = try Runtime.init(&r, std.testing.io, "unused", null, 42);
     const s = r.fsr.?;
     defer s.deinit();
     const ids: fz.Buf = .{ .b = try r.buffer(32 * 4) };
@@ -251,4 +257,8 @@ test "FSR native prompt emits every actual stored width on both fragment paths" 
             for (resident.gu, slotted.gu) |old, new| try std.testing.expectEqualStrings(old.name, new.name);
         };
     }
+}
+
+test {
+    _ = @import("src/families/flashnext/engine_generate.zig");
 }

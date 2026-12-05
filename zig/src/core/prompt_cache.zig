@@ -108,7 +108,7 @@ pub const Entry = struct {
     ext: std.ArrayList(*Entry) = .empty, // live extensions born no earlier
     own: []u32 = &.{}, // the kept prompt's one copy, which `tokens` and at first `last` slice (empty: they own theirs)
 };
-pub const Counts = struct { hits: u64 = 0, misses: u64 = 0, kept: u64 = 0, evicted: u64 = 0, refused: u64 = 0, failed: u64 = 0, trimmed: u64 = 0 };
+pub const Counts = struct { hits: u64 = 0, misses: u64 = 0, kept: u64 = 0, evicted: u64 = 0, refused: u64 = 0, failed: u64 = 0, trimmed: u64 = 0, lookup_failed: u64 = 0 };
 pub const RestoreDetails = @import("prompt_cache_restore.zig").Details;
 pub const RestoreLog = @import("prompt_cache_restore.zig").Log;
 /// Where a prompt pass starts and where it stops to keep its state (marks sorted, in `a`).
@@ -123,6 +123,7 @@ pub const Store = struct {
     salt: ?u64 = null, // current request identity, scoped by the lane host around lookup and keep
     message_starts: []const u32 = &.{}, // Request.message_starts, scoped by the lane host around lookup
     restore_log: ?RestoreLog = null,
+    lookup_failing: u64 = 0, // failed lookups since the last that succeeded (prompt_cache_lookup_log.zig)
     gpa: Allocator,
     family: Snapshots,
     rules: Rules,
@@ -350,16 +351,23 @@ pub const Store = struct {
             s.active_rewind_at = at; // a state kept under min_gap before it is the rewind state: no new copy
         };
         s.active_rewind_key = if (s.active_rewind_at > 0) sharedKey(prompt[0 .. s.active_rewind_at + s.rules.lookahead]) else 0;
-        s.noteRewind();
         for (s.entries.items) |kept| if (s.active_rewind_at > 0 and kept.salt == s.salt and kept.at == s.active_rewind_at and kept.tokens.len <= prompt.len and
             std.mem.eql(u32, kept.tokens, prompt[0..kept.tokens.len]) and modes.equal(kept.decode_spans, spans, kept.at) and images.matches(s, kept))
         {
             kept.rewind = true;
         };
+        const ram = s.find(prompt, starts, spans);
         const e = if (disk)
-            rows.read.recall(s, prompt, born, starts, spans, s.recall(prompt, born, starts, spans, s.find(prompt, starts, spans)))
+            rows.read.recall(s, prompt, born, starts, spans, s.recall(prompt, born, starts, spans, ram))
         else
-            s.find(prompt, starts, spans);
+            ram;
+        // a state recalled under min_gap before the rewind is the rewind state: no second copy (keptNear's rule)
+        if (e) |x| if (x != ram and x.at <= s.active_rewind_at and s.active_rewind_at - x.at < s.rules.min_gap) {
+            x.rewind = true;
+            s.active_rewind_at = x.at;
+            s.active_rewind_key = sharedKey(prompt[0 .. x.at + s.rules.lookahead]);
+        };
+        s.noteRewind(); // once, after the adoption: the ring records the key the store holds
         @import("prompt_cache_divergence.zig").report(s, prompt, spans, e);
         const reason = why.diagnose(s, prompt, starts, spans, e); // before marks or reserve change the store
         if (e == null) s.counts.misses += 1;
@@ -470,6 +478,7 @@ pub const Store = struct {
         const short = !s.rules.planned and prompt.len < s.rules.min_prompt; // the history's mark only, where the pass cuts a chunk anyway
         if (short and s.rules.chunk == 0) return &.{};
         var out: std.ArrayList(u32) = .empty;
+        errdefer out.deinit(a);
         var want: std.ArrayList(u32) = .empty;
         defer want.deinit(a);
         // a warm pass (its history the whole prompt) keeps where a state can be keyed, its lookahead before the end

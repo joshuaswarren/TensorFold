@@ -34,13 +34,14 @@ pub fn keysNamed(a: Allocator, args: cli.Args, env_keys: []const u8) bool {
     return keys.enabled() or args.api_key_file != null;
 }
 
-/// The first flag outside the witness's first path: learning, drafting, imprint, Cortheon, compaction, kept disk state.
+/// First excluded flag: learning, drafting, steering, imprint, Cortheon, compaction or kept disk state.
 pub fn excluded(args: cli.Args) ?[]const u8 {
     const checks = [_]struct { []const u8, bool }{
         .{ "--slide", args.slide },
         .{ "--learn-conversations", args.learn_conversations },
         .{ "--learn", args.learn },
         .{ "--spill-gib", (args.spill_gib orelse 0) > 0 },
+        .{ "--spill-max-age", args.spill_max_age_days != 7 },
         .{ "--compact-at", args.compact_auto or args.compact_fraction != null },
         .{ "--compact-memory", args.compact_memory != null },
         .{ "--cortheon", args.cortheon },
@@ -48,8 +49,8 @@ pub fn excluded(args: cli.Args) ?[]const u8 {
         .{ "--drafter", args.drafter != null },
         .{ "--mtp-drafts", (args.mtp_drafts orelse 0) > 0 },
         .{ "--record", args.record != null },
+        .{ "--glp", args.glp != null },
         .{ "--vision", args.vision },
-        .{ "--tp", args.tp > 1 },
         .{ "--speed-up", args.speed_up != null },
         .{ "--kv-cache", !std.mem.eql(u8, args.kv_cache, "bf16") },
         .{ "--prompt-precision", !std.mem.eql(u8, args.prompt_precision, "bf16") },

@@ -19,7 +19,7 @@ const kp = @import("core").kv_prompts;
 const kv = @import("core").kv_pool;
 
 pub const model_type = "glm5_next";
-pub const formats: []const []const u8 = &.{ "modelopt-nvfp4", "modelopt-mixed", "exl3", "tfq3" };
+pub const formats: []const []const u8 = &.{ "modelopt-nvfp4", "modelopt-mixed", "exl3", "tfq3", "tfq5" };
 // cc-defer: a fixed window; the Python family sizes it from free memory (capacity.admit), port that when serving needs
 pub const default_context: i64 = 8192;
 pub const ceiling_switch = @import("cuda_env.zig").ceiling_switch;
@@ -83,7 +83,13 @@ pub const Loaded = struct {
     layout: ?kv.Layout = null, // every stream's memory as one pool of KV pages (null: a window each, by TF_KV_PAGES)
     engine_paged: bool = false, // with a layout, the engine's own sequence takes pages too: the plan sets a window aside
     host_snaps: bool = false, // TF_GLM_HOST_CACHE: kept states in pinned host memory, --prompt-cache-gib of it
+    witness_ranks: ?WitnessRanks = null, // rank 0: every rank on its host and folder (cuda_witness.agree); null: not
 };
+
+/// The ranks' gathered facts the execution witness binds, and how many there are.
+pub const WitnessRanks = struct { peers: [32]u8, world: usize };
+/// The execution witness's GLM-5.3-Flash path (native/cuda_witness reads it by this name).
+pub const witness = @import("cuda_witness.zig");
 
 pub fn benchmark(p: *anyopaque) struct { ranks: ?u32, group: ?[]const u8 } {
     const own: *Owned = @ptrCast(@alignCast(p));
@@ -177,7 +183,6 @@ const startup = @import("cuda_start.zig");
 const paging = startup.paging;
 
 pub fn open(gpa: std.mem.Allocator, io: std.Io, ctx: *const cuda.Context, dir: []const u8, kernels: ?[]const u8, o: Options) !Loaded {
-    _ = kernels; // our own kernels: a captured set is not used
     try @import("cuda_env.zig").startup();
     try @import("cuda_env.zig").requestStartsAlone(o.learn_conversations); // before any rank opens
     try cuda.rendezvous.fromMaster(o, cuda.rendezvous.Process{}, cuda.rendezvous.Process{}); // NCCL's root, before anything reads it
@@ -198,7 +203,7 @@ pub fn open(gpa: std.mem.Allocator, io: std.Io, ctx: *const cuda.Context, dir: [
         std.log.err("TF_KV_SHARE={d} asks more kept states than the {d} it keeps: set {d} or fewer", .{ share_snaps, kv.most_snaps, kv.most_snaps });
         return error.GlmShareTooMany;
     }
-    return startup.open(io, p, startup.pagesText(), set, cuda.tp_watch, StartArgs{ .gpa = gpa, .io = io, .ctx = ctx, .dir = dir, .o = o, .p = p, .roce_bytes = roce_bytes, .share = share_snaps }, openRank, startup.log);
+    return startup.open(io, p, startup.pagesText(), set, cuda.tp_watch, StartArgs{ .gpa = gpa, .io = io, .ctx = ctx, .dir = dir, .o = o, .p = p, .roce_bytes = roce_bytes, .share = share_snaps, .kernels = kernels }, openRank, startup.log);
 }
 
 const StartArgs = struct {
@@ -210,6 +215,7 @@ const StartArgs = struct {
     p: Place,
     roce_bytes: usize,
     share: usize,
+    kernels: ?[]const u8,
 };
 
 /// After liveness and page settings: NCCL, the engine and the link, then a follower's loop or rank zero's lanes.
@@ -265,6 +271,8 @@ fn openRank(a: StartArgs, set: ranks.Settings) !Loaded {
     own.progress.enter(.weights);
     own.e = try engine.Engine.init(gpa, io, ctx.d, ctx, dir, &own.group.lib, own.group.comm, p.rank, p.world, .{ .capacity = cap, .mtp = o.drafts, .settings = set, .vision = o.vision, .drafter = o.drafter != null, .owner = &own.group });
     errdefer own.e.deinit();
+    if (a.share != 0 and std.mem.eql(u8, @import("core").profile.value(.stable, .TF_KV_PAGE_DISK) orelse "", "1"))
+        try @import("cuda_page_disk.zig").capture(own.e, a.kernels);
     if (o.vision) |lim| { // before the rooms: the tower's bytes count against rank 0's
         var problem: []const u8 = "";
         const ql: cuda.qlinear.Linear = .{ .lane = &own.e.m.lane, .nvfp4_prompt = &own.e.m.prompt }; // the tower's MXFP8, NVFP4
@@ -282,6 +290,8 @@ fn openRank(a: StartArgs, set: ranks.Settings) !Loaded {
         .cap = cap,
         .roce_bytes = roce_bytes,
         .load_cache = &load_cache,
+        .dir = dir,
+        .kernels = a.kernels,
     }, finishRank);
 }
 
@@ -294,6 +304,8 @@ const OpenArgs = struct {
     p: Place,
     cap: usize,
     roce_bytes: usize,
+    dir: []const u8,
+    kernels: ?[]const u8,
 };
 
 fn finishRank(a: OpenArgs) !Loaded {
@@ -331,6 +343,7 @@ fn finishRank(a: OpenArgs) !Loaded {
     for (rooms[1..], 1..) |r, q| if (peer == null or r < peer.?.bytes) {
         peer = .{ .bytes = r, .rank = q };
     };
+    const peers = if (p.world > 1) try witness.gather(gpa, witness.mine(gpa, io, ctx, a.dir, a.kernels), ctx.d, &own.group.lib, own.group.comm, own.e.stream, p.rank, p.world) else null;
     own.benchmark_group = try @import("core").benchmark_group.cuda(gpa, io, ctx, &own.group, own.e.stream);
     errdefer if (own.benchmark_group) |b| gpa.free(b);
     // every rank loaded and agreed (cuda_ranks) before the first step; the digest names what they agreed on
@@ -378,6 +391,7 @@ fn finishRank(a: OpenArgs) !Loaded {
         .layout = own.layout,
         .engine_paged = set.pages,
         .host_snaps = try snapshots.pages.onHost(),
+        .witness_ranks = if (peers) |d| .{ .peers = d, .world = p.world } else null,
     };
 }
 
