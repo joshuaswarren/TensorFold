@@ -67,6 +67,8 @@ float rope_load(uint abs_index) {
 }
 #ifdef ACT_OUT_BF16
 // F32 rope with a bf16 cache write: element addressing, RNE store.
+// uint16_t storage needs the 16-bit storage extension, not only the arithmetic types.
+#extension GL_EXT_shader_16bit_storage : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
 layout(set = 0, binding = 1, std430) writeonly buffer Output {
   uint16_t values[];
@@ -242,11 +244,7 @@ void main() {
       if (!passthrough) {
         // Traditional: element 2i = r1, element 2i+1 = r2, one theta.
         uint i = k;
-#ifdef USE_FREQS
-        float inv_freq = 1.0f / freqs_data.values[params.aux_offset + i];
-#else
-        float inv_freq = exp(-float(i) * params.beta);
-#endif
+        float inv_freq = rope_inv_freq(i);
         float theta = position * inv_freq;
         float cos_t = rope_round(omarchy_trig_cos(theta));
         float sin_t = rope_round(omarchy_trig_sin(theta));
@@ -279,11 +277,7 @@ void main() {
           for (uint side = 0u; side < 2u; ++side) {
             uint d = d0 + side;
             uint i = d % half_dims;
-#ifdef USE_FREQS
-            float inv_freq = 1.0f / freqs_data.values[params.aux_offset + i];
-#else
-            float inv_freq = exp(-float(i) * params.beta);
-#endif
+            float inv_freq = rope_inv_freq(i);
             float theta = position * inv_freq;
             float cos_t = rope_round(omarchy_trig_cos(theta));
             float sin_t = rope_round(omarchy_trig_sin(theta));
@@ -335,11 +329,7 @@ void main() {
       float offset =
           float(offset_data.values[params.rhs_offset + b * params.matrix_m]);
       float position = params.alpha * (float(t) + offset);
-#ifdef USE_FREQS
-      float inv_freq = 1.0f / freqs_data.values[params.aux_offset + i];
-#else
-      float inv_freq = exp(-float(i) * params.beta);
-#endif
+      float inv_freq = rope_inv_freq(i);
       float theta = position * inv_freq;
       float cos_t = rope_round(omarchy_trig_cos(theta));
       float sin_t = rope_round(omarchy_trig_sin(theta));
@@ -384,11 +374,7 @@ void main() {
       float offset =
           float(offset_data.values[params.rhs_offset + b * params.matrix_m]);
       float position = params.alpha * (float(t) + offset);
-#ifdef USE_FREQS
-      float inv_freq = 1.0f / freqs_data.values[params.aux_offset + i];
-#else
-      float inv_freq = exp(-float(i) * params.beta);
-#endif
+      float inv_freq = rope_inv_freq(i);
       float theta = position * inv_freq;
       float cos_t = rope_round(omarchy_trig_cos(theta));
       float sin_t = rope_round(omarchy_trig_sin(theta));
