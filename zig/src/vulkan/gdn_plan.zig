@@ -70,7 +70,7 @@ pub fn prefillPlan(soa_elements: u64, g_elements: u64, beta_elements: u64, h0_el
     if (soa_elements != soa or g_elements != rows or beta_elements != rows) return error.Invalid;
     if (h0_elements != Model.state_elements or hf_elements != Model.state_elements) return error.Invalid;
     if (y_elements != section) return error.Invalid;
-    const chunks = (tokens + chunk - 1) / chunk;
+    const chunks = std.math.divCeil(u64, tokens, chunk) catch return error.TooLarge;
     const snap = std.math.mul(u64, chunks - 1, Model.state_elements) catch return error.TooLarge;
     if (snap_elements != snap) return error.Invalid;
     return .{
@@ -160,6 +160,19 @@ test "prefillPlan derives chunks and the snapshot size, refusing snap mismatch" 
     try testing.expectError(error.Invalid, prefillPlan(3 * section, t * Model.heads, t * Model.heads, state, section, state, 0, t, 0));
     const single = try prefillPlan(3 * section, t * Model.heads, t * Model.heads, state, section, state, 0, t, t);
     try testing.expectEqual(@as(u32, 1), single.chunks);
+}
+
+test "prefillPlan refuses a chunk count that overflows the ceil-div addend" {
+    // tokens + chunk - 1 wraps u64 for a near-max chunk: the old
+    // (tokens + chunk - 1) / chunk panicked in Debug (integer overflow at
+    // gdn_plan.zig:73) and computed garbage chunks in ReleaseFast. A chunk
+    // that large cannot be represented in the plan's u32 chunk field, so
+    // the plan refuses it with TooLarge instead.
+    const t: u64 = 3;
+    const section = t * Model.linear_dim;
+    const state: u64 = Model.state_elements;
+    const huge: u64 = std.math.maxInt(u64) - 1;
+    try testing.expectError(error.TooLarge, prefillPlan(3 * section, t * Model.heads, t * Model.heads, state, section, state, 0, t, huge));
 }
 
 test "the common prefill graph admits decode and full prompt chunks" {
