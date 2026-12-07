@@ -1,0 +1,942 @@
+{
+  "rows": 512,
+  "context": 32768,
+  "binary": "/Users/joshuawarren/scratch/w7Y-tf5/repo/zig-out/native/bin/tensorfold-native",
+  "model": "/Volumes/QNAP-Public/w7Y-tf5/Qwen3.8-27B-MLX-4bit",
+  "started": "2026-12-07T15:36:49Z",
+  "prefill": {
+    "2048": {
+      "samples": [
+        {
+          "ttft_s": 37.29799137500004,
+          "total_s": 37.298272999999995,
+          "usage": {
+            "prompt_tokens": 3011,
+            "completion_tokens": 1,
+            "total_tokens": 3012,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          },
+          "tensorfold": {
+            "enable_thinking": false,
+            "reasoning_effort": "none",
+            "engine": "qwen27",
+            "tokens_per_second": 0.0,
+            "seconds": 0.000180833,
+            "prefill_seconds": 37.294356583,
+            "prefill_widths": [
+              512,
+              512,
+              512,
+              512,
+              512,
+              451
+            ],
+            "prefill_raised": [],
+            "time_to_first_token": 37.297363875,
+            "sampling": "greedy",
+            "drafts": true,
+            "token_sha": "f138665c5aa6",
+            "token_sha256": "f138665c5aa6600801452ebb40df70c46e73f2c51f4cb72f66b438139c5ec3f6",
+            "min_rows": 0
+          },
+          "prompt_tokens": 3011,
+          "prefill_tok_s": 80.74,
+          "text_sha": "c4ebc7684be8c9fd10cbabab302aef0d8c21904d4ab91478ff0c14ddb2c71f08"
+        },
+        {
+          "ttft_s": 36.97794195800009,
+          "total_s": 36.979173417000084,
+          "usage": {
+            "prompt_tokens": 3011,
+            "completion_tokens": 1,
+            "total_tokens": 3012,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          },
+          "tensorfold": {
+            "enable_thinking": false,
+            "reasoning_effort": "none",
+            "engine": "qwen27",
+            "tokens_per_second": 0.0,
+            "seconds": 0.000161375,
+            "prefill_seconds": 36.976874042,
+            "prefill_widths": [
+              512,
+              512,
+              512,
+              512,
+              512,
+              451
+            ],
+            "prefill_raised": [],
+            "time_to_first_token": 36.977229084,
+            "sampling": "greedy",
+            "drafts": true,
+            "token_sha": "f138665c5aa6",
+            "token_sha256": "f138665c5aa6600801452ebb40df70c46e73f2c51f4cb72f66b438139c5ec3f6",
+            "min_rows": 0
+          },
+          "prompt_tokens": 3011,
+          "prefill_tok_s": 81.43,
+          "text_sha": "c4ebc7684be8c9fd10cbabab302aef0d8c21904d4ab91478ff0c14ddb2c71f08"
+        },
+        {
+          "ttft_s": 54.04290683399995,
+          "total_s": 54.04317604200003,
+          "usage": {
+            "prompt_tokens": 3011,
+            "completion_tokens": 1,
+            "total_tokens": 3012,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          },
+          "tensorfold": {
+            "enable_thinking": false,
+            "reasoning_effort": "none",
+            "engine": "qwen27",
+            "tokens_per_second": 0.0,
+            "seconds": 0.000243833,
+            "prefill_seconds": 54.040627208,
+            "prefill_widths": [
+              512,
+              512,
+              512,
+              512,
+              512,
+              451
+            ],
+            "prefill_raised": [],
+            "time_to_first_token": 54.041431875,
+            "sampling": "greedy",
+            "drafts": true,
+            "token_sha": "f138665c5aa6",
+            "token_sha256": "f138665c5aa6600801452ebb40df70c46e73f2c51f4cb72f66b438139c5ec3f6",
+            "min_rows": 0
+          },
+          "prompt_tokens": 3011,
+          "prefill_tok_s": 55.72,
+          "text_sha": "c4ebc7684be8c9fd10cbabab302aef0d8c21904d4ab91478ff0c14ddb2c71f08"
+        }
+      ],
+      "median_prefill_tok_s": 80.74,
+      "prefill_widths": [
+        [
+          512,
+          512,
+          512,
+          512,
+          512,
+          451
+        ],
+        [
+          512,
+          512,
+          512,
+          512,
+          512,
+          451
+        ],
+        [
+          512,
+          512,
+          512,
+          512,
+          512,
+          451
+        ]
+      ],
+      "prefill_raised": [
+        [],
+        [],
+        []
+      ],
+      "prompt_tokens": [
+        3011,
+        3011,
+        3011
+      ]
+    },
+    "4096": {
+      "samples": [
+        {
+          "ttft_s": 105.41186179199997,
+          "total_s": 105.41209029200002,
+          "usage": {
+            "prompt_tokens": 6023,
+            "completion_tokens": 1,
+            "total_tokens": 6024,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          },
+          "tensorfold": {
+            "enable_thinking": false,
+            "reasoning_effort": "none",
+            "engine": "qwen27",
+            "tokens_per_second": 0.0,
+            "seconds": 0.000222583,
+            "prefill_seconds": 105.401943791,
+            "prefill_widths": [
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              391
+            ],
+            "prefill_raised": [],
+            "time_to_first_token": 105.4104885,
+            "sampling": "greedy",
+            "drafts": true,
+            "token_sha": "f138665c5aa6",
+            "token_sha256": "f138665c5aa6600801452ebb40df70c46e73f2c51f4cb72f66b438139c5ec3f6",
+            "min_rows": 0
+          },
+          "prompt_tokens": 6023,
+          "prefill_tok_s": 57.14,
+          "text_sha": "c4ebc7684be8c9fd10cbabab302aef0d8c21904d4ab91478ff0c14ddb2c71f08"
+        },
+        {
+          "ttft_s": 84.90285604199994,
+          "total_s": 84.90326258300001,
+          "usage": {
+            "prompt_tokens": 6023,
+            "completion_tokens": 1,
+            "total_tokens": 6024,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          },
+          "tensorfold": {
+            "enable_thinking": false,
+            "reasoning_effort": "none",
+            "engine": "qwen27",
+            "tokens_per_second": 0.0,
+            "seconds": 0.000112333,
+            "prefill_seconds": 84.900874125,
+            "prefill_widths": [
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              391
+            ],
+            "prefill_raised": [],
+            "time_to_first_token": 84.901731833,
+            "sampling": "greedy",
+            "drafts": true,
+            "token_sha": "f138665c5aa6",
+            "token_sha256": "f138665c5aa6600801452ebb40df70c46e73f2c51f4cb72f66b438139c5ec3f6",
+            "min_rows": 0
+          },
+          "prompt_tokens": 6023,
+          "prefill_tok_s": 70.94,
+          "text_sha": "c4ebc7684be8c9fd10cbabab302aef0d8c21904d4ab91478ff0c14ddb2c71f08"
+        },
+        {
+          "ttft_s": 83.21955658299999,
+          "total_s": 83.21991504099992,
+          "usage": {
+            "prompt_tokens": 6023,
+            "completion_tokens": 1,
+            "total_tokens": 6024,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          },
+          "tensorfold": {
+            "enable_thinking": false,
+            "reasoning_effort": "none",
+            "engine": "qwen27",
+            "tokens_per_second": 0.0,
+            "seconds": 0.00014525,
+            "prefill_seconds": 83.218427958,
+            "prefill_widths": [
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              391
+            ],
+            "prefill_raised": [],
+            "time_to_first_token": 83.218913292,
+            "sampling": "greedy",
+            "drafts": true,
+            "token_sha": "f138665c5aa6",
+            "token_sha256": "f138665c5aa6600801452ebb40df70c46e73f2c51f4cb72f66b438139c5ec3f6",
+            "min_rows": 0
+          },
+          "prompt_tokens": 6023,
+          "prefill_tok_s": 72.38,
+          "text_sha": "c4ebc7684be8c9fd10cbabab302aef0d8c21904d4ab91478ff0c14ddb2c71f08"
+        }
+      ],
+      "median_prefill_tok_s": 70.94,
+      "prefill_widths": [
+        [
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          391
+        ],
+        [
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          391
+        ],
+        [
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          391
+        ]
+      ],
+      "prefill_raised": [
+        [],
+        [],
+        []
+      ],
+      "prompt_tokens": [
+        6023,
+        6023,
+        6023
+      ]
+    },
+    "16384": {
+      "samples": [
+        {
+          "ttft_s": 370.6416945829999,
+          "total_s": 370.64203150000003,
+          "usage": {
+            "prompt_tokens": 24052,
+            "completion_tokens": 1,
+            "total_tokens": 24053,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          },
+          "tensorfold": {
+            "enable_thinking": false,
+            "reasoning_effort": "none",
+            "engine": "qwen27",
+            "tokens_per_second": 0.0,
+            "seconds": 0.00032175,
+            "prefill_seconds": 370.628596958,
+            "prefill_widths": [
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              500
+            ],
+            "prefill_raised": [],
+            "time_to_first_token": 370.64011125,
+            "sampling": "greedy",
+            "drafts": true,
+            "token_sha": "f138665c5aa6",
+            "token_sha256": "f138665c5aa6600801452ebb40df70c46e73f2c51f4cb72f66b438139c5ec3f6",
+            "min_rows": 0
+          },
+          "prompt_tokens": 24052,
+          "prefill_tok_s": 64.9,
+          "text_sha": "c4ebc7684be8c9fd10cbabab302aef0d8c21904d4ab91478ff0c14ddb2c71f08"
+        },
+        {
+          "ttft_s": 360.90636445799987,
+          "total_s": 360.90687758299987,
+          "usage": {
+            "prompt_tokens": 24052,
+            "completion_tokens": 1,
+            "total_tokens": 24053,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          },
+          "tensorfold": {
+            "enable_thinking": false,
+            "reasoning_effort": "none",
+            "engine": "qwen27",
+            "tokens_per_second": 0.0,
+            "seconds": 0.000218459,
+            "prefill_seconds": 360.903599291,
+            "prefill_widths": [
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              500
+            ],
+            "prefill_raised": [],
+            "time_to_first_token": 360.90474925,
+            "sampling": "greedy",
+            "drafts": true,
+            "token_sha": "f138665c5aa6",
+            "token_sha256": "f138665c5aa6600801452ebb40df70c46e73f2c51f4cb72f66b438139c5ec3f6",
+            "min_rows": 0
+          },
+          "prompt_tokens": 24052,
+          "prefill_tok_s": 66.64,
+          "text_sha": "c4ebc7684be8c9fd10cbabab302aef0d8c21904d4ab91478ff0c14ddb2c71f08"
+        },
+        {
+          "ttft_s": 350.25014220799994,
+          "total_s": 350.2510830000001,
+          "usage": {
+            "prompt_tokens": 24052,
+            "completion_tokens": 1,
+            "total_tokens": 24053,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          },
+          "tensorfold": {
+            "enable_thinking": false,
+            "reasoning_effort": "none",
+            "engine": "qwen27",
+            "tokens_per_second": 0.0,
+            "seconds": 0.000222792,
+            "prefill_seconds": 350.247757875,
+            "prefill_widths": [
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              512,
+              500
+            ],
+            "prefill_raised": [],
+            "time_to_first_token": 350.248751458,
+            "sampling": "greedy",
+            "drafts": true,
+            "token_sha": "f138665c5aa6",
+            "token_sha256": "f138665c5aa6600801452ebb40df70c46e73f2c51f4cb72f66b438139c5ec3f6",
+            "min_rows": 0
+          },
+          "prompt_tokens": 24052,
+          "prefill_tok_s": 68.67,
+          "text_sha": "c4ebc7684be8c9fd10cbabab302aef0d8c21904d4ab91478ff0c14ddb2c71f08"
+        }
+      ],
+      "median_prefill_tok_s": 66.64,
+      "prefill_widths": [
+        [
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          500
+        ],
+        [
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          500
+        ],
+        [
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          512,
+          500
+        ]
+      ],
+      "prefill_raised": [
+        [],
+        [],
+        []
+      ],
+      "prompt_tokens": [
+        24052,
+        24052,
+        24052
+      ]
+    }
+  },
+  "decode": {
+    "warmup": {
+      "ttft_s": 4.581497249999984,
+      "total_s": 26.74806795799998,
+      "usage": {
+        "prompt_tokens": 221,
+        "completion_tokens": 256,
+        "total_tokens": 477,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "tensorfold": {
+        "enable_thinking": false,
+        "reasoning_effort": "none",
+        "engine": "qwen27",
+        "tokens_per_second": 11.503612424711182,
+        "seconds": 22.166949875,
+        "prefill_seconds": 4.573795041,
+        "prefill_widths": [
+          221
+        ],
+        "prefill_raised": [],
+        "time_to_first_token": 4.576537042,
+        "sampling": "greedy",
+        "drafts": true,
+        "token_sha": "0ca19ca6645c",
+        "token_sha256": "0ca19ca6645c16c80e96f064b8e429c072191e4fdb19ea89a66146467f439713",
+        "min_rows": 1
+      },
+      "prompt_tokens": 221,
+      "prefill_tok_s": 48.32,
+      "text_sha": "c44719075a031268e11eb85d0cb2ed66e8cd775ff36bc0dc5d094cd1412ef6b9"
+    },
+    "samples": [
+      {
+        "ttft_s": 3.837662957999896,
+        "total_s": 25.64872083299997,
+        "usage": {
+          "prompt_tokens": 221,
+          "completion_tokens": 256,
+          "total_tokens": 477,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "tensorfold": {
+          "enable_thinking": false,
+          "reasoning_effort": "none",
+          "engine": "qwen27",
+          "tokens_per_second": 11.691205841941473,
+          "seconds": 21.811265959,
+          "prefill_seconds": 3.836008375,
+          "prefill_widths": [
+            221
+          ],
+          "prefill_raised": [],
+          "time_to_first_token": 3.836359875,
+          "sampling": "greedy",
+          "drafts": true,
+          "token_sha": "0ca19ca6645c",
+          "token_sha256": "0ca19ca6645c16c80e96f064b8e429c072191e4fdb19ea89a66146467f439713",
+          "min_rows": 1
+        },
+        "prompt_tokens": 221,
+        "prefill_tok_s": 57.61,
+        "text_sha": "c44719075a031268e11eb85d0cb2ed66e8cd775ff36bc0dc5d094cd1412ef6b9"
+      },
+      {
+        "ttft_s": 3.61332225000001,
+        "total_s": 25.75011408299997,
+        "usage": {
+          "prompt_tokens": 221,
+          "completion_tokens": 256,
+          "total_tokens": 477,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "tensorfold": {
+          "enable_thinking": false,
+          "reasoning_effort": "none",
+          "engine": "qwen27",
+          "tokens_per_second": 11.519840185934738,
+          "seconds": 22.13572375,
+          "prefill_seconds": 3.610765584,
+          "prefill_widths": [
+            221
+          ],
+          "prefill_raised": [],
+          "time_to_first_token": 3.611754709,
+          "sampling": "greedy",
+          "drafts": true,
+          "token_sha": "0ca19ca6645c",
+          "token_sha256": "0ca19ca6645c16c80e96f064b8e429c072191e4fdb19ea89a66146467f439713",
+          "min_rows": 1
+        },
+        "prompt_tokens": 221,
+        "prefill_tok_s": 61.21,
+        "text_sha": "c44719075a031268e11eb85d0cb2ed66e8cd775ff36bc0dc5d094cd1412ef6b9"
+      },
+      {
+        "ttft_s": 3.181374957999992,
+        "total_s": 23.568399957999986,
+        "usage": {
+          "prompt_tokens": 221,
+          "completion_tokens": 256,
+          "total_tokens": 477,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "tensorfold": {
+          "enable_thinking": false,
+          "reasoning_effort": "none",
+          "engine": "qwen27",
+          "tokens_per_second": 12.508071410042781,
+          "seconds": 20.386835959,
+          "prefill_seconds": 3.180355917,
+          "prefill_widths": [
+            221
+          ],
+          "prefill_raised": [],
+          "time_to_first_token": 3.180699042,
+          "sampling": "greedy",
+          "drafts": true,
+          "token_sha": "0ca19ca6645c",
+          "token_sha256": "0ca19ca6645c16c80e96f064b8e429c072191e4fdb19ea89a66146467f439713",
+          "min_rows": 1
+        },
+        "prompt_tokens": 221,
+        "prefill_tok_s": 69.49,
+        "text_sha": "c44719075a031268e11eb85d0cb2ed66e8cd775ff36bc0dc5d094cd1412ef6b9"
+      }
+    ],
+    "median_reported_tok_s": 11.691205841941473,
+    "median_client_decode_tok_s": 11.74,
+    "token_shas": [
+      "0ca19ca6645c"
+    ],
+    "text_shas": [
+      "c44719075a031268e11eb85d0cb2ed66e8cd775ff36bc0dc5d094cd1412ef6b9"
+    ]
+  },
+  "rss_after_load_mib": 263.5,
+  "rss_after_cells_mib": 260.4,
+  "finished": "2026-12-07T16:15:22Z"
+}

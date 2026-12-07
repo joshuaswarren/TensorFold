@@ -1,0 +1,170 @@
+{
+  "rows": 512,
+  "context": 32768,
+  "profile": false,
+  "binary": "/Users/joshuawarren/scratch/w7Y-tf5/repo/zig-out/native/bin/tensorfold-native",
+  "model": "/Volumes/Turbo/w7y-tf5/Qwen3.8-27B-MLX-4bit",
+  "started": "2026-12-07T17:24:19Z",
+  "prefill": {},
+  "decode": {
+    "warmup": {
+      "ttft_s": 4.408461082999999,
+      "total_s": 22.989401792,
+      "usage": {
+        "prompt_tokens": 221,
+        "completion_tokens": 256,
+        "total_tokens": 477,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "tensorfold": {
+        "enable_thinking": false,
+        "reasoning_effort": "none",
+        "engine": "qwen27",
+        "tokens_per_second": 13.723762783365956,
+        "seconds": 18.580909917,
+        "prefill_seconds": 4.406961875,
+        "prefill_widths": [
+          221
+        ],
+        "prefill_raised": [],
+        "time_to_first_token": 4.407571083,
+        "sampling": "greedy",
+        "drafts": true,
+        "token_sha": "0ca19ca6645c",
+        "token_sha256": "0ca19ca6645c16c80e96f064b8e429c072191e4fdb19ea89a66146467f439713",
+        "min_rows": 1
+      },
+      "prompt_tokens": 221,
+      "prefill_tok_s": 50.15,
+      "text_sha": "c44719075a031268e11eb85d0cb2ed66e8cd775ff36bc0dc5d094cd1412ef6b9"
+    },
+    "samples": [
+      {
+        "ttft_s": 4.062836042000001,
+        "total_s": 24.099579542000008,
+        "usage": {
+          "prompt_tokens": 221,
+          "completion_tokens": 256,
+          "total_tokens": 477,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "tensorfold": {
+          "enable_thinking": false,
+          "reasoning_effort": "none",
+          "engine": "qwen27",
+          "tokens_per_second": 12.726570251174929,
+          "seconds": 20.036820209,
+          "prefill_seconds": 4.061753667,
+          "prefill_widths": [
+            221
+          ],
+          "prefill_raised": [],
+          "time_to_first_token": 4.062165333,
+          "sampling": "greedy",
+          "drafts": true,
+          "token_sha": "0ca19ca6645c",
+          "token_sha256": "0ca19ca6645c16c80e96f064b8e429c072191e4fdb19ea89a66146467f439713",
+          "min_rows": 1
+        },
+        "prompt_tokens": 221,
+        "prefill_tok_s": 54.41,
+        "text_sha": "c44719075a031268e11eb85d0cb2ed66e8cd775ff36bc0dc5d094cd1412ef6b9"
+      },
+      {
+        "ttft_s": 4.078398458999999,
+        "total_s": 22.518042874999992,
+        "usage": {
+          "prompt_tokens": 221,
+          "completion_tokens": 256,
+          "total_tokens": 477,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "tensorfold": {
+          "enable_thinking": false,
+          "reasoning_effort": "none",
+          "engine": "qwen27",
+          "tokens_per_second": 13.82902469054405,
+          "seconds": 18.43947825,
+          "prefill_seconds": 4.0773225,
+          "prefill_widths": [
+            221
+          ],
+          "prefill_raised": [],
+          "time_to_first_token": 4.0776785,
+          "sampling": "greedy",
+          "drafts": true,
+          "token_sha": "0ca19ca6645c",
+          "token_sha256": "0ca19ca6645c16c80e96f064b8e429c072191e4fdb19ea89a66146467f439713",
+          "min_rows": 1
+        },
+        "prompt_tokens": 221,
+        "prefill_tok_s": 54.2,
+        "text_sha": "c44719075a031268e11eb85d0cb2ed66e8cd775ff36bc0dc5d094cd1412ef6b9"
+      },
+      {
+        "ttft_s": 4.1382407500000085,
+        "total_s": 21.829310042000003,
+        "usage": {
+          "prompt_tokens": 221,
+          "completion_tokens": 256,
+          "total_tokens": 477,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "tensorfold": {
+          "enable_thinking": false,
+          "reasoning_effort": "none",
+          "engine": "qwen27",
+          "tokens_per_second": 14.41418803817812,
+          "seconds": 17.690902833,
+          "prefill_seconds": 4.13716,
+          "prefill_widths": [
+            221
+          ],
+          "prefill_raised": [],
+          "time_to_first_token": 4.137472417,
+          "sampling": "greedy",
+          "drafts": true,
+          "token_sha": "0ca19ca6645c",
+          "token_sha256": "0ca19ca6645c16c80e96f064b8e429c072191e4fdb19ea89a66146467f439713",
+          "min_rows": 1
+        },
+        "prompt_tokens": 221,
+        "prefill_tok_s": 53.42,
+        "text_sha": "c44719075a031268e11eb85d0cb2ed66e8cd775ff36bc0dc5d094cd1412ef6b9"
+      }
+    ],
+    "median_reported_tok_s": 13.82902469054405,
+    "median_client_decode_tok_s": 13.88,
+    "token_shas": [
+      "0ca19ca6645c"
+    ],
+    "text_shas": [
+      "c44719075a031268e11eb85d0cb2ed66e8cd775ff36bc0dc5d094cd1412ef6b9"
+    ]
+  },
+  "rss_after_load_mib": 9083.9,
+  "footprint_after_load": "%cpu %mem acflag acflg args blocked comm command cpu cputime etime f flags gid\ngroup inblk inblock jobc ktrace ktracep lim login logname lstart majflt minflt\nmsgrcv msgsnd ni nice nivcsw nsignals nsigs nswap nvcsw nwchan oublk oublock\np_ru paddr pagein pcpu pending pgid pid pmem ppid pri prsna pstime putime re\nrgid rgroup rss ruid ruser sess sig sigmask sl start stat state stime svgid\nsvuid tdev time tpgid tsess tsiz tt tty ucomm uid upr user usrpri utime vsize\nvsz wchan wq wqb wql wqr xstat",
+  "rss_after_cells_mib": 8882.4,
+  "footprint_after_cells": "%cpu %mem acflag acflg args blocked comm command cpu cputime etime f flags gid\ngroup inblk inblock jobc ktrace ktracep lim login logname lstart majflt minflt\nmsgrcv msgsnd ni nice nivcsw nsignals nsigs nswap nvcsw nwchan oublk oublock\np_ru paddr pagein pcpu pending pgid pid pmem ppid pri prsna pstime putime re\nrgid rgroup rss ruid ruser sess sig sigmask sl start stat state stime svgid\nsvuid tdev time tpgid tsess tsiz tt tty ucomm uid upr user usrpri utime vsize\nvsz wchan wq wqb wql wqr xstat",
+  "finished": "2026-12-07T17:26:18Z"
+}
