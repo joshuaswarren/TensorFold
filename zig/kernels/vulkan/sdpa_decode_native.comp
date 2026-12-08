@@ -437,8 +437,11 @@ void main() {
                 v_base + (p * 64u + 1u) * params.in_strides[3]]),
             1.0);
       }
+      return;
     }
-    return;
+    // A non-finite lone score falls through to the general softmax path,
+    // which propagates the NaN/inf into the output instead of leaving the
+    // buffer stale.
   }
 
   if (lane == 0u) {

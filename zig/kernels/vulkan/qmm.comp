@@ -148,8 +148,11 @@ void main() {
         uint q;
         if (byte_packed) {
           // The code's field spans at most two adjacent pack bytes; the
-          // second byte is only read when the field crosses the boundary,
-          // so the stream's last byte is never over-read.
+          // second byte is only read when the field crosses the boundary.
+          // Packs are whole bytes (bits*pack_elems is a multiple of 8:
+          // 3*8=24, 5*8=40, 6*4=24), so a field never straddles its pack's
+          // last byte and byte_i + 1 stays inside the pack — hence inside
+          // the stream.
           uint byte_i = k * row_bytes + col_byte + (bit_off >> 3u);
           uint shift = bit_off & 7u;
           uint pair = w_byte(w_row0, byte_i) |
@@ -184,6 +187,9 @@ void main() {
                 pack * pack_bytes;
             for (uint e = 0u; e < pack_elems; ++e) {
               uint bit_off = e * bits;
+              // Same in-pack bound as the non-transposed arm: packs are
+              // whole bytes, so a straddling field's second byte never
+              // leaves its pack.
               uint byte_i = pack_byte + (bit_off >> 3u);
               uint shift = bit_off & 7u;
               uint pair =

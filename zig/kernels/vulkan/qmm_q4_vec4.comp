@@ -85,8 +85,9 @@ void main() {
        index += stride) {
     uint row = index / params.matrix_n;
     uint column = index - row * params.matrix_n;
-    // Offsets are elements of the bound type; the host's 16-byte alignment
-    // guarantee keeps them uvec4-aligned.
+    // Offsets arrive in canonical elements (uint words for weights,
+    // u16 halves for activations) and are scaled here to uvec4 words; the
+    // host's 16-byte alignment guarantee keeps the quotients whole.
     uint w_base = params.rhs_offset / 4u + column * w_vecs_per_col;
     uint x_base = params.lhs_offset / 8u + row * x_vecs_per_row;
     uint param_base =
