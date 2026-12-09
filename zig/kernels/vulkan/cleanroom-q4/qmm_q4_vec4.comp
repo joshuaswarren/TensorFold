@@ -1,89 +1,107 @@
 #version 460
-// Clean-room per docs/vulkan-shader-specs/spec-qmm-q4-4.md section 2.
-// One 32-lane team per output element; 256 threads hold eight teams.
-#extension GL_EXT_shader_16bit_storage : require
-#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+// Clean-room implementation of spec-qmm-q4-4.md section 2
+// (qmm_q4_vec4): 16-byte vectorized row-major q4 projection. One
+// output element per 32-lane team; the team's terms reduce strictly
+// in ascending-k order so the bf16 output is byte-identical to
+// qmm_bf16 (the fixture requires vec4 == scalar images).
+
 layout(local_size_x = 256) in;
 
+layout(set = 0, binding = 0, std430) readonly buffer XBuf { uvec4 x[]; };
+layout(set = 0, binding = 1, std430) readonly buffer WBuf { uvec4 w[]; };
+layout(set = 0, binding = 2, std430) readonly buffer ScalesBuf { uint16_t scales[]; };
+layout(set = 0, binding = 3, std430) readonly buffer BiasesBuf { uint16_t biases[]; };
+layout(set = 0, binding = 4, std430) writeonly buffer OutBuf { uint16_t out_buf[]; };
+
 layout(push_constant, std430) uniform Params {
-    uint count;
-    uint operation;
-    uint lhs_size;
-    uint rhs_size;
-    uint reduce_size;
-    uint output_size;
-    uint lhs_offset;
-    uint rhs_offset;
-    uint output_offset;
-    uint aux_size;
-    uint aux_offset;
-    uint matrix_m;
-    uint matrix_n;
-    uint matrix_k;
-    uint flags;
-    float alpha;
-    float beta;
-    uint dims;
-    uint shape[4];
-    uint in_strides[4];
-    uint out_strides[4];
+  uint count;
+  uint operation;
+  uint lhs_size;
+  uint rhs_size;
+  uint reduce_size;
+  uint output_size;
+  uint lhs_offset;
+  uint rhs_offset;
+  uint output_offset;
+  uint aux_size;
+  uint aux_offset;
+  uint matrix_m;
+  uint matrix_n;
+  uint matrix_k;
+  uint flags;
+  float alpha;
+  float beta;
+  uint dims;
+  uint shape[4];
+  uint in_strides[4];
+  uint out_strides[4];
 } pc;
 
-layout(set = 0, binding = 0) readonly buffer XBuf { uvec4 x[]; };
-layout(set = 0, binding = 1) readonly buffer WBuf { uvec4 w[]; };
-layout(set = 0, binding = 2) readonly buffer SBuf { uint16_t scales[]; };
-layout(set = 0, binding = 3) readonly buffer BBuf { uint16_t biases[]; };
-layout(set = 0, binding = 4) writeonly buffer OBuf { uint16_t out_buf[]; };
+shared float team_lo[256];
+shared float team_hi[256];
 
-float lo_bf16(uint p) { return uintBitsToFloat((p & 0xffffu) << 16u); }
-float hi_bf16(uint p) { return uintBitsToFloat(p & 0xffff0000u); }
-
-uint f32_to_bf16_bits(float f) {
-    uint u = floatBitsToUint(f);
-    if (f != f) return (u >> 16u) | 0x0040u;
-    uint lsb = (u >> 16u) & 1u;
-    uint bias = 0x7fffu + lsb;
-    return (u + bias) >> 16u;
+float bf16_low(uint word) {
+  return uintBitsToFloat((word & 0xFFFFu) << 16u);
 }
 
-shared float team_acc[256];
+float bf16_high(uint word) {
+  return uintBitsToFloat((word >> 16u) << 16u);
+}
+
+uint f32_to_bf16_bits(float f) {
+  uint u = floatBitsToUint(f);
+  if (f != f) return (u >> 16u) | 0x0040u;
+  uint lsb = (u >> 16u) & 1u;
+  uint bias = 0x7fffu + lsb;
+  return (u + bias) >> 16u;
+}
 
 void main() {
-    uint team = gl_GlobalInvocationID.x / 32u;
-    uint lane = gl_GlobalInvocationID.x % 32u;
-    uint n = pc.matrix_n;
-    float acc = 0.0;
-    if (team < pc.count) {
-    uint m = team / n;
-    uint col = team % n;
-    uint vectors = pc.matrix_k / 32u;
-    uint groups = pc.matrix_k / 64u;
-    uint x_row = pc.lhs_offset / 8u + m * (pc.matrix_k / 8u);
-    for (uint g = 0u; g < groups; ++g) {
-        float s = uintBitsToFloat((uint(scales[pc.aux_offset + col * groups + g]) & 0xffffu) << 16u);
-        float b = uintBitsToFloat((uint(biases[pc.aux_offset + col * groups + g]) & 0xffffu) << 16u);
-        // lane handles codes l*2 and l*2+1 within the group
-        uint v = lane / 16u;              // which of the group's two uvec4 weight vectors
-        uint comp = (lane % 16u) / 4u;    // which u32 word inside it
-        uint pair = lane % 4u;            // which nibble pair inside the word
-        uvec4 wv = w[pc.rhs_offset / 4u + col * vectors + g * 2u + v];
-        uint word = wv[comp];
-        uint q0 = (word >> (8u * pair)) & 0xfu;
-        uint q1 = (word >> (8u * pair + 4u)) & 0xfu;
-        float w0 = float(q0) * s + b;
-        float w1 = float(q1) * s + b;
-        uvec4 xv = x[x_row + g * 8u + lane / 4u];
-        uint p = xv[lane % 4u];
-        acc += lo_bf16(p) * w0;
-        acc += hi_bf16(p) * w1;
-    }
-    }
-    team_acc[gl_LocalInvocationID.x] = acc;
+  const uint tid = gl_GlobalInvocationID.x;
+  const uint team = tid / 32u;
+  const uint lane = tid % 32u;
+  const uint ltid = gl_LocalInvocationID.x;
+  const uint lt = ltid / 32u;
+  if (team >= pc.count) {
+    return;
+  }
+  const uint m = team / pc.matrix_n;
+  const uint col = team % pc.matrix_n;
+  const uint vectors = pc.matrix_k / 32u;
+  const uint groups = pc.matrix_k / 64u;
+  const uint x_row = pc.lhs_offset / 8u + m * (pc.matrix_k / 8u);
+
+  float total = 0.0;
+  for (uint g = 0u; g < groups; ++g) {
+    // Lane L of the group covers codes 2L and 2L+1 within the group's
+    // 64 codes, and x elements g*64 + 2L, g*64 + 2L + 1.
+    const uint v = lane / 16u;
+    const uint comp = (lane % 16u) / 4u;
+    const uint pair = lane % 4u;
+    const uvec4 wv = w[pc.rhs_offset / 4u + col * vectors + g * 2u + v];
+    const uint word = wv[comp];
+    const uint q0 = (word >> (8u * pair)) & 0xFu;
+    const uint q1 = (word >> (8u * pair + 4u)) & 0xFu;
+    const float s = uintBitsToFloat((uint(scales[pc.aux_offset + col * groups + g]) & 0xFFFFu) << 16u);
+    const float b = uintBitsToFloat((uint(biases[pc.aux_offset + col * groups + g]) & 0xFFFFu) << 16u);
+    const uvec4 xv = x[x_row + g * 8u + lane / 4u];
+    const uint p = xv[lane % 4u];
+    const float w0 = float(q0) * s + b;
+    const float w1 = float(q1) * s + b;
+    team_lo[ltid] = bf16_low(p) * w0;
+    team_hi[ltid] = bf16_high(p) * w1;
     barrier();
-    if (team < pc.count && lane == 0u) {
-        uint lt = gl_LocalInvocationID.x / 32u;
-        float total = 0.0;
-        for (uint l = 0u; l < 32u; ++l) total += team_acc[lt * 32u + l];
-        out_buf[pc.output_offset + team] = uint16_t(f32_to_bf16_bits(total));
+    // Reduce in ascending-k order: lane L contributes its two terms
+    // (2L, then 2L+1) before lane L+1, exactly like the scalar loop.
+    if (lane == 0u) {
+      for (uint l = 0u; l < 32u; ++l) {
+        total += team_lo[lt * 32u + l];
+        total += team_hi[lt * 32u + l];
+      }
     }
+    barrier();
+  }
+  if (lane == 0u) {
+    out_buf[pc.output_offset + team] = uint16_t(f32_to_bf16_bits(total));
+  }
 }
