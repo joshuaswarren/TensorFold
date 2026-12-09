@@ -1,6 +1,8 @@
 #version 460
 #extension GL_EXT_shader_16bit_storage : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
 
 layout(push_constant, std430) uniform Params {
     uint hidden;
@@ -40,22 +42,20 @@ layout(set = 0, binding = 4, std430) readonly buffer ConvGain { float v[]; } con
 layout(set = 0, binding = 5, std430) writeonly buffer Gated { uint16_t v[]; } gated;
 layout(set = 0, binding = 6, std430) writeonly buffer Normalized { uint16_t v[]; } normalized;
 
-shared float partial[512];
+shared float partial[16];
 
 float orderedSum(float v) {
     uint t = gl_LocalInvocationID.x;
-    partial[t] = v;
-    barrier();
-    for (uint span = 16u; span > 0u; span >>= 1u) {
-        if ((t & 31u) < span) {
-            precise float pair = partial[t] + partial[t + span];
-            partial[t] = pair;
-        }
-        barrier();
+    // The xor butterfly pairs the same lanes the in-group stride tree did,
+    // so each group's total is bit-identical. One publish barrier, then
+    // every lane replays the serial root sum in the old order.
+    for (uint mask = 16u; mask > 0u; mask >>= 1u) {
+        v += subgroupShuffleXor(v, mask);
     }
-    precise float total = 0.0;
-    for (uint warp = 0u; warp < 16u; ++warp) total += partial[warp * 32u];
+    if ((t & 31u) == 0u) partial[t / 32u] = v;
     barrier();
+    precise float total = 0.0;
+    for (uint warp = 0u; warp < 16u; ++warp) total += partial[warp];
     return total;
 }
 

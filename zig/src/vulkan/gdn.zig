@@ -6,6 +6,7 @@ const memory = @import("memory.zig");
 const params = @import("stage1_params");
 const tensor = @import("tensor.zig");
 const c = @import("vk");
+const subgroup = @import("subgroup.zig");
 const Device = @import("device.zig").Device;
 const Commands = @import("commands.zig").Commands;
 const Buffer = memory.Buffer;
@@ -161,6 +162,8 @@ pub const Gdn = struct {
         if (dev.v11.subgroupSupportedStages & c.VK_SHADER_STAGE_COMPUTE_BIT == 0) return error.MissingFeature;
         if (dev.v11.subgroupSupportedOperations & c.VK_SUBGROUP_FEATURE_SHUFFLE_RELATIVE_BIT == 0) return error.MissingFeature;
         if (dev.v11.subgroupSize == 0 or dev.v11.subgroupSize % 4 != 0) return error.MissingFeature;
+        // gdn_split's row sum butterfly needs a guaranteed 32-lane span.
+        if (!subgroup.lanes32(dev.features, dev.v11, dev.v13, .{ 32, 1, 1 })) return error.MissingFeature;
         var g: Gdn = .{
             .dev = dev,
             .copy_u16 = undefined,

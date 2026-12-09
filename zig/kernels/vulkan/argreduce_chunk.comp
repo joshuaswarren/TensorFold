@@ -1,6 +1,8 @@
 #version 450
 #extension GL_EXT_shader_16bit_storage : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
 
 // Chunked argmax for the greedy gate: workgroup x owns chunk
 // [x*matrix_m, min((x+1)*matrix_m, reduce_size)), 256 threads scan up to 16
@@ -38,8 +40,8 @@ struct Partial {
 };
 layout(set = 0, binding = 1, std430) writeonly buffer Partials { Partial v[]; } pbuf;
 
-shared float svals[256];
-shared uint sidxs[256];
+shared float svals[8];
+shared uint sidxs[8];
 
 void main() {
     const uint lid = gl_LocalInvocationID.x;
@@ -55,22 +57,32 @@ void main() {
             best_idx = i;
         }
     }
-    svals[lid] = best;
-    sidxs[lid] = best_idx;
+    // The (val, -idx) max is order-invariant: the xor butterfly's group
+    // winner equals the old stride tree's, and the serial root combine
+    // cannot differ either.
+    for (uint mask = 16u; mask > 0u; mask >>= 1u) {
+        float ov = subgroupShuffleXor(best, mask);
+        uint oi = subgroupShuffleXor(best_idx, mask);
+        if (ov > best || (ov == best && oi < best_idx)) {
+            best = ov;
+            best_idx = oi;
+        }
+    }
+    if ((lid & 31u) == 0u) {
+        svals[lid / 32u] = best;
+        sidxs[lid / 32u] = best_idx;
+    }
     barrier();
-    for (uint st = 128u; st > 0u; st >>= 1u) {
-        if (lid < st) {
-            float ov = svals[lid + st];
-            uint oi = sidxs[lid + st];
-            if (ov > svals[lid] || (ov == svals[lid] && oi < sidxs[lid])) {
-                svals[lid] = ov;
-                sidxs[lid] = oi;
+    if (lid == 0u) {
+        for (uint g = 0u; g < 8u; ++g) {
+            float ov = svals[g];
+            uint oi = sidxs[g];
+            if (ov > best || (ov == best && oi < best_idx)) {
+                best = ov;
+                best_idx = oi;
             }
         }
-        barrier();
-    }
-    if (lid == 0u) {
-        pbuf.v[gl_WorkGroupID.x].val = svals[0];
-        pbuf.v[gl_WorkGroupID.x].idx = sidxs[0];
+        pbuf.v[gl_WorkGroupID.x].val = best;
+        pbuf.v[gl_WorkGroupID.x].idx = best_idx;
     }
 }

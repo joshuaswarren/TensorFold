@@ -6,6 +6,7 @@ const dispatch = @import("dispatch.zig");
 const memory = @import("memory.zig");
 const params = @import("stage1_params");
 const tensor = @import("tensor.zig");
+const subgroup = @import("subgroup.zig");
 const Device = @import("device.zig").Device;
 const Commands = commands.Commands;
 const Buffer = memory.Buffer;
@@ -90,6 +91,11 @@ pub const Greedy = struct {
     // Builds pipelines and scratch; the device must support storage16 and int16 for bf16.
     pub fn init(dev: *const Device, shaders: Shaders, count: u64) Error!Greedy {
         if (!dev.features.storage16 or !dev.features.int16) return error.MissingFeature;
+        // argreduce's xor butterflies need relative shuffles on a guaranteed 32-lane span.
+        if (dev.v11.subgroupSupportedStages & c.VK_SHADER_STAGE_COMPUTE_BIT == 0) return error.MissingFeature;
+        const want = c.VK_SUBGROUP_FEATURE_BASIC_BIT | c.VK_SUBGROUP_FEATURE_SHUFFLE_RELATIVE_BIT;
+        if (dev.v11.subgroupSupportedOperations & want != want) return error.MissingFeature;
+        if (!subgroup.lanes32(dev.features, dev.v11, dev.v13, .{ 256, 1, 1 })) return error.MissingFeature;
         const plan = try greedyPlan(count);
         var partials = try Buffer.init(dev, .device, @as(u64, plan.chunks) * 8);
         errdefer partials.deinit();

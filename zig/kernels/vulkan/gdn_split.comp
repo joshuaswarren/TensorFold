@@ -4,6 +4,8 @@
 
 #extension GL_EXT_shader_16bit_storage : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
 
 layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
 
@@ -82,8 +84,6 @@ vec2 oracle_gate(float a_in, float b_in, float a_log, float dt_in) {
   return vec2(g, beta);
 }
 
-shared float row_reduce[32];
-
 void main() {
   const uint C = params.lhs_size;
   const uint T = params.count;
@@ -107,15 +107,13 @@ void main() {
   if (isq || isk) {
     float ss = 0.0f;
     for (uint j = 0u; j < 4u; ++j) ss += vals[j] * vals[j];
-    row_reduce[lane] = ss;
-    barrier();
-    for (uint stride = 16u; stride > 0u; stride >>= 1u) {
-      float other = lane < stride ? row_reduce[lane + stride] : 0.0f;
-      barrier();
-      if (lane < stride) row_reduce[lane] += other;
-      barrier();
+    // Xor butterfly pairs the same lanes the stride tree did, so every
+    // lane's total carries the old row_reduce[0] bits exactly.
+    precise float group_sum = ss;
+    for (uint mask = 16u; mask > 0u; mask >>= 1u) {
+      group_sum += subgroupShuffleXor(group_sum, mask);
     }
-    float inv = inversesqrt(row_reduce[0] / 128.0f + (1e-6f / 128.0f));
+    float inv = inversesqrt(group_sum / 128.0f + (1e-6f / 128.0f));
     float scale = SPLIT_RND(isq ? (1.0f / 128.0f) : inversesqrt(128.0f));
     uint dst = section + out_head_row * 128u + lane * 4u;
     for (uint j = 0u; j < 4u; ++j) {

@@ -1,4 +1,6 @@
 #version 450
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
 
 // Greedy argmax combine: one 256-thread workgroup reduces the matrix_n
 // per-chunk (val, idx) partials with the same tie rule as argreduce_chunk —
@@ -32,31 +34,44 @@ struct Partial {
 layout(set = 0, binding = 0, std430) readonly buffer Partials { Partial v[]; } pbuf;
 layout(set = 0, binding = 1, std430) writeonly buffer Results { uint v[]; } rbuf;
 
-shared float svals[256];
-shared uint sidxs[256];
+shared float svals[8];
+shared uint sidxs[8];
 
 void main() {
     const uint lid = gl_LocalInvocationID.x;
+    float best;
+    uint best_idx;
     if (lid < params.matrix_n) {
-        svals[lid] = pbuf.v[lid].val;
-        sidxs[lid] = pbuf.v[lid].idx;
+        best = pbuf.v[lid].val;
+        best_idx = pbuf.v[lid].idx;
     } else {
-        svals[lid] = -3.4028234663852886e38;
-        sidxs[lid] = 0xffffffffu;
+        best = -3.4028234663852886e38;
+        best_idx = 0xffffffffu;
+    }
+    // Same order-invariant (val, -idx) max as argreduce_chunk: subgroup
+    // butterfly for the group winner, one publish barrier, serial combine.
+    for (uint mask = 16u; mask > 0u; mask >>= 1u) {
+        float ov = subgroupShuffleXor(best, mask);
+        uint oi = subgroupShuffleXor(best_idx, mask);
+        if (ov > best || (ov == best && oi < best_idx)) {
+            best = ov;
+            best_idx = oi;
+        }
+    }
+    if ((lid & 31u) == 0u) {
+        svals[lid / 32u] = best;
+        sidxs[lid / 32u] = best_idx;
     }
     barrier();
-    for (uint st = 128u; st > 0u; st >>= 1u) {
-        if (lid < st) {
-            float ov = svals[lid + st];
-            uint oi = sidxs[lid + st];
-            if (ov > svals[lid] || (ov == svals[lid] && oi < sidxs[lid])) {
-                svals[lid] = ov;
-                sidxs[lid] = oi;
+    if (lid == 0u) {
+        for (uint g = 0u; g < 8u; ++g) {
+            float ov = svals[g];
+            uint oi = sidxs[g];
+            if (ov > best || (ov == best && oi < best_idx)) {
+                best = ov;
+                best_idx = oi;
             }
         }
-        barrier();
-    }
-    if (lid == 0u) {
-        rbuf.v[params.output_offset] = sidxs[0];
+        rbuf.v[params.output_offset] = best_idx;
     }
 }
