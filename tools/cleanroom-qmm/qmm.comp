@@ -1,0 +1,102 @@
+#version 460
+// Clean-room qmm.comp, implemented from spec/qmm-clean-room-spec.md
+// (uint-word buffer form: one workgroup computes one output-row PAIR so
+// the bf16 output packs into a single u32 word with no 16-bit types).
+//   y[n] = sum_k W[n,k] * x[k], W affine q4 group-64, accumulation f32.
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer X { uint x_in[]; };
+layout(set = 0, binding = 1) readonly buffer Q { uint q_in[]; };
+layout(set = 0, binding = 2) readonly buffer Scales { float scales_in[]; };
+layout(set = 0, binding = 3) readonly buffer Biases { float biases_in[]; };
+layout(set = 0, binding = 4) writeonly buffer Y { uint y_out[]; };
+layout(set = 0, binding = 5) readonly buffer Spare { uint spare_in[]; };
+
+layout(push_constant) uniform Push {
+  uint rows;
+  uint k_total;
+  uint groups_per_row;
+  uint tile;
+  uint rows_per_wg;
+  uint out_offset;
+  uint q_words;
+} push;
+
+shared float partial[256];
+
+float bf16_low_to_f32(uint word) {
+  return uintBitsToFloat((word & 0xFFFFu) << 16u);
+}
+
+float bf16_high_to_f32(uint word) {
+  return uintBitsToFloat((word >> 16u) << 16u);
+}
+
+uint q_nibble(uint row, uint k) {
+  const uint byte_index = row * ((push.k_total + 1u) / 2u) + (k >> 1);
+  const uint word = q_in[min(byte_index >> 2u, push.q_words - 1u)];
+  const uint byte_v = (word >> ((byte_index & 3u) * 8u)) & 0xFFu;
+  return (k & 1u) == 0u ? (byte_v & 0xFu) : (byte_v >> 4);
+}
+
+float qmm_row_sum(uint row) {
+  const uint tid = gl_LocalInvocationID.x;
+  const uint gscale_base = row * push.groups_per_row;
+  float acc = 0.0;
+  for (uint k = tid; k < push.k_total; k += 256u) {
+    const uint group = k / 64u;
+    const float w = scales_in[gscale_base + group] * float(q_nibble(row, k))
+                  + biases_in[gscale_base + group];
+    const uint word = x_in[k >> 1u];
+    const float xv = (k & 1u) == 0u ? bf16_low_to_f32(word)
+                                    : bf16_high_to_f32(word);
+    acc += w * xv;
+  }
+  return acc;
+}
+
+uint bf16_bits(float v) {
+  const uint bits = floatBitsToUint(v);
+  if (isnan(v)) {
+    return (bits >> 16) | 0x40u;
+  }
+  return (bits + 0x7fffu + ((bits >> 16) & 1u)) >> 16;
+}
+
+void main() {
+  const uint tid = gl_LocalInvocationID.x;
+  const uint pair = gl_WorkGroupID.x;
+  const uint row0 = pair * 2u;
+  const uint row1 = row0 + 1u;
+  if (row0 >= push.rows) {
+    return;
+  }
+  partial[tid] = qmm_row_sum(row0);
+  barrier();
+  for (uint s = 128u; s > 0u; s >>= 1u) {
+    if (tid < s) {
+      partial[tid] += partial[tid + s];
+    }
+    barrier();
+  }
+  const float v0 = partial[0];
+  barrier();
+  if (row1 < push.rows) {
+    partial[tid] = qmm_row_sum(row1);
+  } else {
+    partial[tid] = 0.0;
+  }
+  barrier();
+  for (uint s = 128u; s > 0u; s >>= 1u) {
+    if (tid < s) {
+      partial[tid] += partial[tid + s];
+    }
+    barrier();
+  }
+  if (tid == 0u) {
+    const float v1 = partial[0];
+    y_out[push.out_offset + pair] =
+      (bf16_bits(v0) & 0xFFFFu) | (bf16_bits(v1) << 16u);
+  }
+}

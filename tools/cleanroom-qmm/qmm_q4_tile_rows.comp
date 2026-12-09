@@ -1,0 +1,115 @@
+#version 460
+// Clean-room qmm_q4_tile_rows.comp, from spec/qmm-clean-room-spec.md:
+// one workgroup computes rows_per_wg output rows; each K-tile of
+// activations is staged in shared memory once and reused across the
+// rows; per-row f32 accumulators live in shared memory, one tree
+// reduction per row at the end.
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer X { uint x_in[]; };
+layout(set = 0, binding = 1) readonly buffer Q { uint q_in[]; };
+layout(set = 0, binding = 2) readonly buffer Scales { float scales_in[]; };
+layout(set = 0, binding = 3) readonly buffer Biases { float biases_in[]; };
+layout(set = 0, binding = 4) writeonly buffer Y { uint y_out[]; };
+layout(set = 0, binding = 5) readonly buffer Spare { uint spare_in[]; };
+
+layout(push_constant) uniform Push {
+  uint rows;
+  uint k_total;
+  uint groups_per_row;
+  uint tile;
+  uint rows_per_wg;
+  uint out_offset;
+  uint q_words;
+} push;
+
+// Shared layout: [0, rows_per_wg*256): per-(row,thread) f32 accumulators,
+// then a tile of bf16 activations as u32 words (ceil(tile/2) words).
+shared float acc_shared[8 * 256];
+shared uint tile_shared[64];
+
+const uint MAX_ROWS_WG = 8u;
+
+float bf16_to_f32(uint word, uint half_index) {
+  // bf16: the 16 bits ARE the high half of the f32 (spec qmm-clean-room-spec.md).
+  const uint bits = (half_index == 0u ? (word & 0xFFFFu) : (word >> 16u)) << 16u;
+  return uintBitsToFloat(bits);
+}
+
+uint q_nibble(uint row, uint k) {
+  const uint byte_index = row * ((push.k_total + 1u) / 2u) + (k >> 1);
+  const uint word = q_in[min(byte_index >> 2u, push.q_words - 1u)];
+  const uint byte_v = (word >> ((byte_index & 3u) * 8u)) & 0xFFu;
+  return (k & 1u) == 0u ? (byte_v & 0xFu) : (byte_v >> 4);
+}
+
+uint bf16_bits(float v) {
+  const uint bits = floatBitsToUint(v);
+  if (isnan(v)) {
+    return (bits >> 16) | 0x40u;
+  }
+  return (bits + 0x7fffu + ((bits >> 16) & 1u)) >> 16;
+}
+
+void main() {
+  const uint tid = gl_LocalInvocationID.x;
+  const uint group = gl_WorkGroupID.x;
+  const uint row_base = group * push.rows_per_wg;
+  if (row_base >= push.rows) {
+    return;
+  }
+  const uint nrows = min(push.rows_per_wg, push.rows - row_base);
+  const uint tile = max(push.tile, 1u);
+
+  // Zero per-thread per-row accumulators.
+  for (uint slot = tid; slot < nrows * 256u; slot += 256u) {
+    acc_shared[slot] = 0.0;
+  }
+  barrier();
+
+  for (uint t0 = 0u; t0 < push.k_total; t0 += tile) {
+    const uint t_end = min(t0 + tile, push.k_total);
+    // Stage the tile's activations (u32 words, two bf16 each).
+    for (uint w = tid; w < (t_end - t0 + 1u) / 2u; w += 256u) {
+      tile_shared[w] = x_in[(t0 >> 1u) + w];
+    }
+    barrier();
+    for (uint r = 0u; r < nrows; ++r) {
+      const uint row = row_base + r;
+      const uint gscale_base = row * push.groups_per_row;
+      for (uint k = t0 + tid; k < t_end; k += 256u) {
+        const uint group = k / 64u;
+        const uint widx = (k - t0) >> 1u;
+        const uint word = tile_shared[widx];
+        const float xv = bf16_to_f32(word, k & 1u);
+        const float wv =
+          scales_in[gscale_base + group] * float(q_nibble(row, k))
+          + biases_in[gscale_base + group];
+        acc_shared[r * 256u + tid] += wv * xv;
+      }
+    }
+    barrier();
+  }
+
+  // One tree reduction per row, then packed bf16 store.
+  for (uint r = 0u; r < nrows; ++r) {
+    for (uint s = 128u; s > 0u; s >>= 1u) {
+      if (tid < s) {
+        acc_shared[r * 256u + tid] += acc_shared[r * 256u + tid + s];
+      }
+      barrier();
+    }
+  }
+  // Pack pairs of consecutive rows into one u32 output word.
+  if (tid == 0u) {
+    const uint out_pairs = (nrows + 1u) / 2u;
+    for (uint p = 0u; p < out_pairs; ++p) {
+      const uint r0 = p * 2u;
+      const float v0 = acc_shared[r0 * 256u];
+      const float v1 = (r0 + 1u < nrows) ? acc_shared[(r0 + 1u) * 256u] : 0.0;
+      y_out[push.out_offset + (group * push.rows_per_wg + p) ] =
+        (bf16_bits(v0) & 0xFFFFu) | (bf16_bits(v1) << 16u);
+    }
+  }
+}
