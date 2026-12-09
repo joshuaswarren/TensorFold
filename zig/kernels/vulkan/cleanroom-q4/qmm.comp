@@ -1,0 +1,83 @@
+#version 460
+// Clean-room per docs/vulkan-shader-specs/spec-qmm-q4-4.md section 1.
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+layout(local_size_x = 64) in;
+
+layout(push_constant, std430) uniform Params {
+    uint count;
+    uint operation;
+    uint lhs_size;
+    uint rhs_size;
+    uint reduce_size;
+    uint output_size;
+    uint lhs_offset;
+    uint rhs_offset;
+    uint output_offset;
+    uint aux_size;
+    uint aux_offset;
+    uint matrix_m;
+    uint matrix_n;
+    uint matrix_k;
+    uint flags;
+    float alpha;
+    float beta;
+    uint dims;
+    uint shape[4];
+    uint in_strides[4];
+    uint out_strides[4];
+} pc;
+
+#ifdef ACT_F32
+layout(set = 0, binding = 0) readonly buffer XBuf { float x[]; };
+layout(set = 0, binding = 4) writeonly buffer OBuf { float out_buf[]; };
+#else
+layout(set = 0, binding = 0) readonly buffer XBuf { uint16_t x[]; };
+layout(set = 0, binding = 4) writeonly buffer OBuf { uint16_t out_buf[]; };
+#endif
+layout(set = 0, binding = 1) readonly buffer WBuf { uint w[]; };
+layout(set = 0, binding = 2) readonly buffer SBuf { uint16_t scales[]; };
+layout(set = 0, binding = 3) readonly buffer BBuf { uint16_t biases[]; };
+
+float bf16_to_f32(uint16_t v) { return uintBitsToFloat((uint(v) & 0xffffu) << 16u); }
+
+uint f32_to_bf16_bits(float f) {
+    uint u = floatBitsToUint(f);
+    if (f != f) return (u >> 16u) | 0x0040u;
+    uint lsb = (u >> 16u) & 1u;
+    uint bias = 0x7fffu + lsb;
+    return (u + bias) >> 16u;
+}
+
+void main() {
+    if (gl_GlobalInvocationID.x >= pc.count) return;
+    uint n = pc.matrix_n;
+    uint m = gl_GlobalInvocationID.x / n;
+    uint col = gl_GlobalInvocationID.x % n;
+    uint words_per_row = pc.matrix_k / 8u;
+    uint groups = pc.matrix_k / 64u;
+    float acc = 0.0;
+    for (uint g = 0u; g < groups; ++g) {
+        float s = bf16_to_f32(scales[pc.aux_offset + col * groups + g]);
+        float b = bf16_to_f32(biases[pc.aux_offset + col * groups + g]);
+        for (uint j = 0u; j < 64u; ++j) {
+            uint k = g * 64u + j;
+            uint word = w[pc.rhs_offset + col * words_per_row + k / 8u];
+            uint q = (word >> (4u * (k % 8u))) & 0xfu;
+            float wgt = float(q) * s + b;
+            float xv;
+#ifdef ACT_F32
+            xv = x[pc.lhs_offset + m * pc.matrix_k + k];
+#else
+            xv = bf16_to_f32(x[pc.lhs_offset + m * pc.matrix_k + k]);
+#endif
+            acc += xv * wgt;
+        }
+    }
+    uint o = pc.output_offset + gl_GlobalInvocationID.x;
+#ifdef ACT_F32
+    out_buf[o] = acc;
+#else
+    out_buf[o] = uint16_t(f32_to_bf16_bits(acc));
+#endif
+}

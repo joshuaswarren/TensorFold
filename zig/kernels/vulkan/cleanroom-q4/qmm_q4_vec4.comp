@@ -1,0 +1,89 @@
+#version 460
+// Clean-room per docs/vulkan-shader-specs/spec-qmm-q4-4.md section 2.
+// One 32-lane team per output element; 256 threads hold eight teams.
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+layout(local_size_x = 256) in;
+
+layout(push_constant, std430) uniform Params {
+    uint count;
+    uint operation;
+    uint lhs_size;
+    uint rhs_size;
+    uint reduce_size;
+    uint output_size;
+    uint lhs_offset;
+    uint rhs_offset;
+    uint output_offset;
+    uint aux_size;
+    uint aux_offset;
+    uint matrix_m;
+    uint matrix_n;
+    uint matrix_k;
+    uint flags;
+    float alpha;
+    float beta;
+    uint dims;
+    uint shape[4];
+    uint in_strides[4];
+    uint out_strides[4];
+} pc;
+
+layout(set = 0, binding = 0) readonly buffer XBuf { uvec4 x[]; };
+layout(set = 0, binding = 1) readonly buffer WBuf { uvec4 w[]; };
+layout(set = 0, binding = 2) readonly buffer SBuf { uint16_t scales[]; };
+layout(set = 0, binding = 3) readonly buffer BBuf { uint16_t biases[]; };
+layout(set = 0, binding = 4) writeonly buffer OBuf { uint16_t out_buf[]; };
+
+float lo_bf16(uint p) { return uintBitsToFloat((p & 0xffffu) << 16u); }
+float hi_bf16(uint p) { return uintBitsToFloat(p & 0xffff0000u); }
+
+uint f32_to_bf16_bits(float f) {
+    uint u = floatBitsToUint(f);
+    if (f != f) return (u >> 16u) | 0x0040u;
+    uint lsb = (u >> 16u) & 1u;
+    uint bias = 0x7fffu + lsb;
+    return (u + bias) >> 16u;
+}
+
+shared float team_acc[256];
+
+void main() {
+    uint team = gl_GlobalInvocationID.x / 32u;
+    uint lane = gl_GlobalInvocationID.x % 32u;
+    uint n = pc.matrix_n;
+    float acc = 0.0;
+    if (team < pc.count) {
+    uint m = team / n;
+    uint col = team % n;
+    uint vectors = pc.matrix_k / 32u;
+    uint groups = pc.matrix_k / 64u;
+    uint x_row = pc.lhs_offset / 8u + m * (pc.matrix_k / 8u);
+    for (uint g = 0u; g < groups; ++g) {
+        float s = uintBitsToFloat((uint(scales[pc.aux_offset + col * groups + g]) & 0xffffu) << 16u);
+        float b = uintBitsToFloat((uint(biases[pc.aux_offset + col * groups + g]) & 0xffffu) << 16u);
+        // lane handles codes l*2 and l*2+1 within the group
+        uint v = lane / 16u;              // which of the group's two uvec4 weight vectors
+        uint comp = (lane % 16u) / 4u;    // which u32 word inside it
+        uint pair = lane % 4u;            // which nibble pair inside the word
+        uvec4 wv = w[pc.rhs_offset / 4u + col * vectors + g * 2u + v];
+        uint word = wv[comp];
+        uint q0 = (word >> (8u * pair)) & 0xfu;
+        uint q1 = (word >> (8u * pair + 4u)) & 0xfu;
+        float w0 = float(q0) * s + b;
+        float w1 = float(q1) * s + b;
+        uvec4 xv = x[x_row + g * 8u + lane / 4u];
+        uint p = xv[lane % 4u];
+        acc += lo_bf16(p) * w0;
+        acc += hi_bf16(p) * w1;
+    }
+    }
+    team_acc[gl_LocalInvocationID.x] = acc;
+    barrier();
+    if (team < pc.count && lane == 0u) {
+        uint lt = gl_LocalInvocationID.x / 32u;
+        float total = 0.0;
+        for (uint l = 0u; l < 32u; ++l) total += team_acc[lt * 32u + l];
+        out_buf[pc.output_offset + team] = uint16_t(f32_to_bf16_bits(total));
+    }
+}
