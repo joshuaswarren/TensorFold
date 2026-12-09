@@ -1,9 +1,4 @@
-/* Numerical parity for the clean-room Q4 shaders against an independent
- * f32 reference. Runs on whatever Vulkan device the loader picks (llvmpipe
- * is enough). SPIR-V paths are argv[1..].
- *
- *   qmm_q4_parity qmm_bf16.spv qmm_f32.spv qmm_q4_vec4.spv qmm_q4_tile.spv qmm_q4_tile_rows.spv
- */
+// Numerical parity for the clean-room Q4 shaders against an independent f32 reference.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,7 +46,7 @@ static uint16_t narrow(float x) {
     return (uint16_t)((u + 0x7fffu + lsb) >> 16);
 }
 
-/* Independent reference: out[m,n] = sum_k x[m,k] * (q[n,k] * scale[n,k/G] + bias). */
+// Independent reference: out[m,n] = sum_k x[m,k] * (q[n,k] * scale[n,k/G] + bias).
 static void reference(const uint16_t *x, const uint32_t *w, const uint16_t *sc,
                       const uint16_t *bs, uint16_t *out, float *out_f, int f32) {
     for (int m = 0; m < M; m++) {
@@ -238,10 +233,10 @@ int main(int argc, char **argv) {
     uint16_t *bs = calloc((size_t)N * (K / G), 2);
     uint16_t *want = calloc((size_t)M * N, 2);
     float *want_f = calloc((size_t)M * N, 4);
-    for (int i = 0; i < M * K; i++) x[i] = (uint16_t)(0x3c00 + (i * 17 % 200)); /* around 1.0 */
+    for (int i = 0; i < M * K; i++) x[i] = (uint16_t)(0x3c00 + (i * 17 % 200)); // around 1.0
     for (int i = 0; i < N * (K / 8); i++) w[i] = 0x12345678u ^ (uint32_t)(i * 0x9e3779b9u);
     for (int i = 0; i < N * (K / G); i++) { sc[i] = 0x3c00; bs[i] = (uint16_t)(0x3f00 + i); }
-    /* Gate 1: x[0]=+inf, first column's codes forced to 0, bias nonzero -> +inf, not NaN. */
+    // Gate 1: x[0]=+inf, first column's codes forced to 0, bias nonzero -> +inf, not NaN.
     x[0] = 0x7f80;
     w[0] = 0;
     reference(x, w, sc, bs, want, want_f, 0);

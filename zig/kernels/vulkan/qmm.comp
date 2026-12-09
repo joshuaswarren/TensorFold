@@ -15,33 +15,38 @@
 
 layout(local_size_x = 256) in;
 
-// ACT_F32: activations and output are float32; scales and biases stay bf16.
-#ifdef ACT_F32
-layout(set = 0, binding = 0, std430) readonly buffer InputX {
-  float values[];
-} input_x;
-#define ACT_READ(i) (input_x.values[i])
-layout(set = 0, binding = 4, std430) writeonly buffer Output {
-  float values[];
-} output_data;
+// The no-defines probe build keeps the original all-FP32 ABI. USE_BF16
+// narrows activations/output and quantization parameters; ACT_F32 keeps
+// activations/output float while the parameters stay bf16.
+#ifdef USE_BF16
+#define PARAM_TYPE uint16_t
+#define PARAM_READ(i) bf16_widen(i)
 #else
-layout(set = 0, binding = 0, std430) readonly buffer InputX {
-  uint16_t values[];
-} input_x;
+#define PARAM_TYPE float
+#define PARAM_READ(i) (i)
+#endif
+#if defined(ACT_F32) || !defined(USE_BF16)
+#define ACT_TYPE float
+#define ACT_READ(i) (input_x.values[i])
+#else
+#define ACT_TYPE uint16_t
 #define ACT_READ(i) bf16_widen(input_x.values[i])
-layout(set = 0, binding = 4, std430) writeonly buffer Output {
-  uint16_t values[];
-} output_data;
 #endif
 
+layout(set = 0, binding = 0, std430) readonly buffer InputX {
+  ACT_TYPE values[];
+} input_x;
+layout(set = 0, binding = 4, std430) writeonly buffer Output {
+  ACT_TYPE values[];
+} output_data;
 layout(set = 0, binding = 1, std430) readonly buffer InputW {
   uint values[];
 } input_w;
 layout(set = 0, binding = 2, std430) readonly buffer Scales {
-  uint16_t values[];
+  PARAM_TYPE values[];
 } scales;
 layout(set = 0, binding = 3, std430) readonly buffer Biases {
-  uint16_t values[];
+  PARAM_TYPE values[];
 } biases;
 
 layout(push_constant) uniform Params {
@@ -140,9 +145,8 @@ void main() {
           params.aux_offset + b * param_batch + scale_col;
       uint w_row0 = params.rhs_offset + b * w_batch_words;
       for (uint k = 0u; k < params.matrix_k; ++k) {
-        float scale = bf16_widen(
-            scales.values[param_top + k * param_step]);
-        float bias = bf16_widen(biases
+        float scale = PARAM_READ(scales.values[param_top + k * param_step]);
+        float bias = PARAM_READ(biases
             .values[params.aux_size + b * param_batch + scale_col +
                 k * param_step]);
         uint q;
@@ -176,8 +180,8 @@ void main() {
           column * groups_per_row;
       uint group = 0u;
       for (uint k = 0u; k < params.matrix_k; k += group_size) {
-        float scale = bf16_widen(scales.values[scale_row + group]);
-        float bias = bf16_widen(biases.values[bias_row + group]);
+        float scale = PARAM_READ(scales.values[scale_row + group]);
+        float bias = PARAM_READ(biases.values[bias_row + group]);
         ++group;
         for (uint pack = 0u; pack < packs_in_group; ++pack) {
           uint k_pack = k + pack * pack_elems;
@@ -213,7 +217,7 @@ void main() {
         }
       }
     }
-#ifdef ACT_F32
+#if defined(ACT_F32) || !defined(USE_BF16)
     output_data.values[params.output_offset + index] = acc;
 #else
     output_data.values[params.output_offset + index] = bf16_narrow(acc);
