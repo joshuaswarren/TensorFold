@@ -203,7 +203,7 @@ pub const Attention = struct {
         if (y.kind != .bf16 or queries.kind != .bf16) return error.Invalid;
         if (cache_keys.kind != .bf16 or cache_values.kind != .bf16) return error.Invalid;
         if (y.overlaps(queries) or y.overlaps(cache_keys) or y.overlaps(cache_values)) return error.Aliased;
-        try a.sdpa_decode.bind(&.{ queries.bind(), cache_keys.bind(), cache_values.bind(), y.bind() });
+        try a.sdpa_decode.bind(cmds, &.{ queries.bind(), cache_keys.bind(), cache_values.bind(), y.bind() });
         var p: params.Params = .{
             .matrix_m = @intCast(query_heads),
             .matrix_n = @intCast(kv_heads),
