@@ -177,7 +177,7 @@ pub const Ops = struct {
         const out_kind: tensor.Kind = if (to_bf16) .bf16 else .f32;
         if (src.kind != src_kind or out.kind != out_kind or src.elements != out.elements) return error.Invalid;
         const pipe = if (to_bf16) &o.cast_f32_bf16 else &o.cast_bf16_f32;
-        try pipe.bind(&.{ src.bind(), o.dummyBinding(), out.bind() });
+        try pipe.bind(cmds, &.{ src.bind(), o.dummyBinding(), out.bind() });
         var p: params.Params = .{ .count = try src.elemCount32() };
         try pipe.run(cmds, std.mem.asBytes(&p)[0..params.cast_push_bytes], dispatchGroups(p.count, pipe.local[0]), timeout_ns);
     }
@@ -204,7 +204,7 @@ pub const Ops = struct {
             .f32, .u32 => &o.copy_u32,
             .bf16, .u16 => &o.copy_u16,
         };
-        try pipe.bind(&.{ src.bind(), o.dummyBinding(), out.bind(), o.dummyBinding() });
+        try pipe.bind(cmds, &.{ src.bind(), o.dummyBinding(), out.bind(), o.dummyBinding() });
         const count = try src.elemCount32();
         var p: params.Params = .{
             .count = count,
@@ -225,7 +225,7 @@ pub const Ops = struct {
             .f32 => return error.Invalid,
         };
         const plan = try gatherPlan(out.elements, table.elements, ids.elements, rows);
-        try pipe.bind(&.{ table.bind(), ids.bind(), out.bind() });
+        try pipe.bind(cmds, &.{ table.bind(), ids.bind(), out.bind() });
         var p: params.Params = .{
             .count = plan.count,
             .operation = 1, // raw u32 indices
@@ -244,7 +244,7 @@ pub const Ops = struct {
     pub fn dequant(o: *Ops, cmds: *Commands, out: tensor.View, w: tensor.View, scales: tensor.View, biases: tensor.View, k: u64, group: u64, timeout_ns: u64) Error!void {
         if (out.kind != .bf16 or w.kind != .u32 or scales.kind != .bf16 or biases.kind != .bf16) return error.Invalid;
         const plan = try dequantPlan(out.elements, w.elements, scales.elements, biases.elements, k, group);
-        try o.dequant_bf16.bind(&.{ w.bind(), scales.bind(), biases.bind(), out.bind() });
+        try o.dequant_bf16.bind(cmds, &.{ w.bind(), scales.bind(), biases.bind(), out.bind() });
         var p: params.Params = .{
             .count = plan.count,
             .operation = 4, // 4-bit codes

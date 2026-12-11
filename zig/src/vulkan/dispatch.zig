@@ -23,6 +23,9 @@ pub const Layout = struct { bindings: u32, push_bytes: u32, writes: u32 };
 /// A device-local byte range for one binding.
 pub const Binding = struct { buffer: *const Buffer, offset: u64 = 0, len: u64 };
 
+/// The stream and epoch a descriptor set was last written for; stream 0 never leased it.
+const Lease = struct { stream: u64 = 0, epoch: u64 = 0 };
+
 pub const Pipeline = struct {
     dev: *const Device,
     layout: Layout,
@@ -36,6 +39,8 @@ pub const Pipeline = struct {
     sets: [batch_max]c.VkDescriptorSet = @splat(null),
     slot: usize = 0,
     bound: bool = false,
+    /// Per set, the stream and epoch that may still read it; rewritten once commands.isLeaseFree says so.
+    leases: [batch_max]Lease = @splat(.{}),
     /// The byte range of each binding of the current bind, for the hazard check of the next run.
     ranges: [max_bindings]hazard.Range = undefined,
 
@@ -137,9 +142,10 @@ pub const Pipeline = struct {
         api.vkDestroyDescriptorSetLayout(h, p.set_layout, null);
     }
 
-    /// Fills the next descriptor set with checked device-local bindings; earlier recorded dispatches keep their sets.
-    pub fn bind(p: *Pipeline, bindings: []const Binding) Error!void {
+    /// Fills the next set with checked bindings; a set is only rewritten after the epoch that referenced it.
+    pub fn bind(p: *Pipeline, cmds: *const commands.Commands, bindings: []const Binding) Error!void {
         if (bindings.len != p.layout.bindings) return error.BadBindings;
+        const next = try p.claim();
         var infos: [max_bindings]c.VkDescriptorBufferInfo = undefined;
         var writes: [max_bindings]c.VkWriteDescriptorSet = undefined;
         for (bindings, 0..) |b, i| {
@@ -148,7 +154,7 @@ pub const Pipeline = struct {
             infos[i] = try b.buffer.descriptor(b.offset, b.len);
             writes[i] = .{
                 .sType = c.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                .dstSet = p.sets[(p.slot + 1) % batch_max],
+                .dstSet = p.sets[next],
                 .dstBinding = @intCast(i),
                 .descriptorCount = 1,
                 .descriptorType = c.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -158,8 +164,21 @@ pub const Pipeline = struct {
         try disjoint(bindings, p.layout.writes);
         for (bindings, 0..) |b, i| p.ranges[i] = .{ .buffer = @intFromPtr(b.buffer.handle), .start = b.offset, .end = b.offset + b.len };
         p.dev.api.vkUpdateDescriptorSets(p.dev.handle, p.layout.bindings, &writes, 0, null);
-        p.slot = (p.slot + 1) % batch_max;
+        p.lease(next, cmds);
         p.bound = true;
+    }
+
+    /// The next set in the ring, refused while an unretired epoch may read it; a failed bind leases nothing.
+    fn claim(p: *const Pipeline) Error!usize {
+        const next = (p.slot + 1) % batch_max;
+        const l = p.leases[next];
+        if (!commands.isLeaseFree(l.stream, l.epoch)) return error.InFlight;
+        return next;
+    }
+
+    fn lease(p: *Pipeline, next: usize, cmds: *const commands.Commands) void {
+        p.leases[next] = .{ .stream = cmds.stream_id, .epoch = cmds.epoch };
+        p.slot = next;
     }
 
     /// Records one dispatch and a barrier after it, for callers that record into a command buffer themselves.
@@ -329,6 +348,33 @@ test "localSize reads the compute entry's size in each SPIR-V form and refuses m
     bad = entry_words;
     bad[1] = 0x00010700;
     try std.testing.expectError(error.BadSpirv, localSize(bytes(&bad)));
+}
+
+test "descriptor leases: past 1024 binds, one stream's fence never frees another stream's sets" {
+    var dev: @import("device.zig").Device = undefined;
+    var p: Pipeline = .{ .dev = &dev, .layout = .{ .bindings = 1, .push_bytes = 0, .writes = 0 }, .local = .{ 1, 1, 1 } };
+    var a: commands.Commands = .{ .dev = &dev, .pool = undefined, .cmd = undefined, .fence = undefined, .stream_id = try commands.claimStream() };
+    defer commands.releaseStream(a.stream_id);
+    var b: commands.Commands = .{ .dev = &dev, .pool = undefined, .cmd = undefined, .fence = undefined, .stream_id = try commands.claimStream() };
+    defer commands.releaseStream(b.stream_id);
+    // Five fenced batches of a full ring: 1280 binds, each set rewritten only after the fence that retired it.
+    for (0..5) |_| {
+        for (0..batch_max) |_| p.lease(try p.claim(), &a);
+        try std.testing.expectError(error.InFlight, p.claim()); // the next write would hit a set this batch reads
+        a.finishEpoch();
+    }
+    // a holds 10 sets and b the rest; b's fence must not retire a's (the #12 review: a shared counter did).
+    for (0..10) |_| p.lease(try p.claim(), &a);
+    for (0..batch_max - 10) |_| p.lease(try p.claim(), &b);
+    b.finishEpoch();
+    try std.testing.expectError(error.InFlight, p.claim()); // the ring wraps onto a's first unretired set
+    a.finishEpoch();
+    for (0..batch_max) |_| p.lease(try p.claim(), &a);
+    // A stream's open epoch reads unretired and its finished one free; a clean deinit frees every lease it held.
+    try std.testing.expect(!commands.isLeaseFree(a.stream_id, a.epoch));
+    try std.testing.expect(commands.isLeaseFree(a.stream_id, a.epoch - 1));
+    commands.releaseStream(a.stream_id);
+    try std.testing.expect(commands.isLeaseFree(a.stream_id, a.epoch));
 }
 
 test "device limits refuse bindings, push bytes, workgroups and group counts past them" {

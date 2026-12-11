@@ -33,6 +33,17 @@ pub fn chunkRows(l: Limits, k: u64, n: u64) Error!u64 {
     return (l.max_range / group_bytes) * step;
 }
 
+/// Odd bf16 row-groups or an odd bf16 m tear whole words unless every chunk is even: rows and n must be even.
+pub fn evenChunks(act_f32: bool, m: u64, row_groups: u64, rows: u64, n: u64) bool {
+    if (row_groups % 2 != 0 or (!act_f32 and m % 2 != 0)) return rows % 2 == 0 and n % 2 == 0;
+    return true;
+}
+
+/// The scatter's `out` may not byte-overlap any qmm input: cross-dispatch aliasing escapes bind's disjoint check.
+fn outDistinct(out: View, x: View, w: View, scales: View, biases: View) bool {
+    return !out.overlaps(x) and !out.overlaps(w) and !out.overlaps(scales) and !out.overlaps(biases);
+}
+
 const Geometry = struct { m: u64, n: u64 };
 
 /// How w, scales and biases are stored: one row a column, or tiles of 32 columns with the last tile padded.
@@ -121,7 +132,7 @@ pub fn projectTiled(o: *Ops, cmds: *Commands, out: View, x: View, w: View, scale
         .tile_rows => &o.qmm_q4_tile_rows,
         .tile => &o.qmm_q4_tile,
     };
-    try pipe.bind(&.{ x.bind(), w.bind(), scales.bind(), biases.bind(), out.bind() });
+    try pipe.bind(cmds, &.{ x.bind(), w.bind(), scales.bind(), biases.bind(), out.bind() });
     const p = try q4Push(g.m, g.n, k);
     const threads = if (image == .tile_rows) try ops_mod.cast32((g.m + tile_rows - 1) / tile_rows * ((g.n + 31) / 32 * 16)) else p.count;
     try pipe.run(cmds, std.mem.asBytes(&p), ops_mod.dispatchGroups(threads, pipe.local[0]), timeout_ns);
@@ -137,17 +148,21 @@ pub fn projectAs(o: *Ops, force: ?Qmm, cmds: *Commands, out: View, x: View, w: V
     const act_f32 = out.kind == .f32;
     if (rows == 0) {
         const pipe = try qmmPipeline(o, force, act_f32, x, w);
-        try pipe.bind(&.{ x.bind(), w.bind(), scales.bind(), biases.bind(), out.bind() });
+        try pipe.bind(cmds, &.{ x.bind(), w.bind(), scales.bind(), biases.bind(), out.bind() });
         const p = try q4Push(g.m, g.n, k);
         try pipe.run(cmds, std.mem.asBytes(&p), ops_mod.dispatchGroups(p.count, pipe.local[0]), timeout_ns);
         return;
     }
+    const row_words = k / 8;
+    const row_groups = k / 64;
+    // Odd row-groups or an odd bf16 m tear words unless every chunk is even, so rows and n must both be even.
+    if (!evenChunks(act_f32, g.m, row_groups, rows, g.n)) return error.Invalid;
+    // The scatter-only `out` cannot alias a qmm input: byte overlap escapes bind's disjoint check.
+    if (!outDistinct(out, x, w, scales, biases)) return error.Aliased;
     const block = try scratch.alloc(out.kind, g.m * rows);
     if (block.byteLen() > lim.max_range) return error.TooLarge;
     // bf16 scatters ride raw u16 columns, f32 scatters raw u32 words; both keep every RNE byte.
     const scatter = if (act_f32) &o.copy_u32 else &o.copy_u16;
-    const row_words = k / 8;
-    const row_groups = k / 64;
     var first: u64 = 0;
     while (first < g.n) {
         const chunk = @min(rows, g.n - first);
@@ -157,11 +172,11 @@ pub fn projectAs(o: *Ops, force: ?Qmm, cmds: *Commands, out: View, x: View, w: V
         const b_chunk = try biases.slice(first * row_groups, chunk * row_groups);
         const block_chunk = try block.slice(0, g.m * chunk);
         const pipe = try qmmPipeline(o, force, act_f32, x, w_chunk);
-        try pipe.bind(&.{ x.bind(), w_chunk.bind(), s_chunk.bind(), b_chunk.bind(), block_chunk.bind() });
+        try pipe.bind(cmds, &.{ x.bind(), w_chunk.bind(), s_chunk.bind(), b_chunk.bind(), block_chunk.bind() });
         const p = try q4Push(g.m, chunk, k);
         try pipe.run(cmds, std.mem.asBytes(&p), ops_mod.dispatchGroups(p.count, pipe.local[0]), timeout_ns);
         // Scatter the packed block into the full row-major output.
-        try scatter.bind(&.{ block_chunk.bind(), o.dummyBinding(), out.bind(), o.dummyBinding() });
+        try scatter.bind(cmds, &.{ block_chunk.bind(), o.dummyBinding(), out.bind(), o.dummyBinding() });
         var cp: params.Params = .{
             .count = try ops_mod.cast32(g.m * chunk),
             .dims = 2,
@@ -226,6 +241,38 @@ test "chunkRows returns zero when one binding fits and aligned groups when it do
     try testing.expectEqual(@as(u64, 2048), rows);
     try testing.expectEqual(@as(u64, 0), rows % 128);
     try testing.expect(rows * 32 <= small.max_range);
+}
+
+test "evenChunks keeps every bf16 chunk slice whole: an odd row-group or bf16 m needs even rows and n" {
+    try testing.expect(evenChunks(false, 4, 2, 3, 7)); // even m and groups take any chunking
+    try testing.expect(!evenChunks(false, 4, 1, 3, 8)); // odd groups: odd rows make odd chunk starts
+    try testing.expect(!evenChunks(false, 4, 1, 2, 7)); // odd groups: odd n leaves an odd tail chunk
+    try testing.expect(evenChunks(false, 4, 1, 2, 8)); // odd groups admit even rows and n
+    try testing.expect(!evenChunks(false, 3, 2, 2, 7)); // odd bf16 m: odd n leaves an odd block chunk
+    try testing.expect(evenChunks(false, 3, 2, 2, 8)); // odd bf16 m admits even chunking
+    try testing.expect(evenChunks(true, 3, 2, 3, 7)); // f32 block takes an odd m
+    try testing.expect(!evenChunks(true, 4, 1, 4, 5)); // f32 block: bf16 scales still refuse an odd tail
+    try testing.expect(evenChunks(false, 1, 1, 2, 4)); // the worst case still admits even geometry
+}
+
+test "the chunked scatter refuses an out that byte-overlaps any qmm input" {
+    const dev: @import("device.zig").Device = undefined;
+    const buf = @import("memory.zig").Buffer{ .dev = &dev, .handle = null, .memory = null, .len = 1 << 20, .kind = .device, .mapped = null, .coherent = false };
+    const out = try View.init(&buf, .bf16, 0, 3 * 100);
+    const x = try View.init(&buf, .bf16, 1024, 3 * 128);
+    const w = try View.init(&buf, .u32, 2048, 100 * 16);
+    const scales = try View.init(&buf, .bf16, 16384, 100 * 2);
+    const biases = try View.init(&buf, .bf16, 20480, 100 * 2);
+    try testing.expect(outDistinct(out, x, w, scales, biases));
+    const out_on_x = try View.init(&buf, .bf16, 1024, 3 * 100);
+    try testing.expect(!outDistinct(out_on_x, x, w, scales, biases));
+    const out_on_w = try View.init(&buf, .bf16, 2052, 8);
+    try testing.expect(!outDistinct(out_on_w, x, w, scales, biases));
+    const out_on_s = try View.init(&buf, .bf16, 16388, 4);
+    try testing.expect(!outDistinct(out_on_s, x, w, scales, biases));
+    // Touching but disjoint windows stay legal.
+    const out_flush = try View.init(&buf, .bf16, 32768, 4);
+    try testing.expect(outDistinct(out_flush, x, w, scales, biases));
 }
 
 test "chunkRows refuses an aligned group larger than the range" {

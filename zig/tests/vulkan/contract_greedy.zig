@@ -275,7 +275,7 @@ pub const Greedy = struct {
             .control => {
                 const pipe = &self.pipe.?;
                 const maxima = &self.maxima.?;
-                try pipe.bind(&.{
+                try pipe.bind(self.cmds, &.{
                     .{ .buffer = &self.shell, .offset = guard, .len = rows * n * 2 },
                     .{ .buffer = maxima, .len = rows * 4 },
                 });

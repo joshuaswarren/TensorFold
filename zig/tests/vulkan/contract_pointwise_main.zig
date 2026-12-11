@@ -369,7 +369,7 @@ fn preserveGate(a: std.mem.Allocator, clock: Elapsed, dev: *const vk.Device, cmd
     defer if (first) |x| a.free(x);
     for (0..repeats) |rep| {
         try vk.orExit(vk.upload(cmds, out.buf, 0, staging, std.mem.sliceAsBytes(f.out), timeout));
-        try vk.orExit(p.bind(&.{ (try in_a.view()).bind(), (try in_b.view()).bind(), (try out.view()).bind() }));
+        try vk.orExit(p.bind(cmds, &.{ (try in_a.view()).bind(), (try in_b.view()).bind(), (try out.view()).bind() }));
         const push: vk.params.Params = .{ .count = try cast32(case.elems), .operation = 0, .lhs_size = try cast32(case.elems), .rhs_size = try cast32(case.elems) };
         try vk.orExit(p.run(cmds, std.mem.asBytes(&push)[0..vk.params.cast_push_bytes], try groups(case.elems, p.local[0], dev.properties.limits.maxComputeWorkGroupCount[0]), timeout));
         try fetch(cmds, staging, out.buf, std.mem.sliceAsBytes(bits), timeout);
@@ -448,7 +448,7 @@ fn outputGate(a: std.mem.Allocator, clock: Elapsed, dev: *const vk.Device, cmds:
     var r: fx.Report = .{};
     for (0..repeats) |rep| {
         try vk.orExit(vk.upload(cmds, out.buf, 0, staging, std.mem.sliceAsBytes(f.out), timeout));
-        try vk.orExit(gate.bind(&.{ (try ctx.view()).bind(), (try qraw.view()).bind(), (try out.view()).bind() }));
+        try vk.orExit(gate.bind(cmds, &.{ (try ctx.view()).bind(), (try qraw.view()).bind(), (try out.view()).bind() }));
         const plan = try vk.attention.gatePlan(elems, elems, case.rows * fx.gate_qraw_row_elems, case.rows);
         const push: GateParams = .{ .words = plan.words };
         try vk.orExit(gate.run(cmds, std.mem.asBytes(&push), try groups(plan.words, gate.local[0], dev.properties.limits.maxComputeWorkGroupCount[0]), timeout));
@@ -499,7 +499,7 @@ fn gatedNormGate(a: std.mem.Allocator, clock: Elapsed, dev: *const vk.Device, cm
     var r: fx.Report = .{};
     for (0..repeats) |rep| {
         try vk.orExit(vk.upload(cmds, out.buf, 0, staging, std.mem.sliceAsBytes(f.out), timeout));
-        try vk.orExit(g.bind(&.{ (try x.view()).bind(), (try weight.view()).bind(), (try z.view()).bind(), (try out.view()).bind() }));
+        try vk.orExit(g.bind(cmds, &.{ (try x.view()).bind(), (try weight.view()).bind(), (try z.view()).bind(), (try out.view()).bind() }));
         // The wrapper plan uses token rows and 16 heads per token; weights contain one 128-value head row.
         const plan = try vk.gdn.gatedNormPlan(elems, elems, elems, fx.gated_head_dim, case.tokens, fx.gated_eps);
         var push: vk.params.Params = .{

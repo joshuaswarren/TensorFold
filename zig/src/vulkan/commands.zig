@@ -10,6 +10,37 @@ const Hazards = @import("hazard.zig").Hazards;
 const Error = runtime.Error;
 const check = runtime.check;
 
+/// Streams that can hold descriptor-set leases at once; a slot is reused only after its stream's clean deinit.
+const max_streams = 64;
+const StreamSlot = struct { id: std.atomic.Value(u64) = .init(0), completed: std.atomic.Value(u64) = .init(0) };
+var stream_gen: std.atomic.Value(u64) = .init(1);
+var stream_slots: [max_streams]StreamSlot = @splat(.{});
+
+/// A registry id: the slot index in the low byte and a generation above it, so a reused slot never matches an old id.
+pub fn claimStream() Error!u64 {
+    for (&stream_slots, 0..) |*slot, idx| {
+        const id = (stream_gen.fetchAdd(1, .monotonic) << 8) | @as(u64, @intCast(idx));
+        if (slot.id.cmpxchgStrong(0, id, .acq_rel, .monotonic) == null) {
+            slot.completed.store(0, .release);
+            return id;
+        }
+    }
+    return error.OutOfMemory;
+}
+
+/// True once `stream_id` completed `epoch` (fence signalled or discard), or the stream deinitialized cleanly.
+pub fn isLeaseFree(stream_id: u64, epoch: u64) bool {
+    if (stream_id == 0) return true;
+    const slot = &stream_slots[@intCast(stream_id & 0xff)];
+    if (slot.id.load(.acquire) != stream_id) return true;
+    return slot.completed.load(.acquire) >= epoch;
+}
+
+/// Frees a registry slot, so every lease under `stream_id` reads free; only a cleanly finished stream calls it.
+pub fn releaseStream(stream_id: u64) void {
+    if (stream_id != 0) stream_slots[@intCast(stream_id & 0xff)].id.store(0, .release);
+}
+
 pub const Commands = struct {
     dev: *const Device,
     pool: c.VkCommandPool,
@@ -25,6 +56,9 @@ pub const Commands = struct {
     submitted_before: bool = false,
     /// Set by a state-corrupting failure (signaled fence, invalid buffer, failed submit or wait): begin, submit refuse.
     poison: ?Error = null,
+    /// The registry id descriptor-set leases name, and the open epoch that a fence or discard ends.
+    stream_id: u64 = 0,
+    epoch: u64 = 1,
 
     pub fn init(dev: *const Device) Error!Commands {
         const api = &dev.api;
@@ -47,14 +81,22 @@ pub const Commands = struct {
         const fence_info: c.VkFenceCreateInfo = .{ .sType = c.VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
         var fence: c.VkFence = null;
         try check(api.vkCreateFence(dev.handle, &fence_info, null, &fence));
-        return .{ .dev = dev, .pool = pool, .cmd = cmd, .fence = fence };
+        errdefer api.vkDestroyFence(dev.handle, fence, null);
+        return .{ .dev = dev, .pool = pool, .cmd = cmd, .fence = fence, .stream_id = try claimStream() };
     }
 
     /// Frees the pool, its command buffer and the fence after the last submit; dispatches never submitted are dropped.
     pub fn deinit(self: *Commands) void {
+        if (self.poison == null) releaseStream(self.stream_id); // a poisoned stream's sets stay leased
         self.dev.api.vkDestroyFence(self.dev.handle, self.fence, null);
         self.dev.api.vkDestroyCommandPool(self.dev.handle, self.pool, null);
         self.* = undefined;
+    }
+
+    /// Ends the open epoch (a signalled fence or a discard): the sets its dispatches leased may be rewritten.
+    pub fn finishEpoch(self: *Commands) void {
+        if (self.stream_id != 0) stream_slots[@intCast(self.stream_id & 0xff)].completed.store(self.epoch, .release);
+        self.epoch += 1;
     }
 
     /// Drops unsubmitted records unrun. Call before freeing any buffer an open command buffer may reference.
@@ -64,6 +106,7 @@ pub const Commands = struct {
         self.recording = false;
         self.pending = 0;
         self.hazards.clear();
+        if (self.poison == null) self.finishEpoch(); // the dropped records reference nothing: their leased sets are free
     }
 
     /// The open command buffer; begun (and reset) only when nothing recorded earlier still waits for a submission.
@@ -134,6 +177,7 @@ pub const Commands = struct {
             if (!builtin.is_test) std.log.err("vulkan: vkResetFences returned {d} after a signaled wait; the command stream is poisoned", .{reset_done});
             return error.FencePoisoned;
         }
+        self.finishEpoch(); // the fence retired every set this batch's dispatches referenced
     }
 };
 
