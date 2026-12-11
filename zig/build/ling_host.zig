@@ -25,6 +25,20 @@ pub fn tests(b: *std.Build, target: std.Build.ResolvedTarget, test_step: *std.Bu
         .optimize = .ReleaseSafe,
         .imports = &.{.{ .name = "core", .module = release_weights }},
     });
+    const bench_weights = b.createModule(.{ .root_source_file = b.path("zig/src/core/cpu_weights.zig"), .target = target, .optimize = .ReleaseFast });
+    const bench = b.addExecutable(.{ .name = "ling-rows-bench", .root_module = b.createModule(.{
+        .root_source_file = b.path("zig/tests/ling_rows_bench.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .imports = &.{.{ .name = "ling_cpu", .module = b.createModule(.{
+            .root_source_file = b.path("zig/src/families/ling/cpu.zig"),
+            .target = target,
+            .optimize = .ReleaseFast,
+            .imports = &.{.{ .name = "core", .module = bench_weights }},
+        }) }},
+    }) });
+    b.step("tf-ling-rows-bench", "Time the dense row projection, one arm per process (TF_LING_SME2 selects)")
+        .dependOn(&b.addInstallArtifact(bench, .{}).step);
     const decode = b.addExecutable(.{ .name = "ling-cpu-decode", .root_module = b.createModule(.{
         .root_source_file = b.path("zig/tests/ling_cpu_decode.zig"),
         .target = target,
