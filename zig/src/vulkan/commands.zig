@@ -36,7 +36,7 @@ pub fn isLeaseFree(stream_id: u64, epoch: u64) bool {
     return slot.completed.load(.acquire) >= epoch;
 }
 
-/// Frees a registry slot: every lease under `stream_id` reads free from now on. Only a cleanly finished stream may call it.
+/// Frees a registry slot, so every lease under `stream_id` reads free; only a cleanly finished stream calls it.
 pub fn releaseStream(stream_id: u64) void {
     if (stream_id != 0) stream_slots[@intCast(stream_id & 0xff)].id.store(0, .release);
 }
@@ -56,7 +56,7 @@ pub const Commands = struct {
     submitted_before: bool = false,
     /// Set by a state-corrupting failure (signaled fence, invalid buffer, failed submit or wait): begin, submit refuse.
     poison: ?Error = null,
-    /// The registry id pipelines lease descriptor sets under, and the open epoch: a lease on it ends at its fence or discard.
+    /// The registry id descriptor-set leases name, and the open epoch that a fence or discard ends.
     stream_id: u64 = 0,
     epoch: u64 = 1,
 
@@ -86,9 +86,8 @@ pub const Commands = struct {
     }
 
     /// Frees the pool, its command buffer and the fence after the last submit; dispatches never submitted are dropped.
-    /// A poisoned stream keeps its registry slot, so the sets it leased are never rewritten while the GPU may read them.
     pub fn deinit(self: *Commands) void {
-        if (self.poison == null) releaseStream(self.stream_id);
+        if (self.poison == null) releaseStream(self.stream_id); // a poisoned stream's sets stay leased
         self.dev.api.vkDestroyFence(self.dev.handle, self.fence, null);
         self.dev.api.vkDestroyCommandPool(self.dev.handle, self.pool, null);
         self.* = undefined;

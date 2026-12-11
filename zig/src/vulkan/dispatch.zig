@@ -39,7 +39,7 @@ pub const Pipeline = struct {
     sets: [batch_max]c.VkDescriptorSet = @splat(null),
     slot: usize = 0,
     bound: bool = false,
-    /// Per set, the stream and epoch whose dispatch may still read it; rewritten only once commands.isLeaseFree says so.
+    /// Per set, the stream and epoch that may still read it; rewritten once commands.isLeaseFree says so.
     leases: [batch_max]Lease = @splat(.{}),
     /// The byte range of each binding of the current bind, for the hazard check of the next run.
     ranges: [max_bindings]hazard.Range = undefined,
@@ -168,7 +168,7 @@ pub const Pipeline = struct {
         p.bound = true;
     }
 
-    /// The next set in the ring, refused while a stream's unretired epoch may still read it; a failed bind leases nothing.
+    /// The next set in the ring, refused while an unretired epoch may read it; a failed bind leases nothing.
     fn claim(p: *const Pipeline) Error!usize {
         const next = (p.slot + 1) % batch_max;
         const l = p.leases[next];
