@@ -486,13 +486,18 @@ pub fn Gpu(comptime M: type) type {
         pub fn delta(g: *Self, w: Model.Linear, state: anytype, layer: usize, x: Tensor, y: Tensor, _: Tensor) !void {
             const l = state.layout.layers[layer];
             const last_only = g.last_state_only and x.rows > 1;
-            const p: @import("cuda_gdn.zig").Params = .{ .rows = x.rows, .keys = g.c.key_heads, .values = g.c.value_heads, .eps = g.c.eps, .gate = if (g.c.gate == .silu) .silu else .sigmoid, .row_stride = if (last_only) 0 else state.layout.state_bytes, .weight_flags = @import("cuda_gdn.zig").weightFlags(w.conv_bf16, w.norm.mid_bf16) };
-            try g.gdn.?.encodeLastOnly(try g.encoder(), p, .{
-                try view(Gdn.View, x),                               stateView(Gdn.View, try state.current(l.conv)), stateView(Gdn.View, try state.current(l.recurrent)),
-                raw(Gdn.View, w.conv),                               raw(Gdn.View, w.alog),                          raw(Gdn.View, w.dt),
-                raw(Gdn.View, w.norm.buffer),                        try view(Gdn.View, y),                          stateView(Gdn.View, try state.rowSpan(l.conv)),
-                stateView(Gdn.View, try state.rowSpan(l.recurrent)),
-            }, last_only);
+            // Chained GDN kernels stage at most 16 rows; slices chain through each slice's last kept frame.
+            var off: usize = 0;
+            while (off < x.rows) {
+                const n = if (last_only) x.rows else @min(16, x.rows - off);
+                const p: @import("cuda_gdn.zig").Params = .{ .rows = n, .keys = g.c.key_heads, .values = g.c.value_heads, .eps = g.c.eps, .gate = if (g.c.gate == .silu) .silu else .sigmoid, .row_stride = if (last_only) 0 else state.layout.state_bytes, .weight_flags = @import("cuda_gdn.zig").weightFlags(w.conv_bf16, w.norm.mid_bf16) };
+                try g.gdn.?.encodeLastOnly(try g.encoder(), p, .{
+                    try view(Gdn.View, try x.subRows(off, n)),            stateView(Gdn.View, if (off == 0) try state.current(l.conv) else try state.row(off - 1, l.conv)), stateView(Gdn.View, if (off == 0) try state.current(l.recurrent) else try state.row(off - 1, l.recurrent)),
+                    raw(Gdn.View, w.conv),                               raw(Gdn.View, w.alog),                                 raw(Gdn.View, w.dt),                        raw(Gdn.View, w.norm.buffer),
+                    try view(Gdn.View, try y.subRows(off, n)),           stateView(Gdn.View, try state.rowSpanSlice(off, n, l.conv)),                              stateView(Gdn.View, try state.rowSpanSlice(off, n, l.recurrent)),
+                }, last_only);
+                off += n;
+            }
             if (g.trace != null) for (0..x.rows) |r| {
                 const conv = try state.row(r, l.conv);
                 const recurrent = try state.row(r, l.recurrent);

@@ -35,6 +35,8 @@ pub const Options = struct {
     capacity: usize,
     window: usize = serving_window,
     prefill_window: usize = 0,
+    /// Per-row snapshot frames for calls that cannot run last-state-only; 0 follows `window`.
+    frame_rows: usize = 0,
     streams: usize = 1,
     budget: u64,
     config_digest: ?[32]u8 = null,
@@ -85,7 +87,7 @@ pub const Plan = struct {
         const logit_rows = try verifyRows(o);
         const scratch = try std.math.add(usize, extra_scratch, try scratchBytes(c, g, backend, .{ .rows = rows, .call_rows = call_rows, .logit_rows = logit_rows, .streams = o.streams, .capacity = o.capacity }));
         const layout = layout_opt orelse try @import("state_layout.zig").Layout.of(c, o.capacity);
-        const state = try layout.deviceBytes(o.window);
+        const state = try layout.deviceBytes(@max(o.window, o.frame_rows));
         const logits = try std.math.mul(usize, c.vocab, 2);
         const slots = try std.math.mul(u64, o.streams, try std.math.add(usize, state, logits));
         const indexed = for (c.kinds[0..c.layers]) |kind| {

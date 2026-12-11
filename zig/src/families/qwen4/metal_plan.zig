@@ -36,6 +36,8 @@ pub const Options = struct {
     lanes_fixed: bool = false,
     prompt_cache_gib: ?f64 = null,
     metal4: bool = false,
+    /// Metal 4 tensor units (M5 and later): last-state-only calls keep one frame, so they need no per-row snapshots.
+    tensor_units: bool = false,
 };
 pub const Fit = struct { plan: admission.Plan, context: usize, streams: usize, cache: u64, draw: u64 };
 
@@ -85,7 +87,9 @@ pub fn fit(c: *const cfg.Config, i: Inventory, o: Options, available: u64, p: *c
             continue;
         }
         const all_pw = [_]usize{ 8192, 4096, 2048, 1024, 512, 256, 16 };
-        const wide_prefill = o.metal4 and i.exl3 and !i.tfp6;
+        // TFP6 expert kernels cap one call at 128 rows; without tensor units the run needs a snapshot frame a row.
+        const tfp6_pw = [_]usize{ 128, 64, 32, 16 };
+        const wide_prefill = o.metal4 and o.tensor_units and i.exl3 and !i.tfp6;
         const pw_start: usize = if (!wide_prefill)
             6
         else if (available >= @as(u64, 64) << 30)
@@ -96,8 +100,9 @@ pub fn fit(c: *const cfg.Config, i: Inventory, o: Options, available: u64, p: *c
             2
         else
             6;
-        for (all_pw[pw_start..]) |pw| {
-            const o_pw: admission.Options = .{ .capacity = capacity, .window = 16, .prefill_window = pw, .streams = streams, .budget = available - cache - draw, .embedding = i.embedding };
+        const prefill_candidates: []const usize = if (wide_prefill) all_pw[pw_start..] else if (i.tfp6) &tfp6_pw else all_pw[6..];
+        for (prefill_candidates) |pw| {
+            const o_pw: admission.Options = .{ .capacity = capacity, .window = 16, .prefill_window = pw, .frame_rows = if (pw > 16 and !o.tensor_units) @min(pw, capacity) else 0, .streams = streams, .budget = available - cache - draw, .embedding = i.embedding };
             const plan = admission.Plan.make(c, .metal, try i.at(c, try admission.maxBatchRows(o_pw)), o_pw, p) catch |err| {
                 if (err == error.Qwen4PathDoesNotFit) continue;
                 return err;

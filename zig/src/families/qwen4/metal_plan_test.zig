@@ -147,7 +147,7 @@ test "plan: Compact-sized 24 GiB refusal names the largest fitting cache and con
     try t.expectEqualStrings("", try plan.hint(&buf, &c, impossible, refused, available));
 }
 
-test "plan: wide prefill_window requires Metal 4 EXL3 and never fires for TFP6 or non-EXL3" {
+test "plan: wide prefill_window requires Metal 4 tensor units for EXL3 and caps TFP6 at 128 rows" {
     var p: cfg.Problem = .{};
     var c = try cfg.parse(t.allocator, @import("device_fixture.zig").config, &p);
     defer c.deinit();
@@ -174,16 +174,24 @@ test "plan: wide prefill_window requires Metal 4 EXL3 and never fires for TFP6 o
     const base: plan.Options = .{ .context = 32768, .lanes = 1, .lanes_fixed = true, .prompt_cache_gib = 0 };
     var m4 = base;
     m4.metal4 = true;
-    // TFP6 must stay at prefill_window = 16 (<= 128) even with Metal 4 and >= 64 GiB available.
+    m4.tensor_units = true;
+    // TFP6 selects a 128-row prefill_window (the expert kernels' call cap) whether or not Metal 4 is present.
     const tfp6_fit = try plan.fit(&c, .{ .weights = 20 << 30, .tfp6 = true }, m4, available, &p);
-    try t.expectEqual(@as(usize, 16), tfp6_fit.plan.rows);
-    // Non-EXL3 formats (BF16 MoE / EXLR8 / dense) stay at prefill_window = 16 even with Metal 4.
+    try t.expectEqual(@as(usize, 128), tfp6_fit.plan.rows);
+    const tfp6_m3_fit = try plan.fit(&c, .{ .weights = 20 << 30, .tfp6 = true }, base, available, &p);
+    try t.expectEqual(@as(usize, 128), tfp6_m3_fit.plan.rows);
+    // Non-EXL3 non-TFP6 formats (BF16 MoE / EXLR8 / dense) stay at prefill_window = 16 even with Metal 4.
     const non_exl3_fit = try plan.fit(&c, .{ .weights = 20 << 30 }, m4, available, &p);
     try t.expectEqual(@as(usize, 16), non_exl3_fit.plan.rows);
     // EXL3 with Metal 4 off stays at prefill_window = 16.
     const exl3_m3_fit = try plan.fit(&c, .{ .weights = 20 << 30, .exl3 = true }, base, available, &p);
     try t.expectEqual(@as(usize, 16), exl3_m3_fit.plan.rows);
-    // EXL3 with Metal 4 on selects wide prefill_window when memory permits.
+    // EXL3 on the Metal 4 API without tensor units also stays at 16: last-state-only runs need the M5 hardware.
+    var m4_no_units = base;
+    m4_no_units.metal4 = true;
+    const exl3_m4_no_units_fit = try plan.fit(&c, .{ .weights = 20 << 30, .exl3 = true }, m4_no_units, available, &p);
+    try t.expectEqual(@as(usize, 16), exl3_m4_no_units_fit.plan.rows);
+    // EXL3 with Metal 4 and tensor units selects wide prefill_window when memory permits.
     const exl3_m4_fit = try plan.fit(&c, .{ .weights = 20 << 30, .exl3 = true }, m4, available, &p);
     try t.expectEqual(@as(usize, 8192), exl3_m4_fit.plan.rows);
 }

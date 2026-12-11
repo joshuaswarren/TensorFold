@@ -244,7 +244,7 @@ pub fn Engine(comptime G: type) type {
             e.slots = try a.alloc(Slot, e.o.streams);
             e.stage = .slots;
             for (e.slots) |*slot| {
-                var state = try State.openWithLayout(a, b, &e.c, slot_layout, e.o.window, e.plan.state);
+                var state = try State.openWithLayout(a, b, &e.c, slot_layout, @max(e.o.window, e.o.frame_rows), e.plan.state);
                 const last = b.allocate(e.plan.last_logits) catch |err| {
                     state.deinitDrained();
                     return err;

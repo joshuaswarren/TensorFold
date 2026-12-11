@@ -11,10 +11,11 @@ pub fn Batch(comptime S: type) type {
         }
         pub fn count(b: *const Self) !usize {
             if (b.items.len == 0) return error.Qwen4EmptyBatch;
-            const max_seg: usize = if (b.last_only and b.items.len == 1) 8192 else 16;
             const max_tot: usize = if (b.last_only and b.items.len == 1) 8192 else 128;
             var total: usize = 0;
             for (b.items, 0..) |item, i| {
+                // A non-last-only segment is bounded by the stream's kept frames, which admission may widen past 16.
+                const max_seg: usize = if (b.last_only and b.items.len == 1) 8192 else if (@hasField(S, "window")) item.state.window else 16;
                 if (item.tokens.len == 0 or item.tokens.len > max_seg) return error.Qwen4BatchWindow;
                 for (b.items[0..i]) |prior| if (prior.state == item.state) return error.Qwen4DuplicateStream;
                 total = try std.math.add(usize, total, item.tokens.len);

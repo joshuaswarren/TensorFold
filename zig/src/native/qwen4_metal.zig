@@ -86,6 +86,10 @@ const P = struct {
     pub fn isMetal4(p: *const Self) bool {
         return p.storage.queue.isMetal4();
     }
+    /// Metal 4 tensor units (applegpu_g17, the M5, and later) — the hardware last-state-only runs need.
+    pub fn tensorUnits(p: *const Self) bool {
+        return p.storage.device.tensorUnits();
+    }
     pub fn close(p: *Self) !void {
         try p.commands.deinit();
         p.storage.queue.deinit();

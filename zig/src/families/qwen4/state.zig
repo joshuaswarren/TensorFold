@@ -93,8 +93,13 @@ pub fn State(comptime B: type) type {
         }
         /// One layer's outputs occupy the same range in each complete kept frame, separated by the frame stride.
         pub fn rowSpan(s: *const Self, range: layout_.Range) !View {
-            var out = try s.row(0, range);
-            out.len = if (s.last_only_run) range.bytes else try std.math.add(usize, try std.math.mul(usize, s.rows - 1, s.layout.state_bytes), range.bytes);
+            return s.rowSpanSlice(0, s.rows, range);
+        }
+        /// The kept frames for rows `first..first+rows` of the running call: `rowSpan` on a sub-range.
+        pub fn rowSpanSlice(s: *const Self, first: usize, rows: usize, range: layout_.Range) !View {
+            if (rows == 0) return error.Qwen4StateRow;
+            var out = try s.row(first, range);
+            out.len = if (s.last_only_run) range.bytes else try std.math.add(usize, try std.math.mul(usize, rows - 1, s.layout.state_bytes), range.bytes);
             if (out.offset > s.bytes or out.len > s.bytes - out.offset) return error.Qwen4StateRange;
             return out;
         }
