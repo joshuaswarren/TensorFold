@@ -219,22 +219,26 @@ pub const Pool = struct {
         if (in_place) prepared.b.next_state = prepared.b.state;
         // one row a slot kept in place: its prepare writes the next conv window, so no commit or publication follows
         const step = step_rounds and in_place and !prompt and oneRowSegments(plan.host);
+        // TF_Q27_GDN_STEP builds the fused kernel: one-row prepare and scan in a single dispatch.
+        const fused = step and pool.kernels.pipelines.step != null and prepared.p.dk == 128 and prepared.p.dv == 128;
         if (!plan.skip_upload) try plan.metadata.upload(plan.host);
         var pre = profile.begin(pool.profiler, input_encoder, .gdn_prepare);
         errdefer pre.cancel();
-        if (step) prepared.prepareStep(pre.encoder, pool.kernels.pre_step) else prepared.prepare(pre.encoder);
+        if (fused) prepared.forwardStep(pre.encoder, pool.kernels.pipelines.step.?) else if (step) prepared.prepareStep(pre.encoder, pool.kernels.pre_step) else prepared.prepare(pre.encoder);
         try pre.end();
-        var scan = profile.begin(pool.profiler, input_encoder, .gdn_scan);
-        errdefer scan.cancel();
-        const wide = prompt and pool.budget.shape.c.dk == 128 and pool.budget.shape.c.dv % 4 == 0;
-        if (pool.marks) |m| {
-            if (!wide) return error.BadPromptMarks;
-            try m.scan(layer, prepared, scan.encoder, pool.kernels.chain_wide_marks);
-        } else prepared.scanChain(scan.encoder, if (wide) pool.kernels.chain_wide else pool.kernels.chain, wide);
-        try scan.end();
+        if (!fused) {
+            var scan = profile.begin(pool.profiler, input_encoder, .gdn_scan);
+            errdefer scan.cancel();
+            const wide = prompt and pool.budget.shape.c.dk == 128 and pool.budget.shape.c.dv % 4 == 0;
+            if (pool.marks) |m| {
+                if (!wide) return error.BadPromptMarks;
+                try m.scan(layer, prepared, scan.encoder, pool.kernels.chain_wide_marks);
+            } else prepared.scanChain(scan.encoder, if (wide) pool.kernels.chain_wide else pool.kernels.chain, wide);
+            try scan.end();
+        }
         var gate = profile.begin(pool.profiler, input_encoder, .gdn_gate);
         errdefer gate.cancel();
-        prepared.gate(gate.encoder);
+        if (fused) prepared.gateStep(gate.encoder, pool.kernels.pipelines.post_step.?) else prepared.gate(gate.encoder);
         try gate.end();
         if (step) return;
         var publication = profile.begin(pool.profiler, input_encoder, .state_publish);

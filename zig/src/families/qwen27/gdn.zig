@@ -157,6 +157,39 @@ pub const Round = struct {
         e.barrier();
     }
 
+    /// Fused prepare + chain scan for an in-place one-row step (tf_delta_gdn_step): every thread
+    /// convs the channels its delta update reads, so q/k/v/decay/mixing never leave the kernel.
+    /// The conv window shifts in gateStep; requires dk = dv = 128.
+    pub fn forwardStep(r: Round, e: metal.ComputeEncoder, step: metal.Pipeline) void {
+        e.setPipeline(step);
+        bind(e, .{ r.b.qkv, r.b.a, r.b.b, r.b.history, r.b.conv_weight, r.b.a_log, r.b.dt, r.b.windows, r.b.row_slots }, 0);
+        r.b.state.bind(e, 9);
+        r.b.segments.bind(e, 10);
+        e.setValue(r.p, 11);
+        bind(e, .{ r.b.recurrent, r.b.next_state }, 12);
+        e.dispatchThreads(.{ .width = 32, .height = r.p.dv, .depth = r.p.nv * r.segments }, .{ .width = 32, .height = 4, .depth = 1 });
+        e.barrier();
+    }
+
+    /// Gate for the fused step: post + group sums + the conv window shift (tf_delta_gdn_post_step).
+    pub fn gateStep(r: Round, e: metal.ComputeEncoder, post: metal.Pipeline) void {
+        const xs = if (r.p.dv == 128) r.out_sums else null;
+        e.setPipeline(post);
+        bind(e, .{ r.b.recurrent, r.b.z, r.b.norm }, 0);
+        e.setValue(r.p, 3);
+        r.b.output.bind(e, 4);
+        if (xs) |x| {
+            e.setBuffer(x.ref.buffer, x.ref.offset, 5);
+            e.setValue(x.stride, 6);
+        } else {
+            r.b.decay.bind(e, 5); // XS is unread when stride is 0
+            e.setValue(@as(u32, 0), 6);
+        }
+        bind(e, .{ r.b.history, r.b.windows, r.b.row_slots, r.b.qkv }, 7);
+        e.dispatchGroups(.{ .width = 1, .height = r.p.nv, .depth = r.p.rows }, .{ .width = 32, .height = 1, .depth = 1 });
+        e.barrier();
+    }
+
     pub fn usesSlots(r: Round) bool {
         return r.p.dk == 128 and r.compact and r.tree_mode != .snapshot;
     }

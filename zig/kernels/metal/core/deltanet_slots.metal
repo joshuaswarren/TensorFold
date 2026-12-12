@@ -189,3 +189,135 @@ kernel void tf_delta_gdn_pre_vectors(device const vec<bfloat, 4>* projection [[b
     mixing[cell] = bfloat(1.0f / (1.0f + metal::exp(-float(b[gate_at]))));
   }
 }
+
+// ---- one-row in-place step: prepare + chain scan fused into a single dispatch (dk = dv = 128) ----
+// Each (head, 4-dim) group convs its own q/k/v channels with tf_delta_gdn_pre_step4's lane*4+sg
+// coverage and reduction order, then runs tf_delta_gdn_chain's update on the committed state.
+// The conv window shifts in tf_delta_gdn_post_step instead: writing history here would race
+// sibling groups that still read their shared key head's window for their own conv.
+
+inline float tf_delta_step_conv(device const bfloat* history, device const bfloat* projection,
+    device const void* weights, device const uint* windows, uint row, uint slot, uint channel,
+    constant TfDeltaParams& p, uint channels) {
+  const uint keep = p.taps - 1;
+  float result = 0.0f;
+  for (uint tap = 0; tap < p.taps; ++tap) {
+    const uint source = windows[row * p.taps + tap];
+    const float input = source < keep ? float(history[(slot * keep + source) * channels + channel]) : float(projection[(source - keep) * channels + channel]);
+    result += tf_delta_weight(weights, channel * p.taps + tap, p.weight_flags, 0) * input;
+  }
+  const float rounded = float(bfloat(result));
+  const float sigmoid = float(bfloat(1.0f / (1.0f + metal::exp(-rounded))));
+  return float(bfloat(rounded * sigmoid));
+}
+
+kernel void tf_delta_gdn_step(device const bfloat* projection [[buffer(0)]],
+    device const bfloat* a [[buffer(1)]], device const bfloat* b [[buffer(2)]],
+    device const bfloat* history [[buffer(3)]], device const void* weights [[buffer(4)]],
+    device const void* decay_weight [[buffer(5)]], device const void* time_bias [[buffer(6)]],
+    device const uint* windows [[buffer(7)]], device const uint* row_slot [[buffer(8)]],
+    device const float* committed [[buffer(9)]], device const TfDeltaSegment* segments [[buffer(10)]],
+    constant TfDeltaParams& p [[buffer(11)]], device bfloat* output [[buffer(12)]],
+    device float* next_state [[buffer(13)]],
+    uint3 position [[thread_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]) {
+  const uint segment_index = position.z / p.nv, head = position.z % p.nv;
+  const uint dimension = position.y, key_head = head / (p.nv / p.nk);
+  const uint channels = 2 * p.nk * p.dk + p.nv * p.dv;
+  const TfDeltaSegment span = segments[segment_index];
+  const uint q_ch = key_head * p.dk + lane * 4 + sg;
+  const uint k_ch = (p.nk + key_head) * p.dk + lane * 4 + sg;
+  const uint v_ch = 2 * p.nk * p.dk + head * p.dv + lane * 4 + sg;
+  const uint state_stride = p.nv * p.dv * p.dk;
+  const uint column = (head * p.dv + dimension) * p.dk + lane * 4;
+  const float qscale = float(bfloat(1.0f / float(p.dk)));
+  const float kscale = float(bfloat(metal::rsqrt(float(p.dk))));
+  threadgroup float q_act[129], k_act[129], v_act[128];
+  float state[4];
+  for (uint part = 0; part < 4; ++part) state[part] = committed[span.state_slot * state_stride + column + part];
+  for (uint node = 0; node < span.rows; ++node) {
+    const uint row = span.first + node, slot = row_slot[row];
+    q_act[sg * 32 + lane] = tf_delta_step_conv(history, projection, weights, windows, row, slot, q_ch, p, channels);
+    k_act[sg * 32 + lane] = tf_delta_step_conv(history, projection, weights, windows, row, slot, k_ch, p, channels);
+    v_act[sg * 32 + lane] = tf_delta_step_conv(history, projection, weights, windows, row, slot, v_ch, p, channels);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (sg == 0) {
+      float square_q = 0.0f, square_k = 0.0f;
+      for (uint part = 0; part < 4; ++part) {
+        square_q += q_act[part * 32 + lane] * q_act[part * 32 + lane];
+        square_k += k_act[part * 32 + lane] * k_act[part * 32 + lane];
+      }
+      square_q = simd_sum(square_q);
+      square_k = simd_sum(square_k);
+      if (lane == 0) {
+        q_act[128] = metal::rsqrt(square_q / float(p.dk) + 1e-6f);
+        k_act[128] = metal::rsqrt(square_k / float(p.dk) + 1e-6f);
+      }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    const float inv_q = q_act[128], inv_k = k_act[128];
+    float q4[4], k4[4];
+    for (uint part = 0; part < 4; ++part) {
+      q4[part] = float(bfloat(qscale * float(bfloat(q_act[part * 32 + lane] * inv_q))));
+      k4[part] = float(bfloat(kscale * float(bfloat(k_act[part * 32 + lane] * inv_k))));
+    }
+    const uint at = row * p.nv + head, gate_at = p.zba_stride ? row * p.zba_stride + head : at;
+    const float incoming = float(bfloat(v_act[(dimension & 3) * 32 + (dimension >> 2)]));
+    const float shifted = float(bfloat(float(a[gate_at]) + tf_delta_weight(time_bias, head, p.weight_flags, 2)));
+    const float softplus = float(bfloat(metal::max(shifted, 0.0f) + metal::log(1.0f + metal::exp(-metal::abs(shifted)))));
+    const float forget = metal::exp(-metal::exp(tf_delta_weight(decay_weight, head, p.weight_flags, 1)) * softplus);
+    const float mix = float(bfloat(1.0f / (1.0f + metal::exp(-float(b[gate_at])))));
+    float remembered = 0.0f;
+    for (uint part = 0; part < 4; ++part) { state[part] = state[part] * forget; remembered += state[part] * k4[part]; }
+    remembered = simd_sum(remembered);
+    const float correction = (incoming - remembered) * mix;
+    float result = 0.0f;
+    for (uint part = 0; part < 4; ++part) { state[part] += k4[part] * correction; result += state[part] * q4[part]; }
+    result = simd_sum(result);
+    if (lane == 0) output[at * p.dv + dimension] = bfloat(result);
+    threadgroup_barrier(mem_flags::mem_threadgroup); // a fast thread may not overwrite the act arrays early
+  }
+  for (uint part = 0; part < 4; ++part) next_state[span.next_slot * state_stride + column + part] = state[part];
+}
+
+// One conv channel's window shift, verbatim tf_delta_gdn_pre_step4's inputs[tap + 1] write order.
+inline void tf_delta_step_window(device bfloat* history, device const bfloat* projection,
+    device const uint* windows, uint row, uint slot, uint channel, constant TfDeltaParams& p, uint channels) {
+  const uint keep = p.taps - 1;
+  for (uint tap = 0; tap < keep; ++tap) {
+    const uint source = windows[row * p.taps + tap + 1];
+    history[(slot * keep + tap) * channels + channel] = source < keep
+        ? history[(slot * keep + source) * channels + channel]
+        : projection[(source - keep) * channels + channel];
+  }
+}
+
+// Fused-step gate: post body + optional group sums + the conv window shift pre_step4 used to do.
+[[kernel, max_total_threads_per_threadgroup(32)]] void tf_delta_gdn_post_step(
+    device const bfloat* recurrence [[buffer(0)]], device const bfloat* gate [[buffer(1)]],
+    device const void* norm [[buffer(2)]], constant TfDeltaParams& p [[buffer(3)]],
+    device bfloat* output [[buffer(4)]], device float* XS [[buffer(5)]], constant uint& stride [[buffer(6)]],
+    device bfloat* history [[buffer(7)]], device const uint* windows [[buffer(8)]],
+    device const uint* row_slot [[buffer(9)]], device const bfloat* projection [[buffer(10)]],
+    uint3 group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {
+  tf_delta_gdn_post_body<4>(recurrence, gate, norm, p, output, group, lane);
+  threadgroup_barrier(mem_flags::mem_device);
+  if (stride != 0 && (lane & 15) == 0) {
+    const uint g = group.y * 2 + (lane >> 4);
+    const device bfloat* row_out = output + size_t(group.z) * p.nv * 128;
+    float acc = 0.0f;
+    for (int i = 0; i < 64; i++) acc += float(row_out[g * 64 + i]);
+    XS[g * stride + group.z] = acc;
+  }
+  const uint row = group.z, head = group.y, slot = row_slot[row], ratio = p.nv / p.nk;
+  const uint channels = 2 * p.nk * p.dk + p.nv * p.dv;
+  for (uint part = 0; part < 4; ++part)
+    tf_delta_step_window(history, projection, windows, row, slot, 2 * p.nk * p.dk + head * p.dv + lane * 4 + part, p, channels);
+  if (head % ratio == 0) {
+    const uint key_head = head / ratio;
+    for (uint part = 0; part < 4; ++part) {
+      tf_delta_step_window(history, projection, windows, row, slot, key_head * p.dk + lane * 4 + part, p, channels);
+      tf_delta_step_window(history, projection, windows, row, slot, (p.nk + key_head) * p.dk + lane * 4 + part, p, channels);
+    }
+  }
+}
