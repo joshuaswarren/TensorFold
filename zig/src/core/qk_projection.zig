@@ -7,6 +7,9 @@ const lane = @import("lane_projection.zig");
 /// tf_qk_args.
 pub const Args = extern struct { rows: i32, k: i32, n: i32, groups: i32, stride: i32 };
 
+/// tf_qk_swiglu_args.
+pub const SwigluArgs = extern struct { rows: i32, k: i32, n: i32, groups: i32, stride: i32, out_stride: i32 };
+
 /// The largest K split a tile takes: its slices add up through threadgroup memory.
 pub const max_split = 8;
 
@@ -20,6 +23,18 @@ pub fn blockRows(rows: u32, sk: u32) u32 {
 /// Threadgroup memory a tile's slices add up through: each slice past the first keeps a lane's values for 32 lanes.
 pub fn threadgroupBytes(block: u32, sk: u32) usize {
     return @as(usize, sk -| 1) * block * 32 * @sizeOf(f32);
+}
+
+/// Threadgroup memory tf_qk_swiglu needs: four tiles' partials per slice, plus the staged activated group.
+pub fn swigluBytes(block: u32, sk: u32) usize {
+    return @as(usize, sk -| 1) * 4 * block * 32 * @sizeOf(f32) + @as(usize, block) * 64 * 2;
+}
+
+/// Rows a fused threadgroup takes, capped at 16: each lane already keeps four tiles' values.
+pub fn swigluBlock(rows: u32, sk: u32) u32 {
+    const whole = (rows + 7) / 8 * 8;
+    if (whole <= 8 or swigluBytes(16, sk) > 32768) return 8;
+    return @min(whole, 16);
 }
 
 /// Encode a lane projection's own group sums into its scratch.
@@ -42,6 +57,7 @@ pub const Pipelines = struct {
     allocator: std.mem.Allocator,
     device: mtl.Device,
     cache: std.AutoHashMapUnmanaged([2]u32, mtl.Pipeline) = .empty,
+    swiglu: std.AutoHashMapUnmanaged([2]u32, mtl.Pipeline) = .empty,
 
     pub fn init(allocator: std.mem.Allocator, device: mtl.Device) Pipelines {
         return .{ .allocator = allocator, .device = device };
@@ -51,6 +67,9 @@ pub const Pipelines = struct {
         var it = q.cache.valueIterator();
         while (it.next()) |p| p.deinit();
         q.cache.deinit(q.allocator);
+        var sit = q.swiglu.valueIterator();
+        while (sit.next()) |p| p.deinit();
+        q.swiglu.deinit(q.allocator);
     }
 
     /// The pipeline of a K split and a block of rows, compiled the first time it is asked for.
@@ -89,6 +108,53 @@ pub const Pipelines = struct {
         e.setBuffer(y.buf, y.off, 4);
         e.setValue(Args{ .rows = @intCast(rows), .k = @intCast(k), .n = @intCast(n), .groups = @intCast(groups), .stride = @intCast(sums.stride) }, 5);
         e.dispatchGroups(mtl.Size.of(n / 32, (rows + block - 1) / block, 1), mtl.Size.of(32 * sk, 1, 1));
+    }
+
+    /// The fused gate|up + silu·up pipeline of a K split and a row block.
+    pub fn getSwiglu(q: *Pipelines, sk: u32, block: u32) !mtl.Pipeline {
+        if (sk == 0 or sk > max_split or block == 0 or block % 8 != 0 or block > 16 or swigluBytes(block, sk) > 32768) return error.InvalidSchedule;
+        const key = [2]u32{ sk, block };
+        if (q.swiglu.get(key)) |p| return p;
+        if (!q.device.tensorUnits()) return error.TensorUnitsRequired;
+        const text = try std.fmt.allocPrint(q.allocator, "#define TF_SK {d}\n#define TF_ROWS {d}\n{s}", .{ sk, block, ks.core_qk });
+        defer q.allocator.free(text);
+        const lib = try mtl.Library.fromSource(q.device, text, mtl.CompileOptions.mlx());
+        defer lib.deinit();
+        const p = try mtl.Pipeline.init(q.device, lib, "tf_qk_swiglu", false);
+        errdefer p.deinit();
+        if (p.simdWidth() != 32 or p.maxThreads() < 32 * sk) return error.UnsupportedPipelineShape;
+        try q.swiglu.put(q.allocator, key, p);
+        return p;
+    }
+
+    /// Whether this shape's gate|up product can fuse the activation: gate|up pairs in adjacent tiles.
+    pub fn swigluShape(n: usize, k: usize, sk: u32, rows: u32) bool {
+        return n != 0 and n % 128 == 0 and k != 0 and k % 64 == 0 and rows != 0 and sk != 0 and sk <= max_split and n <= std.math.maxInt(i32) / 16 and k <= std.math.maxInt(i32) / 16;
+    }
+
+    /// silu(gate)·up fused into the gate|up product: writes `rows` activated rows to y and the groups' sums to ys.
+    /// n is the fused product's columns — twice the activated width; one threadgroup per 64-column group.
+    pub fn encodeSwiglu(q: *Pipelines, e: mtl.ComputeEncoder, n: usize, k: usize, sk: u32, x: lane.Ref, w: lane.Ref, sb: lane.Ref, sums: lane.Sums, y: lane.Ref, ys: lane.Sums, rows: u32) !void {
+        if (!swigluShape(n, k, sk, rows)) return error.InvalidShape;
+        if (sums.stride < rows) return error.InvalidRows;
+        const groups = k / 64;
+        const I = n / 2;
+        try checkRef(x, @as(usize, rows) * k * 2, 2);
+        try checkRef(w, n * k / 2, 16);
+        try checkRef(sb, n * groups * 4, 16);
+        try checkRef(sums.ref, ((groups - 1) * @as(usize, sums.stride) + rows) * 4, 4);
+        try checkRef(y, @as(usize, rows) * I * 2, 8);
+        try checkRef(ys.ref, @as(usize, I / 64) * ys.stride * 4, 4);
+        const block = swigluBlock(rows, sk);
+        e.setPipeline(try q.getSwiglu(sk, block));
+        e.setBuffer(x.buf, x.off, 0);
+        e.setBuffer(w.buf, w.off, 1);
+        e.setBuffer(sb.buf, sb.off, 2);
+        e.setBuffer(sums.ref.buf, sums.ref.off, 3);
+        e.setBuffer(y.buf, y.off, 4);
+        e.setValue(SwigluArgs{ .rows = @intCast(rows), .k = @intCast(k), .n = @intCast(n), .groups = @intCast(groups), .stride = @intCast(sums.stride), .out_stride = @intCast(ys.stride) }, 5);
+        e.setBuffer(ys.ref.buf, ys.ref.off, 6);
+        e.dispatchGroups(mtl.Size.of(I / 64, (rows + block - 1) / block, 1), mtl.Size.of(32 * sk, 1, 1));
     }
 };
 

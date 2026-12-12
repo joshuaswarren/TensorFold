@@ -1693,6 +1693,22 @@
       ]
     },
     {
+      "name": "TF_Q27_SWIGLU",
+      "kind": "environment",
+      "backends": [
+        "metal"
+      ],
+      "default": "0",
+      "host": "device-only: silu(gate)*up fused into the gate|up product on Metal tensor units",
+      "selector": "zig/src/families/qwen27/model.zig:224",
+      "alternatives": [
+        {
+          "value": "1",
+          "expect": "equal"
+        }
+      ]
+    },
+    {
       "name": "TF_Q27_INLINE_SUMS",
       "kind": "environment",
       "backends": [

@@ -97,6 +97,7 @@ Every alternative uses the default or its declared matched reference. `different
 | qwen35 | `TF_Q27_MTP_GPU_PICK` | `0` | metal | host strict flag plus production mtp_pick.fused recording and chance decision | `1` (equal) | `zig/src/families/qwen27/mtp_pick.zig:1` |
 | qwen35 | `TF_Q27_QK` | unset | metal | device-only: runtime Metal shader compilation chooses qk versus tf_lane_reg; no portable compiler/recording entrypoint | `0` (equal); `1` (equal) | `zig/src/families/qwen27/gpu_weights.zig:450` |
 | qwen35 | `TF_Q27_STACK_ROWS` | `0` | metal | device-only: batches mixed-stack prompt rows on Metal | `1` (equal) | `zig/src/families/qwen27/model.zig:207` |
+| qwen35 | `TF_Q27_SWIGLU` | `0` | metal | device-only: silu(gate)*up fused into the gate|up product on Metal tensor units | `1` (equal) | `zig/src/families/qwen27/model.zig:224` |
 | qwen35 | `TF_Q35_ACTIVE_TABLES` | `0` | cuda | device-only: uploads only active recorded-verify table spans on CUDA | `1` (equal) | `zig/src/families/qwen3_5/cuda_lever7.zig:13` |
 | qwen35 | `TF_Q35_CAPTURE` | `0` | cuda | device-only: captures safe uniform land and prefix keep kernels on CUDA | `1` (equal) | `zig/src/families/qwen3_5/cuda_lever7.zig:14` |
 | qwen35 | `TF_Q35_DFLASH_ABSORB_BATCH` | `0` | cuda | host on plus absorb.batches eligibility on real production Absorb rows | `1` (equal) | `zig/src/families/qwen3_5/cuda_draft_absorb.zig:13` |

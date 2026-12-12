@@ -42,6 +42,7 @@ pub const Kernels = struct {
     /// Set around prompt chunks: prompt rows take projection.promptSplit, decoded rows the decode split.
     prompt: bool = false,
     stack_rows: bool = false, // TF_Q27_STACK_ROWS: mixed-stack prompt batching is an explicit opt-in
+    swiglu: bool = false, // TF_Q27_SWIGLU: the gate|up product carries silu(gate)*up and the group's sums
     /// Set on `longPrompt` chips: chunks past a short entry's capacity take one dispatch on a separate long key.
     long_prompt: bool = false,
     inline_sums: bool = false,
@@ -243,6 +244,9 @@ pub const Kernels = struct {
         if (p.plain and qk_rows) {
             if (k.qks == null) k.qks = qk.Pipelines.init(k.allocator, k.device);
             for ([_]u32{ 8, 16 }) |block| _ = try k.qks.?.get(p.slices, block);
+            if (k.swiglu) for ([_]u32{ 8, 16 }) |block| {
+                _ = k.qks.?.getSwiglu(p.slices, block) catch continue;
+            };
             return;
         }
         _ = try k.laneEntry(p, p.slices, 0, .{ 0, 0 }, false, p.plain and p.reg_copy == null, true);
@@ -362,6 +366,43 @@ pub const Kernels = struct {
         if (k.qks == null) k.qks = qk.Pipelines.init(k.allocator, k.device);
         const own = if (xs == null) try k.laneEntry(p, sk, 0, .{ 0, 0 }, false, false, false) else null;
         return @import("quant_qk.zig").encode(&k.qks.?, e, p, x, xs, y, rows, sk, own);
+    }
+
+    /// The K split the fused dispatch uses: the same decode/prompt split a plain matrix's qk launch takes.
+    fn swigluSlices(k: *const Kernels, p: projection.Linear) u32 {
+        const gn = if (p.gn != 0) p.gn else p.n;
+        return if (k.prompt) projection.promptSlices(p.bits, p.group, gn, p.k, p.slices) else p.slices;
+    }
+
+    /// Whether the gate|up product can carry silu(gate)*up itself: plain 4-bit g64 pairs on 64-wide xs groups.
+    pub fn swigluFits(k: *const Kernels, p: projection.Linear, width: usize, rows: u32) bool {
+        if (!k.swiglu or !qk_rows or !k.device.tensorUnits()) return false;
+        if (!p.plain or p.runs.len != 0 or p.raw != null or p.bytes or p.sn != null or p.exl3 != null or p.exlr8 != null) return false;
+        if (p.bits != 4 or p.group != 64 or p.tile != 32 or p.n != 2 * width or width % 64 != 0) return false;
+        if (k.xsGroup(@intCast(width)) != 64) return false;
+        return qk.Pipelines.swigluShape(p.n, p.k, k.swigluSlices(p), rows);
+    }
+
+    /// silu(gate)*up and the activated group's sums inside the gate|up product: quant+mlp in one dispatch.
+    pub fn quantSwiglu(k: *Kernels, input_encoder: mtl.ComputeEncoder, p: projection.Linear, x: Ref, xs: Sums, y: Ref, ys: Sums, rows: u32) !void {
+        var span = profile.begin(k.profiler, input_encoder, .dense);
+        const sk = k.swigluSlices(p);
+        span.shape = .{ .n = p.n, .k = p.k, .sk = sk, .bits = p.bits };
+        errdefer span.cancel();
+        const e = span.encoder;
+        if (k.qks == null) k.qks = qk.Pipelines.init(k.allocator, k.device);
+        const w = lane.Ref{ .buf = p.words.buffer, .off = p.words.offset };
+        const sb = lane.Ref{ .buf = p.pairs.buffer, .off = p.pairs.offset };
+        var first: u32 = 0;
+        while (first < rows) : (first += lane.reg_rows) {
+            const take = @min(rows - first, lane.reg_rows);
+            const xr = lane.Ref{ .buf = x.buffer, .off = x.offset + @as(usize, first) * p.k * 2 };
+            const yr = lane.Ref{ .buf = y.buffer, .off = y.offset + @as(usize, first) * (p.n / 2) * 2 };
+            const xsr: lane.Sums = .{ .ref = .{ .buf = xs.ref.buffer, .off = xs.ref.offset + @as(usize, first) * 4 }, .stride = xs.stride };
+            const ysr: lane.Sums = .{ .ref = .{ .buf = ys.ref.buffer, .off = ys.ref.offset + @as(usize, first) * 4 }, .stride = ys.stride };
+            try k.qks.?.encodeSwiglu(e, p.n, p.k, sk, xr, w, sb, xsr, yr, ysr, take);
+        }
+        try span.end();
     }
 
     /// simd_qmm's tiles at any width (4-bit: its bits), else the row kernel; output row m at y + m * stride values.
