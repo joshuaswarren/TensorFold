@@ -23,6 +23,43 @@ fn monotonicMs() u64 {
 const Id = objc.Id;
 const Size = types.Size;
 
+/// TF_Q27_CBTIMES=1: every committed buffer's submit→GPU window and each wait, for the decode-wall breakdown.
+const cbtimes = struct {
+    var on: ?bool = null;
+    var lock: std.Thread.Mutex = .{};
+    var submit_ms: [4096]struct { id: Id, ms: u64 } = undefined;
+    var n: usize = 0;
+
+    fn enabled() bool {
+        if (on) |v| return v;
+        const v = std.posix.getenv("TF_Q27_CBTIMES") != null;
+        on = v;
+        return v;
+    }
+    fn committed(id: Id) void {
+        if (!enabled()) return;
+        lock.lock();
+        defer lock.unlock();
+        if (n == submit_ms.len) return;
+        submit_ms[n] = .{ .id = id, .ms = monotonicMs() };
+        n += 1;
+    }
+    fn waited(id: Id, waited_ms: u64, gpu_start: f64, gpu_end: f64) void {
+        if (!enabled()) return;
+        lock.lock();
+        defer lock.unlock();
+        var submitted: f64 = -1;
+        for (submit_ms[0..n]) |e| {
+            if (e.id == id) {
+                submitted = @floatFromInt(e.ms);
+                break;
+            }
+        }
+        const gs = gpu_start * 1e3;
+        std.log.info("cbtimes cb={x} submit_ms={d:.0} waited_ms={d} gpu_start_ms={d:.1} gpu_ms={d:.2} submit_to_gpu_ms={d:.1}", .{ @intFromPtr(id), submitted, waited_ms, gs, (gpu_end - gpu_start) * 1e3, gs - submitted });
+    }
+};
+
 pub const Queue = struct {
     id: Id,
     m4: ?*metal4.State = null,
@@ -155,6 +192,7 @@ pub const CommandBuffer = struct {
     }
 
     pub fn commit(self: CommandBuffer) void {
+        cbtimes.committed(self.id);
         @import("phase_trace.zig").submitted(self);
         @import("pass_metrics.zig").commit();
         if (self.slot()) |s| return s.commit();
@@ -170,10 +208,10 @@ pub const CommandBuffer = struct {
     pub fn waitWithin(self: CommandBuffer, ms: u64) error{MetalCommandTimeout}!void {
         const metrics = @import("pass_metrics.zig");
         const start = metrics.time();
+        const t0 = monotonicMs();
         if (self.slot()) |s| {
             if (!s.waitWithin(self.use, ms)) return error.MetalCommandTimeout;
         } else {
-            const t0 = monotonicMs();
             while (true) {
                 const now = self.status();
                 if (now == .completed or now == .@"error") break;
@@ -182,6 +220,7 @@ pub const CommandBuffer = struct {
                 _ = sys.c.nanosleep(&t, null);
             }
         }
+        cbtimes.waited(self.id, monotonicMs() -| t0, self.gpuStart(), self.gpuEnd());
         if (start != 0) metrics.wait(start, self.gpuSeconds());
         @import("phase_trace.zig").waited(self);
     }
