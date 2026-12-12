@@ -23,6 +23,12 @@ fn monotonicMs() u64 {
 const Id = objc.Id;
 const Size = types.Size;
 
+var elide_barriers_once = std.once(elideBarriersInit);
+var elide_barriers: bool = false;
+fn elideBarriersInit() void {
+    elide_barriers = std.posix.getenv("TF_Q27_BARRIER_ELIDE") != null;
+}
+
 /// TF_Q27_CBTIMES=1: every committed buffer's submit→GPU window and each wait, for the decode-wall breakdown.
 const cbtimes = struct {
     var on: ?bool = null;
@@ -382,7 +388,11 @@ pub const ComputeEncoder = struct {
     }
 
     /// Later dispatches see every buffer write before this point (concurrent encoders).
+    /// TF_Q27_BARRIER_ELIDE=1 drops every barrier: a wall experiment — a still-correct output
+    /// means the barriers' drains were the decode bubble; wrong output proves hazards live here.
     pub fn barrier(self: ComputeEncoder) void {
+        elide_barriers_once.call();
+        if (elide_barriers) return;
         if (self.slot()) |s| return s.barrier(self.id);
         objc.msg(void, self.id, "memoryBarrierWithScope:", .{types.BarrierScope.buffers});
     }
