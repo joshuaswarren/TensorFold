@@ -46,7 +46,7 @@ const cbtimes = struct {
     }
     fn committed(id: Id) void {
         if (!enabled()) return;
-        lock.lock();
+        while (!lock.tryLock()) std.atomic.spinLoopHint();
         defer lock.unlock();
         if (n == submit_ms.len) return;
         submit_ms[n] = .{ .id = id, .ms = monotonicMs() };
@@ -54,7 +54,7 @@ const cbtimes = struct {
     }
     fn waited(id: Id, waited_ms: u64, gpu_start: f64, gpu_end: f64) void {
         if (!enabled()) return;
-        lock.lock();
+        while (!lock.tryLock()) std.atomic.spinLoopHint();
         defer lock.unlock();
         var submitted: f64 = -1;
         for (submit_ms[0..n]) |e| {

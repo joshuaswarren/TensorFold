@@ -106,7 +106,7 @@ pub const Runner = struct {
     /// The pair's head-seam picks (one u32 a row), required with `reduce`: unexchanged halves make the ranks diverge.
     picks: ?Ref = null,
     /// Greedy argmax fused into the verify's last command buffer (the lane backend's picks); null commits argmax alone.
-    tail_argmax: ?forward.Stages.TailArgmax = null,
+    tail_argmax: ?forward.TailArgmax = null,
     /// The last round's fused argmax wrote `picks` rows [0, round ids): `draw`/`cmd` skip their own argmax pass.
     tail_argmax_ran: bool = false,
     myelin: ?MyelinRound = null,
