@@ -62,6 +62,7 @@ pub const Pipelines = struct {
     paired_half: mtl.Pipeline, // tf_sq_mmxh_16_4_2_2: chunk pairs through half operands where tf_sq_fits allows
 
     pub fn load(device: mtl.Device) !Pipelines {
+        @setEvalBranchQuota(200000);
         const pool = mtl.objc.Pool.push();
         defer pool.pop();
         const lib = try mtl.Library.fromSource(device, sources.core_simd_qmm, mtl.CompileOptions.mlx());
