@@ -18,6 +18,7 @@ pub const fitq = @import("core/fitq.zig");
 pub const Checkpoint = checkpoint_host.Checkpoint;
 pub const checkpoint_host = @import("core/checkpoint.zig");
 pub const checkpoint_file_cache = @import("core/checkpoint_file_cache.zig");
+pub const direct_io = @import("core/direct_io.zig");
 pub const digest_cache = @import("core/digest_cache.zig");
 pub const disk_checkpoint_identity = @import("core/disk_checkpoint_identity.zig");
 pub const checkpoint_identity = @import("core/checkpoint_identity.zig");

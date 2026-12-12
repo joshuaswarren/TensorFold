@@ -15,6 +15,11 @@ pub fn enabled() bool {
     return platform.environment.loadDirect();
 }
 
+/// `fd` reads past the file cache where the platform offers a hint (F_NOCACHE on Darwin); a refusal leaves it cached.
+pub fn noCache(fd: platform.c.fd_t) void {
+    if (builtin.os.tag.isDarwin() and enabled()) _ = platform.c.fcntl(fd, platform.c.F.NOCACHE, @as(c_int, 1));
+}
+
 pub const Buffer = []align(alignment) u8;
 
 /// Bytes a read of `len` bytes at `offset` occupies once widened to aligned ends.
@@ -220,4 +225,44 @@ test "a direct read past the end of the file is a short file, not a failed read"
     try std.testing.expectError(error.EndOfFile, direct(&tail, &got, 0));
     try std.testing.expect(!tail.bad);
     try std.testing.expectEqual(@as(usize, 2), tail.calls);
+}
+
+extern "c" fn mincore(addr: *const anyopaque, len: usize, vec: [*]u8) c_int;
+
+fn resident(fd: platform.c.fd_t, len: usize) !usize {
+    const map = try std.posix.mmap(null, len, .{}, .{ .TYPE = .SHARED }, fd, 0);
+    defer std.posix.munmap(map);
+    const vec = try std.testing.allocator.alloc(u8, (len + std.heap.pageSize() - 1) / std.heap.pageSize());
+    defer std.testing.allocator.free(vec);
+    try std.testing.expectEqual(@as(c_int, 0), mincore(map.ptr, len, vec.ptr));
+    var n: usize = 0;
+    for (vec) |v| n += v & 1;
+    return n;
+}
+
+test "noCache reads leave no file-cache pages behind" {
+    if (builtin.os.tag != .macos or !enabled()) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const data = try a.alloc(u8, (4 << 20) + 17);
+    defer a.free(data);
+    for (data, 0..) |*v, i| v.* = @truncate(i *% 1772 +% 1039);
+    try tmp.dir.writeFile(io, .{ .sub_path = "shard.bin", .data = data });
+    const path = try tmp.dir.realPathFileAlloc(io, "shard.bin", a);
+    defer a.free(path);
+    const z = try a.dupeSentinel(u8, path, 0);
+    defer a.free(z);
+    const fd = platform.c.open(z, .{ .ACCMODE = .RDONLY });
+    try std.testing.expect(fd >= 0);
+    defer _ = platform.c.close(fd);
+    noCache(fd);
+    // the write's own pages are evicted first, so only the read's contribution is counted
+    @import("checkpoint_file_cache.zig").release(fd);
+    const copy = try a.alloc(u8, data.len);
+    defer a.free(copy);
+    try std.testing.expectEqual(@as(isize, @intCast(copy.len)), platform.c.pread(fd, copy.ptr, copy.len, 0));
+    try std.testing.expectEqualSlices(u8, data, copy);
+    try std.testing.expectEqual(@as(usize, 0), try resident(fd, data.len));
 }
