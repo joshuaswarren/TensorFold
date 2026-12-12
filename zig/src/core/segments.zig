@@ -29,7 +29,20 @@ pub fn run(device: mtl.Device, queues: []const mtl.Queue, layers: usize, mode: m
 }
 
 /// `run`, committing every `every` layers (0: once), fenced in order; returns the chunk's summed GPU seconds.
+/// TF_Q27_SERIAL_ENC=1: open the pass's encoders as serial — dispatch order replaces barrier drains.
+var serial_enc_once = std.once(serialEncInit);
+var serial_enc: bool = false;
+fn serialEncInit() void {
+    serial_enc = std.posix.getenv("TF_Q27_SERIAL_ENC") != null;
+}
+
 pub fn runCommitting(device: mtl.Device, queues: []const mtl.Queue, layers: usize, mode: mtl.DispatchType, fam: anytype, every: usize) !f64 {
+    serial_enc_once.call();
+    const m = if (serial_enc) mtl.DispatchType.serial else mode;
+    return runCommittingInner(device, queues, layers, m, fam, every);
+}
+
+fn runCommittingInner(device: mtl.Device, queues: []const mtl.Queue, layers: usize, mode: mtl.DispatchType, fam: anytype, every: usize) !f64 {
     const n = queues.len;
     if (n == 0 or n > MAX) return error.Segments;
     var evs: [MAX - 1]mtl.Event = undefined;
