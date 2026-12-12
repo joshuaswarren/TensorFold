@@ -142,7 +142,7 @@ pub const Metal = struct {
         const b = try gpa.create(Metal);
         errdefer gpa.destroy(b);
         b.* = .{ .gpa = gpa, .runner = runner, .draft = draft, .tensor_units = tensor_units, .window = window, .copies = copies, .nodes = @import("qwen27_window.zig").nodes(window, copies), .gpu_ring = gpu_ring, .ops = ops, .picks = picks, .kept = kept, .draft_slots = try draftSlots(), .slot_resume = try slots.slotResumeEnv(), .draft_block = .{ .enabled = try @import("qwen27_draft_block.zig").adaptiveBlockEnv() }, .copy_rows = try platform.environment.read(u32, "TF_Q27_COPY_ROWS", 48) };
-        runner.tail_argmax = .{ .ctx = b, .run = @import("qwen27_keep.zig").fusedArgmax };
+        if (try platform.environment.read(bool, "TF_Q27_TAIL_ARGMAX", true)) runner.tail_argmax = .{ .ctx = b, .run = @import("qwen27_keep.zig").fusedArgmax };
         b.pass_profile = platform.c.getenv("TF_Q27_PASS_PROFILE") != null;
         b.phase_trace = try @import("qwen27_phase_trace.zig").create(gpa, draft != null, runner.model.queue, runner.model.metal4);
         errdefer @import("qwen27_phase_trace.zig").destroy(gpa, b.phase_trace);
