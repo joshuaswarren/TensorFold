@@ -43,6 +43,11 @@ pub const Hop = struct {
 
 /// One exchange: `x` its index, `ref` this rank's `width` columns of the seam in the window's slot for x.
 pub const Seam = struct { x: u32, ref: Ref };
+/// Encodes the greedy argmax over `logits`' `rows` rows into an open encoder (the verify's own logits, just written).
+pub const TailArgmax = struct {
+    ctx: *anyopaque,
+    run: *const fn (ctx: *anyopaque, e: mtl.ComputeEncoder, logits: Ref, rows: u32) anyerror!void,
+};
 
 /// A rank's per-layer all-gather behind one interface: transport is a model flag, not a fork in the layer program.
 pub const Reduce = struct {
@@ -111,6 +116,8 @@ pub const Stages = struct {
     steer: bool = true,
     /// A stage's layers and boundary; null runs the whole model.
     span: ?StageSpan = null,
+    /// Greedy picks appended to the verify tail inside its last command buffer; null keeps the separate argmax pass.
+    tail_argmax: ?TailArgmax = null,
     /// The rows layer `index`'s post and the final norm run: the tail's on the last layer, else every row.
     fn rowsAt(s: *const Stages, index: usize) Span {
         const f = &s.model.frame;
@@ -390,6 +397,7 @@ pub const Stages = struct {
             };
         }
         e.barrier();
+        if (s.tail_argmax) |ta| if (s.head == .all) try ta.run(ta.ctx, e, s.logits orelse f.get(.logits), s.rows);
         if (s.reduce) |r| {
             if (s.head != .none) {
                 const picks = s.picks orelse return error.HeadSeamMissing;

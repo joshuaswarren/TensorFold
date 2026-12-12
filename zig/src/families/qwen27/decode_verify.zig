@@ -67,7 +67,9 @@ pub fn run(r: *Runner, round: *const Round, head: forward.Head, accepted: bool) 
     const handed = if (r.model.ane) |share| share.gpu_seconds else 0;
     const keys = prompt_tail.begin(r, head, accepted, placed.images != null or r.images != null, round.ids.len, round.windows.len);
     defer r.tail_from = null;
-    var stages = forward.Stages{ .model = r.model, .rows = @intCast(round.ids.len), .hooks = .{ .ptr = r, .gdn = Runner.gdnForward, .attention = Runner.attentionForward, .tap = if (r.capture_taps) Runner.tap else null, .keys = if (keys) prompt_tail.keysForward else null }, .head = head, .tail = r.tail, .images = placed.images, .reduce = r.reduce, .picks = r.picks, .tail_from = r.tail_from, .span = r.span };
+    // The fused pick pass only covers a whole-model round whose head wrote every row's logits.
+    r.tail_argmax_ran = r.tail_argmax != null and r.reduce == null and head == .all and r.span == null and !keys;
+    var stages = forward.Stages{ .model = r.model, .rows = @intCast(round.ids.len), .hooks = .{ .ptr = r, .gdn = Runner.gdnForward, .attention = Runner.attentionForward, .tap = if (r.capture_taps) Runner.tap else null, .keys = if (keys) prompt_tail.keysForward else null }, .head = head, .tail = r.tail, .images = placed.images, .reduce = r.reduce, .picks = r.picks, .tail_from = r.tail_from, .span = r.span, .tail_argmax = if (r.tail_argmax_ran) r.tail_argmax else null };
     const tuned: usize = if (r.myelin) |mh| mh.begin(mh.ctx) else @import("commit_cadence.zig").every();
     const every: usize = if (r.model.kernels.prompt or round.ids.len > 1) decode_round.commit_every else tuned;
     r.last_gpu_seconds = @import("core").segments.runCommitting(r.model.device, &.{r.passQueue(round.ids.len)}, r.model.config.layers, .concurrent, &stages, every) catch |err| {

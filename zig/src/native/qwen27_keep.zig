@@ -145,6 +145,17 @@ pub fn encodeArgmaxTail(ptr: *anyopaque, e: mtl.ComputeEncoder) anyerror!void {
     try encodeArgmaxRange(lb.Metal.self(ptr), e, 0, lb.Metal.self(ptr).rows);
 }
 
+/// The verify tail's fused greedy pass: the same tiled argmax as argmaxRows, encoded into the verify's last buffer.
+pub fn fusedArgmax(ctx: *anyopaque, e: mtl.ComputeEncoder, logits: q.forward.Ref, rows: u32) anyerror!void {
+    const b = lb.Metal.self(ctx);
+    const vocab: u32 = @intCast(b.runner.model.config.vocab);
+    var at: usize = 0;
+    while (at < rows) : (at += contract.max_rows) {
+        const n = argmaxTileRows(at, 0, rows);
+        try b.ops.argmaxChunks(e, .{ .buf = logits.buffer, .off = logits.offset + at * vocab * 2 }, .{ .buf = b.picks, .off = at * @sizeOf(contract.Pick) }, .{ .rows = @intCast(n), .vocab = vocab, .stride = vocab });
+    }
+}
+
 /// Rows [first, first + rows)'s greedy picks into `picks` at the same rows: one command buffer and one wait.
 pub fn argmaxRows(b: *lb.Metal, first: usize, rows: usize) !void {
     if (b.phase_trace) |t| t.kind = .argmax;

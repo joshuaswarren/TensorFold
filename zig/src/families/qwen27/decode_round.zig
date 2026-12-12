@@ -105,6 +105,10 @@ pub const Runner = struct {
     reduce: ?forward.Reduce = null,
     /// The pair's head-seam picks (one u32 a row), required with `reduce`: unexchanged halves make the ranks diverge.
     picks: ?Ref = null,
+    /// Greedy argmax fused into the verify's last command buffer (the lane backend's picks); null commits argmax alone.
+    tail_argmax: ?forward.Stages.TailArgmax = null,
+    /// The last round's fused argmax wrote `picks` rows [0, round ids): `draw`/`cmd` skip their own argmax pass.
+    tail_argmax_ran: bool = false,
     myelin: ?MyelinRound = null,
 
     pub fn init(a: std.mem.Allocator, m: *Model, slots: u32, capacity: u32) !Runner {

@@ -142,6 +142,7 @@ pub const Metal = struct {
         const b = try gpa.create(Metal);
         errdefer gpa.destroy(b);
         b.* = .{ .gpa = gpa, .runner = runner, .draft = draft, .tensor_units = tensor_units, .window = window, .copies = copies, .nodes = @import("qwen27_window.zig").nodes(window, copies), .gpu_ring = gpu_ring, .ops = ops, .picks = picks, .kept = kept, .draft_slots = try draftSlots(), .slot_resume = try slots.slotResumeEnv(), .draft_block = .{ .enabled = try @import("qwen27_draft_block.zig").adaptiveBlockEnv() }, .copy_rows = try platform.environment.read(u32, "TF_Q27_COPY_ROWS", 48) };
+        runner.tail_argmax = .{ .ctx = b, .run = @import("qwen27_keep.zig").fusedArgmax };
         b.pass_profile = platform.c.getenv("TF_Q27_PASS_PROFILE") != null;
         b.phase_trace = try @import("qwen27_phase_trace.zig").create(gpa, draft != null, runner.model.queue, runner.model.metal4);
         errdefer @import("qwen27_phase_trace.zig").destroy(gpa, b.phase_trace);
@@ -309,7 +310,7 @@ pub const Metal = struct {
             // each row's whole-row draw at its own position, the window's rows on threads
             return @import("qwen27_draws.zig").each(Rows{ .gpa = b.gpa, .words = words + first * vocab, .vocab = vocab, .width = width, .sampling = s.sampling, .positions = positions, .out = out, .masks = masks, .pens = if (pens) .{ .ctx = &b.pens, .apply = lowerRow } else null, .row0 = first }, rows);
         }
-        try @import("qwen27_keep.zig").argmaxRows(b, first, rows);
+        if (!b.runner.tail_argmax_ran) try @import("qwen27_keep.zig").argmaxRows(b, first, rows);
         try b.picked(first, rows, out);
     }
 
