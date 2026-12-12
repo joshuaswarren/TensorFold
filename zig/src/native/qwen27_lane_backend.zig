@@ -38,7 +38,7 @@ pub fn prefillFn(ptr: *anyopaque, s: *lanes.Stream) anyerror!void {
 
 pub fn firstFn(ptr: *anyopaque, s: *lanes.Stream, position: u64) anyerror!u64 {
     const b = self(ptr);
-    try b.gpu_ring.drain();
+    try b.drainRing();
     const slot = try b.slotFor(s);
     const vocab: u32 = @intCast(b.runner.model.config.vocab);
     if (s.logprobs == null and b.runner.reduce == null and gpu_ring_mod.State.canDrawGpu(s, vocab)) {
@@ -57,7 +57,7 @@ pub fn firstFn(ptr: *anyopaque, s: *lanes.Stream, position: u64) anyerror!u64 {
 
 pub fn firstMaskedFn(ptr: *anyopaque, s: *lanes.Stream, position: u64, mask: []const u32) anyerror!u64 {
     const b = self(ptr);
-    try b.gpu_ring.drain();
+    try b.drainRing();
     const slot = try b.slotFor(s);
     var token: [1]u32 = undefined;
     try b.draw(s, 0, 1, &.{position}, &token, mask, false);
@@ -97,7 +97,7 @@ pub fn queueFn(ptr: *anyopaque, s: *lanes.Stream, feed: be.Feed, position: u64) 
     try b.settleRound();
     if (b.draft) |d| try d.generation.settle();
     if (b.promote_due) {
-        try b.gpu_ring.drain();
+        try b.drainRing();
         slots.promoteDue(b);
     }
     const slot = try b.slotFor(s);
@@ -117,12 +117,28 @@ pub fn queueFn(ptr: *anyopaque, s: *lanes.Stream, feed: be.Feed, position: u64) 
         };
         return q.flight_fallback.queueOrStep(Step{ .b = b, .s = s, .feed = feed, .position = position, .slot = slot });
     }
+    if (gpu_ring_mod.State.canHostDrawQueue(b, s, slot)) {
+        const Step = struct {
+            b: *Metal,
+            s: *lanes.Stream,
+            feed: be.Feed,
+            position: u64,
+            slot: u32,
+            pub fn queued(c: @This()) anyerror!u64 {
+                return gpu_ring_mod.State.submitQueuedHostDraw(c.b, c.s, c.feed, c.position, c.slot);
+            }
+            pub fn sync(c: @This()) anyerror!u64 {
+                return stepSync(c.b, c.s, c.feed, c.position, c.slot);
+            }
+        };
+        return q.flight_fallback.queueOrStep(Step{ .b = b, .s = s, .feed = feed, .position = position, .slot = slot });
+    }
     return stepSync(b, s, feed, position, slot);
 }
 
 /// The synchronous decode step: drain the flights, feed the token, draw the next one on this thread.
 fn stepSync(b: *Metal, s: *lanes.Stream, feed: be.Feed, position: u64, slot: u32) anyerror!u64 {
-    try b.gpu_ring.drain();
+    try b.drainRing();
     const token = try b.value(feed);
     const before = b.runner.gpu_seconds;
     if (b.drafter(slot)) |d| try d.advance(token) else {
@@ -313,7 +329,7 @@ pub fn keepFn(ptr: *anyopaque, windows: []const be.Window, paths: []const []cons
 
 pub fn releaseFn(ptr: *anyopaque, s: *lanes.Stream) void {
     const b = self(ptr);
-    b.gpu_ring.drain() catch {};
+    b.drainRing() catch {};
     if (b.slotOf(s)) |slot| {
         b.features_state.clearSlot(slot);
         dropFirstRow(b, slot);

@@ -265,8 +265,53 @@ pub const Metal = struct {
     pub fn value(b: *Metal, feed: be.Feed) !u32 {
         return switch (feed) {
             .value => |v| v,
-            .handle => |h| b.gpu_ring.readHandle(h, @intCast(b.runner.model.config.vocab)),
+            .handle => |h| b.resolveHandle(h),
         };
+    }
+
+    /// The token a queued handle resolved to: a host-drawn flight samples it now, a GPU draw's pick reads back.
+    pub fn resolveHandle(b: *Metal, handle: u64) !u32 {
+        const g = &b.gpu_ring;
+        if (handle >= g.next or g.next - handle > gpu_ring_mod.ring_len) return error.NoSuchToken;
+        const slot: usize = @intCast(handle % gpu_ring_mod.ring_len);
+        if (g.host_draws[slot]) |hd| return b.finishHostDraw(slot, hd);
+        return g.readHandle(handle, @intCast(b.runner.model.config.vocab));
+    }
+
+    /// A host-drawn flight's pick: wait its buffer, stage the fed token's penalties, draw on the host, publish it.
+    fn finishHostDraw(b: *Metal, slot: usize, hd: gpu_ring_mod.HostDraw) !u32 {
+        const g = &b.gpu_ring;
+        if (g.ring_cb[slot]) |cb| {
+            g.ring_cb[slot] = null;
+            defer cb.release();
+            cb.wait();
+            if (q.decode_round.gpuFailed(cb, "a queued draw")) return error.DrawGpuFailure;
+        }
+        g.host_draws[slot] = null;
+        const vocab: u32 = @intCast(b.runner.model.config.vocab);
+        const fed_pick = g.ring_picks.slice(q.gpu_draw.Pick, gpu_ring_mod.ring_len)[hd.from_slot];
+        if (fed_pick.nonfinite != 0 or fed_pick.token == q.gpu_draw.invalid_token or fed_pick.token >= vocab) return error.NonfiniteQwenLogits;
+        const fed = fed_pick.token;
+        b.pens.clear();
+        try b.pens.stageOne(b.gpa, hd.s, @intCast(hd.position - 1), fed, 0);
+        var next: [1]u32 = undefined;
+        try b.draw(hd.s, 0, 1, &.{hd.position}, &next, &.{}, b.pens.len() > 0);
+        g.ring_picks.slice(q.gpu_draw.Pick, gpu_ring_mod.ring_len)[slot] = .{ .token = next[0], .nonfinite = 0 };
+        return next[0];
+    }
+
+    /// Every pending host draw landed; flights resolve feeds ahead of submit, so at most one can pend.
+    pub fn resolveHostDraws(b: *Metal) !void {
+        const g = &b.gpu_ring;
+        for (&g.host_draws, 0..) |*hd, i| {
+            if (hd.*) |h| _ = try b.finishHostDraw(i, h);
+        }
+    }
+
+    /// The ring's buffers settled and any host-drawn picks resolved (logits stay fresh for a later draw).
+    pub fn drainRing(b: *Metal) !void {
+        try b.gpu_ring.drain();
+        try b.resolveHostDraws();
     }
     pub fn dropRound(b: *Metal) void {
         if (b.prepared_keep) |cb| cb.release();
@@ -393,7 +438,7 @@ pub const Metal = struct {
 
     /// A verify whose rows all stayed keeps them before anything else (keep is called only to drop rows).
     pub fn settle(b: *Metal) !void {
-        try b.gpu_ring.drain();
+        try b.drainRing();
         try b.settleRound();
         if (b.draft) |d| try d.generation.settle();
     }

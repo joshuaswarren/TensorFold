@@ -75,6 +75,9 @@ pub const DrawPlan = struct {
     }
 };
 
+/// A flight whose pick the host draws from row 0's logits after its command buffer lands.
+pub const HostDraw = struct { s: *lanes.Stream, position: u64, from_slot: u32 };
+
 pub const State = struct {
     ring_picks: mtl.Buffer,
     ring_cb: [ring_len]?mtl.CommandBuffer = @splat(null),
@@ -84,6 +87,7 @@ pub const State = struct {
     plan: DrawPlan = .{},
     single_rule: ?gpu_draw.SampleRule = null,
     single_pick_slot: u32 = 0,
+    host_draws: [ring_len]?HostDraw = @splat(null),
 
     pub fn init(device: mtl.Device, attn_layers: usize) !State {
         const ring_picks = try device.buffer(ring_len * @sizeOf(gpu_draw.Pick), opts);
@@ -125,6 +129,7 @@ pub const State = struct {
             s.ring_cb[slot] = null;
         }
         s.ring_picks.slice(gpu_draw.Pick, ring_len)[slot] = .{ .token = token, .nonfinite = 0 };
+        s.host_draws[slot] = null;
         s.next += 1;
         return h;
     }
@@ -149,19 +154,31 @@ pub const State = struct {
         return gpu_draw.supportsSampling(sampling.temperature, sampling.top_k, vocab);
     }
 
-    /// Whether `queueFn` can submit an asynchronous 1-row GPU flight without waiting on the CPU.
-    pub fn canAsyncQueue(b: *lb.Metal, s: *const lanes.Stream, slot: u32) bool {
+    /// Runner and slot conditions a 1-row flight needs either way the pick is drawn.
+    fn flightGates(b: *lb.Metal, slot: u32) bool {
         const r = b.runner;
-        const vocab: u32 = @intCast(r.model.config.vocab);
         if (r.reduce != null or r.failed or r.active != null or r.pending_keep != null) return false;
         if (r.trace != null or r.model.ane != null or r.images != null or r.gdn.marks != null or r.capture_taps) return false;
         if (b.drafter(slot) != null or b.ringOf(slot) != null) return false;
-        if (!canDrawGpu(s, vocab)) return false;
         if (slot >= r.ready or r.offsets[slot] + 1 > r.capacity) return false;
         if (r.kv != null or r.kv_step != null) return false; // paged/growing KV drains before cover/reserve
         if (r.gdn.before_slots != 0) return false;
         if (r.model.frame.standby != null and !r.model.frame.small) return false;
         return true;
+    }
+
+    /// Whether `queueFn` can submit an asynchronous 1-row GPU flight without waiting on the CPU.
+    pub fn canAsyncQueue(b: *lb.Metal, s: *const lanes.Stream, slot: u32) bool {
+        if (!flightGates(b, slot)) return false;
+        const vocab: u32 = @intCast(b.runner.model.config.vocab);
+        return canDrawGpu(s, vocab);
+    }
+
+    /// Whether `queueFn` can submit a flight whose pick the host draws (sampled or penalized streams).
+    pub fn canHostDrawQueue(b: *lb.Metal, s: *const lanes.Stream, slot: u32) bool {
+        if (!flightGates(b, slot) or s.grammar != null) return false;
+        // a plain greedy row belongs to the GPU draw; a masked row needs the host's own masks
+        return s.sampling != null or s.penalties.active();
     }
 
     /// Encode the planned verify/advance GPU draws (greedy and/or seeded) in the forward command buffer tail.
@@ -216,10 +233,24 @@ pub const State = struct {
         }
     }
 
+    /// A host-drawn flight's tail: nothing is picked on the GPU; `resolveHandle` samples the logits.
+    pub fn encodeHostTail(_: *anyopaque, _: mtl.ComputeEncoder) !void {}
+
     /// Submit an async 1-row GPU step reading `feed` and writing the next pick handle without waiting.
     pub fn submitQueued(b: *lb.Metal, s: *lanes.Stream, feed: be.Feed, position: u64, slot: u32) !u64 {
+        return submitQueuedImpl(b, s, feed, position, slot, false);
+    }
+
+    /// `submitQueued` for a stream whose pick the host draws: `resolveHandle` samples row 0's logits.
+    pub fn submitQueuedHostDraw(b: *lb.Metal, s: *lanes.Stream, feed: be.Feed, position: u64, slot: u32) !u64 {
+        return submitQueuedImpl(b, s, feed, position, slot, true);
+    }
+
+    fn submitQueuedImpl(b: *lb.Metal, s: *lanes.Stream, feed: be.Feed, position: u64, slot: u32, host_draw: bool) !u64 {
         const ring = &b.gpu_ring;
         const vocab: u32 = @intCast(b.runner.model.config.vocab);
+        // a pending host draw reads row 0's logits: land it before this buffer overwrites them
+        try b.resolveHostDraws();
         const from_slot: u32 = switch (feed) {
             .handle => |h| blk: {
                 if (h >= ring.next or ring.next - h > ring_len) return error.NoSuchToken;
@@ -235,19 +266,23 @@ pub const State = struct {
             ring.ring_cb[to_slot] = null;
         }
         ring.single_pick_slot = to_slot;
-        ring.single_rule = if (s.sampling) |smp| (if (smp.temperature > 0.0)
-            gpu_draw.SampleRule.init(smp.seed, position, smp.temperature, smp.top_k, smp.top_p, smp.min_p, smp.minLog(), vocab, vocab, 0, to_slot)
+        ring.single_rule = if (!host_draw)
+            (if (s.sampling) |smp| (if (smp.temperature > 0.0)
+                gpu_draw.SampleRule.init(smp.seed, position, smp.temperature, smp.top_k, smp.top_p, smp.min_p, smp.minLog(), vocab, vocab, 0, to_slot)
+            else
+                null) else null)
         else
-            null) else null;
+            null;
         const cb = try ring.flights.submit(
             b.runner,
             &ring.draw_ops,
             slot,
             ring.ring_picks,
             from_slot,
-            .{ .ptr = b, .encode = encodeQueuedTail },
+            .{ .ptr = b, .encode = if (host_draw) encodeHostTail else encodeQueuedTail },
         );
         ring.ring_cb[to_slot] = cb;
+        ring.host_draws[to_slot] = if (host_draw) .{ .s = s, .position = position, .from_slot = from_slot } else null;
         ring.next += 1;
         return to_handle;
     }
@@ -264,6 +299,7 @@ pub const State = struct {
             ring.ring_cb[to_slot] = null;
         }
         ring.single_pick_slot = to_slot;
+        ring.host_draws[to_slot] = null;
         ring.single_rule = if (s.sampling) |smp| (if (smp.temperature > 0.0)
             gpu_draw.SampleRule.init(smp.seed, position, smp.temperature, smp.top_k, smp.top_p, smp.min_p, smp.minLog(), vocab, vocab, 0, to_slot)
         else
