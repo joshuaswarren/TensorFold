@@ -47,6 +47,10 @@ pub fn tests(b: *std.Build, test_step: *std.Build.Step, build_options: *std.Buil
     pair_start_run.has_side_effects = true;
     test_step.dependOn(&pair_start_run.step);
     b.step("test-qwen27-pair-start-host", "The pair's start-up releases each object once when any step fails").dependOn(&pair_start_run.step);
+    const cadence = b.createModule(.{ .root_source_file = b.path("zig/src/families/qwen27/commit_cadence.zig"), .target = b.graph.host });
+    const cadence_run = b.addRunArtifact(b.addTest(.{ .root_module = cadence }));
+    b.step("test-qwen27-commit-cadence-host", "TF_Q27_COMMIT_EVERY parse bounds the decode cadence override").dependOn(&cadence_run.step);
+    test_step.dependOn(&cadence_run.step);
     const metrics = b.createModule(.{ .root_source_file = b.path("zig/src/metal/pass_metrics.zig"), .target = b.graph.host });
     b.step("test-qwen27-pass-metrics-host", "Pass timing and forwarding allocator without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = metrics })).step);
     const submission = b.createModule(.{ .root_source_file = b.path("zig/src/families/qwen27/submission.zig"), .target = b.graph.host, .imports = &.{.{ .name = "metal", .module = real_metal }} });
