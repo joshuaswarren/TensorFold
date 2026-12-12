@@ -280,16 +280,17 @@ kernel void tf_delta_gdn_step(device const bfloat* projection [[buffer(0)]],
   for (uint part = 0; part < 4; ++part) next_state[span.next_slot * state_stride + column + part] = state[part];
 }
 
-// One conv channel's window shift, verbatim tf_delta_gdn_pre_step4's inputs[tap + 1] write order.
+// One conv channel's window shift: all inputs read before any write, as tf_delta_gdn_pre_step4
+// does — correct for any window order, not just canonical increasing sources.
 inline void tf_delta_step_window(device bfloat* history, device const bfloat* projection,
     device const uint* windows, uint row, uint slot, uint channel, constant TfDeltaParams& p, uint channels) {
   const uint keep = p.taps - 1;
-  for (uint tap = 0; tap < keep; ++tap) {
-    const uint source = windows[row * p.taps + tap + 1];
-    history[(slot * keep + tap) * channels + channel] = source < keep
-        ? history[(slot * keep + source) * channels + channel]
-        : projection[(source - keep) * channels + channel];
+  float inputs[8];
+  for (uint tap = 0; tap < p.taps; ++tap) {
+    const uint source = windows[row * p.taps + tap];
+    inputs[tap] = source < keep ? float(history[(slot * keep + source) * channels + channel]) : float(projection[(source - keep) * channels + channel]);
   }
+  for (uint tap = 0; tap < keep; ++tap) history[(slot * keep + tap) * channels + channel] = bfloat(inputs[tap + 1]);
 }
 
 // Fused-step gate: post body + optional group sums + the conv window shift pre_step4 used to do.
