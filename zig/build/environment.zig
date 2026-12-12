@@ -15,6 +15,9 @@ pub fn tests(b: *std.Build, parent: *std.Build.Step) void {
     scan.setCwd(b.path("."));
     environment_step.dependOn(&scan.step);
     b.step("test-vulkan-scan-optin-host", "Actual finite-scan bundle policy and receipt/native wiring without SDK or driver").dependOn(&scan.step);
+    // TF_VULKAN_NORM_SUBGROUP's parse and the image at all six norm sites, also without Vulkan headers.
+    const norm_select = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/src/vulkan/norm_select_test.zig"), .target = b.graph.host, .link_libc = true }) });
+    environment_step.dependOn(&b.addRunArtifact(norm_select).step);
     const matvec = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/src/core/bf16_matvec.zig"), .target = b.graph.host, .link_libc = true }) });
     const matvec_step = b.step("test-bf16-matvec-host", "BF16 one-row multi-output count parsing and launch grids");
     matvec_step.dependOn(&b.addRunArtifact(matvec).step);
