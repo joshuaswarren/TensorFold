@@ -715,7 +715,7 @@ TF_SQ_GLU(32, 1, 32, 1) TF_SQ_GLU(32, 2, 32, 1) TF_SQ_GLU(32, 1, 32, 2) TF_SQ_GL
 // virtual simdgroup, sequential partials. Real simdgroup g covers virtual sgs {g, g + SGS, g + 2*SGS, ...}
 // since virtual thread (g + SGS*j)*32 + lane sits in lane `lane` of virtual sg g + SGS*j. Group 0 also
 // writes the combined residual HO; K % 512 == 0 keeps every virtual simdgroup whole.
-struct TfSqNrmArgs { int K, N, R; float one; uint shift; uint has_r; };
+struct TfSqNrmArgs { int K, N, R; float one; uint shift; uint has_r; uint yn; uint w_ho; };
 
 template <int S, int NR, int XB, int RS>
 [[kernel]] void tf_sq_nrm(const device uint4* H [[buffer(0)]],
@@ -752,7 +752,7 @@ template <int S, int NR, int XB, int RS>
       const size_t w0 = size_t(r) * (K / 8) + size_t(vt) * 2;
       const uint4 vh0 = H[w0], vh1 = H[w0 + 1];
       const uint4 vr0 = a.has_r ? R_[w0] : uint4(0), vr1 = a.has_r ? R_[w0 + 1] : uint4(0);
-      const bool write_ho = a.has_r && tg.x == 0;
+      const bool write_ho = a.w_ho != 0 && tg.x == 0;
       float ss = 0.0f;
       for (int e = 0; e < 8; e++) {
         const bfloat h = a.has_r ? bfloat(tf_sq_bf8(vh0, e) + tf_sq_bf8(vr0, e)) : bfloat(tf_sq_bf8(vh0, e));
@@ -854,7 +854,7 @@ template <int S, int NR, int XB, int RS>
       float v = acc[u][r];
       for (int m = 1; m < S; m <<= 1) v = fma(simd_shuffle_xor(v, ushort(m)), one, v);
       const int n = n0 + SLOTS * u;
-      if (n < N && c == 0) OUT[size_t(r) * N + n] = bfloat(v);
+      if (n < N && c == 0) OUT[size_t(r) * a.yn + n] = bfloat(v);
     }
 }
 
