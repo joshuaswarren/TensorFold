@@ -45,6 +45,12 @@ these files, and a host test checks that the two agree.
   answer — the upstream runner scores a cap cut as a miss where the rescored receipt left
   them unscored, so the count reads stricter, not worse.
 
+- **Fleet rerun, 2026-12-13.** The same receipt re-runs the suite from upstream main
+  (`1e58133c0`, same digest `cb6d38c977a7`) against the same served checkpoint (llama.cpp
+  on jarvis-ml :8091). 176/228 (77.2%) — gsm8k 79/100, mmlu 70/100, instructions 19/20,
+  long_context 8/8, unscored 0. The total holds at 176; gsm8k 83 -> 79 and mmlu 66 -> 70
+  move opposite ways on the same items and the same cap, inside greedy-rounding noise.
+
 Rerun one:
 
 ```sh
