@@ -87,6 +87,25 @@ inline float qchunk_dot(const device uint* chunk, float scale, float bias, const
   return fma(scale, dq, bias * dx);
 }
 
+// one lane's 32 normed stream values as 16-byte vector loads, element math and order unchanged; caller guarantees W % 8 == 0 for 16-aligned rows
+inline void norm32(const device bfloat* hn, const device float* nw, float rv, thread float* x) {
+  for (int v = 0; v < 4; v++) {
+    const uint4 hw = *(const device uint4*)(hn + 8 * v);
+    const float4 w0 = *(const device float4*)(nw + 8 * v);
+    const float4 w1 = *(const device float4*)(nw + 8 * v + 4);
+    const bfloat2 p0 = as_type<bfloat2>(hw.x), p1 = as_type<bfloat2>(hw.y),
+                  p2 = as_type<bfloat2>(hw.z), p3 = as_type<bfloat2>(hw.w);
+    x[8 * v + 0] = float(bfloat((float(p0.x) * rv) * w0.x));
+    x[8 * v + 1] = float(bfloat((float(p0.y) * rv) * w0.y));
+    x[8 * v + 2] = float(bfloat((float(p1.x) * rv) * w0.z));
+    x[8 * v + 3] = float(bfloat((float(p1.y) * rv) * w0.w));
+    x[8 * v + 4] = float(bfloat((float(p2.x) * rv) * w1.x));
+    x[8 * v + 5] = float(bfloat((float(p2.y) * rv) * w1.y));
+    x[8 * v + 6] = float(bfloat((float(p3.x) * rv) * w1.z));
+    x[8 * v + 7] = float(bfloat((float(p3.y) * rv) * w1.w));
+  }
+}
+
 // split-K matvec of normed streams, simdgroup o of group (i, k, r) on groups 32 k ..: a lane normalises its own 32
 [[kernel]] void qa_hc_down_split(const device bfloat* HN [[buffer(0)]], const device float* SSP [[buffer(1)]],
     const device float* NW [[buffer(2)]], const device uint32_t* QW [[buffer(3)]],
@@ -109,7 +128,11 @@ inline float qchunk_dot(const device uint* chunk, float scale, float bias, const
   const int grp = k * 32 + int(lane), e0 = grp * 32;
   const float rv = stream_rinv(SSP, r, e0 / D, D / 256, S, D, eps[0]);
   float x[32];
-  for (int n = 0; n < 32; n++) x[n] = float(bfloat((float(HN[r * W + e0 + n]) * rv) * NW[e0 + n]));
+  if (W % 8 == 0) {
+    norm32(HN + size_t(r) * W + e0, NW + e0, rv, x);
+  } else {
+    for (int n = 0; n < 32; n++) x[n] = float(bfloat((float(HN[r * W + e0 + n]) * rv) * NW[e0 + n]));
+  }
 #if FZ_Q4
   float acc = FZ_QGROUP(QW + (size_t(o) * GROUPS + grp) * 4, float(QS[o * GROUPS + grp]), float(QB[o * GROUPS + grp]), x);
 #else
@@ -213,9 +236,26 @@ inline int tile_fn(int l) { return ((l / 4) & 2) * 2 + (l % 2) * 2; }
     const int row = min(rb + r, R - 1);
     const int e0 = 32 * (32 * k + j);
     float dx = 0.0f;
-    for (int v = 0; v < 32; v++) {
-      const int e = e0 + v;
-      dx += float(bfloat((float(HN[size_t(row) * W + e]) * rinv[r * S + e / D]) * NW[e]));
+    if (W % 8 == 0) {
+      for (int v = 0; v < 4; v++) {
+        const uint4 hw = *(const device uint4*)(HN + size_t(row) * W + e0 + 8 * v);
+        const float4 w0 = *(const device float4*)(NW + e0 + 8 * v);
+        const float4 w1 = *(const device float4*)(NW + e0 + 8 * v + 4);
+        const bfloat2 p0 = as_type<bfloat2>(hw.x), p1 = as_type<bfloat2>(hw.y),
+                      p2 = as_type<bfloat2>(hw.z), p3 = as_type<bfloat2>(hw.w);
+        const float hv[8] = {float(p0.x), float(p0.y), float(p1.x), float(p1.y),
+                             float(p2.x), float(p2.y), float(p3.x), float(p3.y)};
+        const float wv[8] = {w0.x, w0.y, w0.z, w0.w, w1.x, w1.y, w1.z, w1.w};
+        for (int b = 0; b < 8; b++) {
+          const int e = e0 + 8 * v + b;
+          dx += float(bfloat((hv[b] * rinv[r * S + e / D]) * wv[b]));
+        }
+      }
+    } else {
+      for (int v = 0; v < 32; v++) {
+        const int e = e0 + v;
+        dx += float(bfloat((float(HN[size_t(row) * W + e]) * rinv[r * S + e / D]) * NW[e]));
+      }
     }
     sums[r][j] = dx;
   }
@@ -349,7 +389,11 @@ inline int tile_fn(int l) { return ((l / 4) & 2) * 2 + (l % 2) * 2; }
   const int grp = k * 32 + int(lane), e0 = grp * 32; // split k's groups 32 k .., a lane normalises its own 32 once
   const float rv = stream_rinv(SSP, r, e0 / D, D / 256, S, D, eps[0]);
   float x[32];
-  for (int n = 0; n < 32; n++) x[n] = float(bfloat((float(HN[r * W + e0 + n]) * rv) * NW[e0 + n]));
+  if (W % 8 == 0) {
+    norm32(HN + size_t(r) * W + e0, NW + e0, rv, x);
+  } else {
+    for (int n = 0; n < 32; n++) x[n] = float(bfloat((float(HN[r * W + e0 + n]) * rv) * NW[e0 + n]));
+  }
   for (int j = 0; j < OPS; j++) {
     const int o = b * OPS + j;
     if (o >= ND) break;
