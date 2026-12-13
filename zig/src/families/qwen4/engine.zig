@@ -75,6 +75,13 @@ pub fn Engine(comptime G: type) type {
             }
             e.c = try cfg.parse(a, e.config_text, p);
             e.stage = .config;
+            // TF_QWEN4_MOE_TOPK: runtime routed-k; the route keeps the Eq. 4 softmax
+            // denominator at the family's trained top_k (moe_quant.top).
+            const moe_topk = try @import("sys").environment.read(u64, "TF_QWEN4_MOE_TOPK", 0);
+            if (moe_topk != 0) {
+                if (e.c.experts == 0 or e.c.top_k != @import("moe_quant.zig").top or moe_topk > 32 or moe_topk > e.c.experts) return p.reject("TF_QWEN4_MOE_TOPK");
+                e.c.top_k = @intCast(moe_topk);
+            }
             _ = try admission.check(&e.c, G.kind, p);
             if (o.loops) |req| {
                 if (req < 1 or req > loop_cfg.max_trained_passes_limit) return p.reject("--loops must be 1 through 4");

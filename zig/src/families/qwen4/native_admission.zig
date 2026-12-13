@@ -11,6 +11,12 @@ pub fn check(c: *const cfg.Config, backend: Backend, p: *cfg.Problem) !qsa.Geome
     if (c.value_dim != 128) return p.reject("linear_value_head_dim");
     if (c.conv != 4) return p.reject("linear_conv_kernel_dim");
     if (c.experts != 0) try @import("moe_quant.zig").geometry(c);
+    if (c.experts != 0 and c.top_k != @import("moe_quant.zig").top) {
+        // Runtime routed-k with the Eq. 4 denominator runs on the Metal stacked-expert
+        // path only; every other route kernel still fixes selection at the trained top_k.
+        if (backend != .metal or c.quant.mode == .exl3) return p.reject("TF_QWEN4_MOE_TOPK backend");
+        if (try @import("sys").environment.read(bool, "TF_QWEN4_EXPERT_BLOCKS", false)) return p.reject("TF_QWEN4_MOE_TOPK + TF_QWEN4_EXPERT_BLOCKS");
+    }
     const g = try qsa.Geometry.of(c, p);
     if (backend != .cuda and g.top > 512) return p.reject("indexer_budget");
     if (backend == .vulkan) {
@@ -185,7 +191,7 @@ test "Qwen4 native admission: named geometry refusals and the complete device pa
         _ = try arena.take(routed.rows, c.top_k * c.intermediate, .bf16); // expert activations
         try t.expect(charged - arena.used <= 7 * 15);
         try t.expectEqual(dense.auxiliary, routed.auxiliary);
-        c.top_k = 9;
+        c.top_k = 33;
         try t.expectError(error.Qwen4RouterGeometry, Plan.make(&c, backend, 0, options, &p));
         c.experts = 0;
         c.top_k = 0;

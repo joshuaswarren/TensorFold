@@ -9,8 +9,8 @@ using namespace metal;
 #define Q4_REPEAT_ARG
 #endif
 constant int q4_top = Q4_MOE_TOP;
-struct Route { uint width, top, rows, logits, picks, weights; };
-struct Mix { uint width, rows, experts, weights, shared, gate, out; };
+struct Route { uint width, top, rows, logits, picks, weights };
+struct Mix { uint width, rows, experts, weights, shared, gate, out, top; };
 
 // Exact router total order: NaNs first, then larger value, then lower id for ties (+0/-0, Inf, NaN).
 inline bool q4_beats(float a, uint ia, float b, uint ib) {
@@ -140,6 +140,112 @@ inline uint q4_pack_bf16(bfloat v, uint id) {
         weights[ulong(row) * q4_top + lane] = bfloat(Q4_MOE_FAULT == 1 && !isfinite(sum) ? 0.0f : e / sum);
     }
 }
+
+// Test-time top-r rescaling (EMNLP 2026 Eq. 4): same total-order selection as q4_route
+// but sel = max(top, q4_top) rounds deep, the first g.top winners route, and the softmax
+// denominator sums only the first q4_top — the trained top-k's unnormalized mass.
+// When g.top == q4_top this equals q4_route; the host loads it only when g.top differs.
+[[kernel, max_total_threads_per_threadgroup(32)]] void q4_route_eq4(device const bfloat *logits [[buffer(0)]], device int *picks [[buffer(1)]],
+                     device bfloat *weights [[buffer(2)]], constant Route &g [[buffer(3)]], uint3 position [[thread_position_in_grid]], uint3 grid [[threads_per_grid]]) {
+    const uint lane = position.x & 31u;
+    const uint row = position.x >> 5;
+    const uint sel = max(g.top, uint(q4_top));
+    const ulong slots = ulong(g.rows) * g.top;
+    if (g.rows > 0x07ffffffu || grid.x != g.rows * 32u || grid.y != 1 || grid.z != 1 ||
+        g.top < 1u || g.top > 32u || g.width < sel || g.width > 0x7fffffffu ||
+        ulong(g.width) * g.rows != g.logits || slots != g.picks || slots != g.weights) return;
+    device const bfloat *src = logits + ulong(row) * g.width;
+    float mine_v = 0;
+    uint mine_id = 0;
+    if (g.width <= 256) {
+        uint p0 = 0u, p1 = 0u, p2 = 0u, p3 = 0u, p4 = 0u, p5 = 0u, p6 = 0u, p7 = 0u;
+        if (g.width == 256) {
+            p0 = q4_pack_bf16(src[lane], lane);
+            p1 = q4_pack_bf16(src[lane + 32], lane + 32);
+            p2 = q4_pack_bf16(src[lane + 64], lane + 64);
+            p3 = q4_pack_bf16(src[lane + 96], lane + 96);
+            p4 = q4_pack_bf16(src[lane + 128], lane + 128);
+            p5 = q4_pack_bf16(src[lane + 160], lane + 160);
+            p6 = q4_pack_bf16(src[lane + 192], lane + 192);
+            p7 = q4_pack_bf16(src[lane + 224], lane + 224);
+        } else {
+            if (lane < g.width) p0 = q4_pack_bf16(src[lane], lane);
+            if (lane + 32 < g.width) p1 = q4_pack_bf16(src[lane + 32], lane + 32);
+            if (lane + 64 < g.width) p2 = q4_pack_bf16(src[lane + 64], lane + 64);
+            if (lane + 96 < g.width) p3 = q4_pack_bf16(src[lane + 96], lane + 96);
+            if (lane + 128 < g.width) p4 = q4_pack_bf16(src[lane + 128], lane + 128);
+            if (lane + 160 < g.width) p5 = q4_pack_bf16(src[lane + 160], lane + 160);
+            if (lane + 192 < g.width) p6 = q4_pack_bf16(src[lane + 192], lane + 192);
+            if (lane + 224 < g.width) p7 = q4_pack_bf16(src[lane + 224], lane + 224);
+        }
+        // Branchless 19-comparator Batcher odd-even merge network descending on packed (bf16_key, ~id).
+        Q4_CSWAP(p0, p1); Q4_CSWAP(p2, p3); Q4_CSWAP(p4, p5); Q4_CSWAP(p6, p7);
+        Q4_CSWAP(p0, p2); Q4_CSWAP(p1, p3); Q4_CSWAP(p4, p6); Q4_CSWAP(p5, p7);
+        Q4_CSWAP(p1, p2); Q4_CSWAP(p5, p6);
+        Q4_CSWAP(p0, p4); Q4_CSWAP(p1, p5); Q4_CSWAP(p2, p6); Q4_CSWAP(p3, p7);
+        Q4_CSWAP(p2, p4); Q4_CSWAP(p3, p5);
+        Q4_CSWAP(p1, p2); Q4_CSWAP(p3, p4); Q4_CSWAP(p5, p6);
+        for (uint j = 0; j < sel; ++j) {
+            uint best = simd_max(p0);
+            if (j == lane) {
+                mine_id = 0xffffu - (best & 0xffffu);
+            }
+            if (p0 == best) {
+                p0 = p1; p1 = p2; p2 = p3; p3 = p4;
+                p4 = p5; p5 = p6; p6 = p7; p7 = 0u;
+            }
+        }
+        // The key folds -0 and NaN payloads, so the winner's value is the raw logit converted as main does.
+        if (lane < sel) mine_v = float(src[mine_id]);
+    } else {
+        float vals[32];
+        uint ids[32];
+        uint cnt = 0;
+        uint head = 0;
+        for (uint i = lane; i < g.width; i += 32) {
+            float v = float(src[i]);
+            uint k = 0;
+            while (k < cnt && !q4_beats(v, i, vals[k], ids[k])) ++k;
+            if (k == sel) continue;
+            // Shift only the live prefix; when full the last entry drops.
+            for (uint j = min(cnt, sel - 1); j > k; --j) {
+                vals[j] = vals[j - 1];
+                ids[j] = ids[j - 1];
+            }
+            vals[k] = v;
+            ids[k] = i;
+            if (cnt < sel) ++cnt;
+        }
+        for (uint j = 0; j < sel; ++j) {
+            float v = head < cnt ? vals[head] : -INFINITY;
+            uint id = head < cnt ? ids[head] : 0x7fffffffu;
+            for (uint off = 16; off > 0; off >>= 1) {
+                float ov = simd_shuffle_xor(v, off);
+                uint oid = simd_shuffle_xor(id, off);
+                if (q4_beats(ov, oid, v, id)) {
+                    v = ov;
+                    id = oid;
+                }
+            }
+            if (j == lane) {
+                mine_v = v;
+                mine_id = id;
+            }
+            if (head < cnt && ids[head] == id) ++head;
+        }
+    }
+    // Lanes 0..sel-1 hold the ranked winners; the renorm denominator covers the trained top-k only.
+    const float hi = simd_shuffle(mine_v, 0);
+    float e = lane < sel ? precise::exp(mine_v - hi) : 0;
+    float sum = 0;
+    for (uint j = 0; j < q4_top; ++j) {
+        sum += simd_shuffle(e, j);
+    }
+    if (lane < g.top) {
+        picks[ulong(row) * g.top + lane] = int(mine_id);
+        weights[ulong(row) * g.top + lane] = bfloat(e / sum);
+    }
+}
 #undef Q4_CSWAP
 [[kernel, max_total_threads_per_threadgroup(128)]] void q4_mix(device const bfloat *experts [[buffer(0)]], device const bfloat *weights [[buffer(1)]],
                    device const bfloat *shared [[buffer(2)]], device const bfloat *gate [[buffer(3)]],
@@ -166,5 +272,28 @@ inline uint q4_pack_bf16(bfloat v, uint id) {
 #if Q4_MOE_FAULT == 2
     value += repeat;
 #endif
+    out[i] = bfloat(value);
+}
+// Eq. 4 twin of q4_mix: the slot count rides in dims.top instead of the Q4_MOE_TOP
+// compile constant, for runs whose routed-k differs from the checkpoint's.
+[[kernel, max_total_threads_per_threadgroup(128)]] void q4_mix_eq4(device const bfloat *experts [[buffer(0)]], device const bfloat *weights [[buffer(1)]],
+                   device const bfloat *shared [[buffer(2)]], device const bfloat *gate [[buffer(3)]],
+                   device bfloat *out [[buffer(4)]], constant Mix &dims [[buffer(5)]],
+                   uint3 p [[thread_position_in_grid]], uint3 grid [[threads_per_grid]]) {
+    const uint d = dims.width;
+    const ulong cells = ulong(dims.rows) * d;
+    if (grid.x != d || grid.y != dims.rows || grid.z != 1 || p.x >= d || p.y >= dims.rows ||
+        cells != dims.out || cells != dims.shared || dims.top < 1u || dims.top > 32u ||
+        dims.rows != dims.gate || ulong(dims.rows) * dims.top != dims.weights || cells * dims.top != dims.experts) return;
+    // Each weighted product is rounded to BF16 before the FP32 sum.
+    float sum = 0;
+    for (uint j = 0; j < dims.top; ++j) {
+        ulong slot = ulong(p.y) * dims.top + j;
+        sum += float(bfloat(float(experts[slot * d + p.x]) * float(weights[slot])));
+    }
+    ulong i = ulong(p.y) * d + p.x;
+    const bfloat g = bfloat(1.0f / (1.0f + precise::exp(-float(gate[p.y]))));
+    const bfloat gated = bfloat(float(shared[i]) * float(g));
+    float value = float(bfloat(sum)) + float(gated);
     out[i] = bfloat(value);
 }

@@ -61,6 +61,7 @@ fn Backend(comptime group: bool) type {
                     .shared = b.elements(2, 2),
                     .gate = b.elements(3, 2),
                     .out = b.elements(4, 2),
+                    .top = @intCast(shape.k),
                 };
                 e.setBytes(std.mem.asBytes(&dims), 5);
                 const threads = family.metal_experts.dispatch.mixThreads();

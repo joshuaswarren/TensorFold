@@ -10,7 +10,8 @@ pub fn shardName(buffer: []u8, layer: usize) ![]const u8 {
 }
 
 pub fn geometry(c: *const cfg.Config) !void {
-    if (c.experts != experts or c.top_k != top) return error.Qwen4RouterGeometry;
+    // A runtime routed-k != the trained top is the Eq. 4 mode; it stays bounded by the kernel limit.
+    if (c.experts != experts or c.top_k < 1 or c.top_k > 32 or c.top_k > experts) return error.Qwen4RouterGeometry;
 }
 
 pub fn shape(t: anytype, rows: usize, width: usize, kind: arena.Kind) !void {

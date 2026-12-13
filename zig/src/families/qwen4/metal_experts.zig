@@ -6,7 +6,7 @@ pub const dispatch = @import("moe_route_dispatch.zig");
 
 // These scalar fields mirror the constant buffers in moe_route.metal.
 pub const Route = extern struct { width: u32, top: u32, rows: u32, logits: u32, picks: u32, weights: u32 };
-pub const Mix = extern struct { width: u32, rows: u32, experts: u32, weights: u32, shared: u32, gate: u32, out: u32 };
+pub const Mix = extern struct { width: u32, rows: u32, experts: u32, weights: u32, shared: u32, gate: u32, out: u32, top: u32 };
 
 pub fn checked(t: anytype, rows: usize, width: usize, kind: arena.Kind) !u32 {
     try moe_quant.shape(t, rows, width, kind);
@@ -31,9 +31,11 @@ pub fn Experts(comptime M: type, comptime T: type, comptime Store: type) type {
             errdefer tables.deinit();
             var moe = try T.MoePipelines.load(device);
             errdefer moe.deinit();
-            const route = try M.Pipeline.init(device, lib, "q4_route", false);
+            // An armed Eq. 4 run loads the runtime-k variants; the denominator stays the trained top_k.
+            const eq4 = g.c.top_k != moe_quant.top;
+            const route = try M.Pipeline.init(device, lib, if (eq4) "q4_route_eq4" else "q4_route", false);
             errdefer route.deinit();
-            const mix = try M.Pipeline.init(device, lib, "q4_mix", false);
+            const mix = try M.Pipeline.init(device, lib, if (eq4) "q4_mix_eq4" else "q4_mix", false);
             errdefer mix.deinit();
             // forward dispatches route one 32-lane group a row and mix 128
             if (route.maxThreads() < dispatch.routeThreads().width or mix.maxThreads() < dispatch.mixThreads().width) return error.Qwen4RouteThreadLimit;
@@ -86,6 +88,7 @@ pub fn Experts(comptime M: type, comptime T: type, comptime Store: type) type {
                 .shared = try checked(shared, rows, hidden, .bf16),
                 .gate = try checked(shared_gate, rows, 1, .bf16),
                 .out = try checked(y, rows, hidden, .bf16),
+                .top = @intCast(top),
             };
             const enc = try g.backend.commands.?.encoder();
             enc.setPipeline(s.route);

@@ -92,9 +92,10 @@ pub fn Experts(comptime M: type) type {
             const device = g.backend.device;
             const lib = try M.Library.fromSource(device, @import("limits_sources.zig").moe_source, M.CompileOptions.mlx());
             defer lib.deinit();
-            const route = try M.Pipeline.init(device, lib, "q4_route", false);
+            const eq4 = c.top_k != moe_quant.top;
+            const route = try M.Pipeline.init(device, lib, if (eq4) "q4_route_eq4" else "q4_route", false);
             errdefer route.deinit();
-            const mix = try M.Pipeline.init(device, lib, "q4_mix", false);
+            const mix = try M.Pipeline.init(device, lib, if (eq4) "q4_mix_eq4" else "q4_mix", false);
             errdefer mix.deinit();
             if (route.maxThreads() < metal_experts.dispatch.routeThreads().width or mix.maxThreads() < metal_experts.dispatch.mixThreads().width) return error.Qwen4RouteThreadLimit;
             const moe_bf16 = try MoeK.load(device);
@@ -176,6 +177,7 @@ pub fn Experts(comptime M: type) type {
                 .shared = try checked(shared, rows, hidden, .bf16),
                 .gate = try checked(shared_gate, rows, 1, .bf16),
                 .out = try checked(y, rows, hidden, .bf16),
+                .top = @intCast(top),
             };
             const args: Moe.Args = .{
                 .rows = @intCast(rows),

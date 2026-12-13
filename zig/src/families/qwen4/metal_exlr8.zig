@@ -59,7 +59,7 @@ fn Kernels(comptime M: type) type {
             e.barrier();
         }
         pub fn mix(s: *Self, g: anytype, experts: anytype, w: anytype, shared: anytype, gate: anytype, out: anytype, rows: usize) !void {
-            const a: routing.Mix = .{ .width = 2048, .rows = @intCast(rows), .experts = try checked(experts, rows, 8 * 2048, .bf16), .weights = try checked(w, rows, 8, .bf16), .shared = try checked(shared, rows, 2048, .bf16), .gate = try checked(gate, rows, 1, .bf16), .out = try checked(out, rows, 2048, .bf16) };
+            const a: routing.Mix = .{ .width = 2048, .rows = @intCast(rows), .experts = try checked(experts, rows, 8 * 2048, .bf16), .weights = try checked(w, rows, 8, .bf16), .shared = try checked(shared, rows, 2048, .bf16), .gate = try checked(gate, rows, 1, .bf16), .out = try checked(out, rows, 2048, .bf16), .top = 8 };
             const e = try g.backend.commands.?.encoder();
             e.setPipeline(s.mix_fn);
             inline for (.{ experts, w, shared, gate, out }, 0..) |t, i| e.setBuffer(t.buffer, t.offset, i);

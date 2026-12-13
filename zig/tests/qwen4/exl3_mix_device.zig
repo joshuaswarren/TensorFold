@@ -66,6 +66,7 @@ fn checkRows(b: *Storage, precise: M.Pipeline, narrowed: M.Pipeline, rows: usize
             .shared = @intCast(cells),
             .gate = @intCast(rows),
             .out = @intCast(cells),
+            .top = @intCast(top),
         };
         enc.setBytes(std.mem.asBytes(&dims), 5);
         enc.dispatchThreads(.{ .width = width, .height = rows }, .{ .width = 128 });

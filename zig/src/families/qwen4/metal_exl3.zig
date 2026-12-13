@@ -187,6 +187,7 @@ pub fn Weights(comptime M: type, comptime Ex: type) type {
                 .shared = try routing.checked(shared, rows, c.hidden, .bf16),
                 .gate = try routing.checked(shared_gate, rows, 1, .bf16),
                 .out = try routing.checked(y, rows, c.hidden, .bf16),
+                .top = @intCast(c.top_k),
             };
             const enc = try g.backend.commands.?.encoder();
             const weights_buffer = s.layers[layer];

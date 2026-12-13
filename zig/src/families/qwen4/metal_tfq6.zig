@@ -383,6 +383,7 @@ pub fn Experts(comptime M: type) type {
                 .shared = try checked(shared_out, rows, hidden, .bf16),
                 .gate = try checked(shared_gate, rows, 1, .bf16),
                 .out = try checked(y, rows, hidden, .bf16),
+                .top = moe.top,
             };
             const enc = try g.backend.commands.?.encoder();
             var route_kept = false;
