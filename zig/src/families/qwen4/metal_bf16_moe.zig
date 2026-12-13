@@ -179,6 +179,7 @@ pub fn Experts(comptime M: type) type {
                 .out = try checked(y, rows, hidden, .bf16),
                 .top = @intCast(top),
             };
+            const route_fused = c.experts <= 256;
             const args: Moe.Args = .{
                 .rows = @intCast(rows),
                 .hidden = @intCast(hidden),
@@ -186,17 +187,21 @@ pub fn Experts(comptime M: type) type {
                 .top_k = @intCast(top),
                 .moe_inter = @intCast(c.intermediate),
                 .has_shared = 1,
+                .route_fused = @intFromBool(route_fused),
+                .den_k = if (top != moe_quant.top) @intCast(moe_quant.top) else @intCast(top),
             };
             const st_exp = s.layers.items[layer];
             const enc = try g.backend.commands.?.encoder();
-            enc.setPipeline(s.route);
-            inline for (.{ logits, picks, weights }, 0..) |t, i| enc.setBuffer(t.buffer, t.offset, i);
-            enc.setBytes(std.mem.asBytes(&route), 3);
-            const route_grid = metal_experts.dispatch.routeGrid(rows);
-            const route_threads = metal_experts.dispatch.routeThreads();
-            enc.dispatchThreads(.{ .width = route_grid.width, .height = route_grid.height, .depth = route_grid.depth }, .{ .width = route_threads.width, .height = route_threads.height, .depth = route_threads.depth });
-            enc.barrier();
-            s.moe_bf16.encodeBf16GateUpSwiglu(enc, args, .{ .buffer = x.buffer, .offset = x.offset, .len = try x.bytes() }, .{ .buffer = st_exp.gate_up, .len = st_exp.gate_up.length() }, .{ .buffer = picks.buffer, .offset = picks.offset, .len = try picks.bytes() }, .{ .buffer = acts.buffer, .offset = acts.offset, .len = try acts.bytes() });
+            if (!route_fused) {
+                enc.setPipeline(s.route);
+                inline for (.{ logits, picks, weights }, 0..) |t, i| enc.setBuffer(t.buffer, t.offset, i);
+                enc.setBytes(std.mem.asBytes(&route), 3);
+                const route_grid = metal_experts.dispatch.routeGrid(rows);
+                const route_threads = metal_experts.dispatch.routeThreads();
+                enc.dispatchThreads(.{ .width = route_grid.width, .height = route_grid.height, .depth = route_grid.depth }, .{ .width = route_threads.width, .height = route_threads.height, .depth = route_threads.depth });
+                enc.barrier();
+            }
+            s.moe_bf16.encodeBf16GateUpSwiglu(enc, args, .{ .buffer = x.buffer, .offset = x.offset, .len = try x.bytes() }, .{ .buffer = st_exp.gate_up, .len = st_exp.gate_up.length() }, .{ .buffer = picks.buffer, .offset = picks.offset, .len = try picks.bytes() }, .{ .buffer = acts.buffer, .offset = acts.offset, .len = try acts.bytes() }, .{ .buffer = logits.buffer, .offset = logits.offset, .len = try logits.bytes() }, .{ .buffer = weights.buffer, .offset = weights.offset, .len = try weights.bytes() });
             s.moe_bf16.encodeBf16Down(enc, args, .{ .buffer = acts.buffer, .offset = acts.offset, .len = try acts.bytes() }, .{ .buffer = st_exp.down, .len = st_exp.down.length() }, .{ .buffer = picks.buffer, .offset = picks.offset, .len = try picks.bytes() }, .{ .buffer = expert_out.buffer, .offset = expert_out.offset, .len = try expert_out.bytes() });
             if (comptime @hasField(@TypeOf(g.*), "moe_calib")) if (g.moe_calib) |cb| {
                 try cb.record(cb.ctx, g.backend, layer, x.buffer, x.offset, picks.buffer, picks.offset, acts.buffer, acts.offset, rows, rows * top);
@@ -224,7 +229,7 @@ pub fn Experts(comptime M: type) type {
             const args: Moe.Args = .{ .rows = @intCast(rows), .hidden = @intCast(hidden), .num_experts = @intCast(c.experts), .top_k = @intCast(top), .moe_inter = @intCast(c.intermediate), .has_shared = 0 };
             const st_exp = s.layers.items[layer];
             const enc = try g.backend.commands.?.encoder();
-            s.moe_bf16.encodeBf16GateUpSwiglu(enc, args, .{ .buffer = x.buffer, .offset = x.offset, .len = try x.bytes() }, .{ .buffer = st_exp.gate_up, .len = st_exp.gate_up.length() }, .{ .buffer = picks.buffer, .offset = picks.offset, .len = try picks.bytes() }, .{ .buffer = acts.buffer, .offset = acts.offset, .len = try acts.bytes() });
+            s.moe_bf16.encodeBf16GateUpSwiglu(enc, args, .{ .buffer = x.buffer, .offset = x.offset, .len = try x.bytes() }, .{ .buffer = st_exp.gate_up, .len = st_exp.gate_up.length() }, .{ .buffer = picks.buffer, .offset = picks.offset, .len = try picks.bytes() }, .{ .buffer = acts.buffer, .offset = acts.offset, .len = try acts.bytes() }, .{ .buffer = x.buffer, .offset = x.offset, .len = try x.bytes() }, .{ .buffer = weights.buffer, .offset = weights.offset, .len = try weights.bytes() });
             s.moe_bf16.encodeBf16Down(enc, args, .{ .buffer = acts.buffer, .offset = acts.offset, .len = try acts.bytes() }, .{ .buffer = st_exp.down, .len = st_exp.down.length() }, .{ .buffer = picks.buffer, .offset = picks.offset, .len = try picks.bytes() }, .{ .buffer = expert_out.buffer, .offset = expert_out.offset, .len = try expert_out.bytes() });
             try @import("metal_gpu_hc_cascade.zig").encodeRoutedMix(g, rows, hidden, top, expert_out, weights, y, false);
         }

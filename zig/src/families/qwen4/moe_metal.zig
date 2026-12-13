@@ -8,6 +8,8 @@ pub const Args = extern struct {
     top_k: u32,
     moe_inter: u32,
     has_shared: u32,
+    route_fused: u32 = 0,
+    den_k: u32 = 0,
 };
 
 pub const source: []const u8 = @embedFile("../../../kernels/metal/qwen4/moe.metal");
@@ -98,13 +100,15 @@ pub fn Kernels(comptime M: type) type {
             e.barrier();
         }
 
-        pub fn encodeBf16GateUpSwiglu(k: *const Self, e: M.ComputeEncoder, a: Args, x: View, w_gu: View, picks: View, act: View) void {
+        pub fn encodeBf16GateUpSwiglu(k: *const Self, e: M.ComputeEncoder, a: Args, x: View, w_gu: View, picks: View, act: View, logits: View, weights: View) void {
             e.setPipeline(k.bf16_gu);
             bind(e, x, 0);
             bind(e, w_gu, 1);
             bind(e, picks, 2);
             bind(e, act, 3);
             e.setBytes(std.mem.asBytes(&a), 4);
+            bind(e, logits, 5);
+            bind(e, weights, 6);
             e.dispatchGroups(.{ .width = (a.moe_inter + 3) / 4, .height = a.rows * a.top_k, .depth = 1 }, .{ .width = 128, .height = 1, .depth = 1 });
             e.barrier();
         }

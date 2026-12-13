@@ -8,7 +8,24 @@ struct Qwen4MoeArgs {
     uint top_k;
     uint moe_inter;
     uint has_shared;
+    uint route_fused;
+    uint den_k;
 };
+
+// Ordering key only, not invertible: -0 folds onto +0, every NaN maps to 0xffff, 0x0000 is below -INFINITY.
+inline uint moe_pack_bf16(bfloat v, uint id) {
+    ushort b = as_type<ushort>(v);
+    ushort k;
+    if ((b & 0x7fffu) > 0x7f80u) {
+        k = 0xffffu;
+    } else {
+        if ((b & 0x7fffu) == 0u) b = 0u;
+        k = (b & 0x8000u) ? ushort(~b) : ushort(b | 0x8000u);
+    }
+    return (uint(k) << 16) | (0xffffu - id);
+}
+
+#define MOE_CSWAP(a, b) do { uint hi_ = max((a), (b)); (b) = min((a), (b)); (a) = hi_; } while (0)
 
 // Router logits [rows, num_experts] fp32 from bf16 x [rows, hidden] and bf16 gate [num_experts, hidden].
 kernel void qwen4_moe_router_logits(
@@ -132,12 +149,19 @@ kernel void qwen4_moe_shared_gate(
 }
 
 // Fused BF16 stacked gate_up_proj + SwiGLU for routed pairs [rows * top_k, moe_inter].
+// When a.route_fused, simdgroup 0 of every group re-runs the q4_route packed-key
+// selection over logits (num_experts <= 256), the (x0, k0) group also writes
+// picks/weights, and each group takes its expert from the shared table instead of
+// picks — folding the route dispatch into this one. den_k is the softmax
+// denominator span (Eq. 4): the trained top-k when the routed k differs, else top_k.
 kernel void qwen4_moe_bf16_gate_up_swiglu(
     const device bfloat* x [[buffer(0)]],
     const device bfloat* w_gu [[buffer(1)]],
-    const device uint* picks [[buffer(2)]],
+    device uint* picks [[buffer(2)]],
     device bfloat* act [[buffer(3)]],
     constant Qwen4MoeArgs& a [[buffer(4)]],
+    const device bfloat* logits [[buffer(5)]],
+    device bfloat* weights [[buffer(6)]],
     uint2 gid [[threadgroup_position_in_grid]],
     uint lane [[thread_index_in_simdgroup]],
     uint sg [[simdgroup_index_in_threadgroup]]
@@ -147,7 +171,69 @@ kernel void qwen4_moe_bf16_gate_up_swiglu(
     const uint col = gid.x * 4u + sg;
     if (pair >= pairs || col >= a.moe_inter) return;
     const uint row = pair / a.top_k;
-    const uint expert = picks[pair];
+    const uint k_slot = pair - row * a.top_k;
+    threadgroup uint s_idx[32];
+    uint expert;
+    if (a.route_fused == 0u) {
+        expert = picks[pair];
+    } else {
+        const uint den = a.den_k == 0u ? a.top_k : a.den_k;
+        const uint sel = max(a.top_k, den);
+        if (a.num_experts > 256u || sel > a.num_experts || sel > 32u) return;
+        if (sg == 0u) {
+            const device bfloat* src = logits + (ulong)row * a.num_experts;
+            uint p0 = 0u, p1 = 0u, p2 = 0u, p3 = 0u, p4 = 0u, p5 = 0u, p6 = 0u, p7 = 0u;
+            if (a.num_experts == 256u) {
+                p0 = moe_pack_bf16(src[lane], lane);
+                p1 = moe_pack_bf16(src[lane + 32], lane + 32);
+                p2 = moe_pack_bf16(src[lane + 64], lane + 64);
+                p3 = moe_pack_bf16(src[lane + 96], lane + 96);
+                p4 = moe_pack_bf16(src[lane + 128], lane + 128);
+                p5 = moe_pack_bf16(src[lane + 160], lane + 160);
+                p6 = moe_pack_bf16(src[lane + 192], lane + 192);
+                p7 = moe_pack_bf16(src[lane + 224], lane + 224);
+            } else {
+                if (lane < a.num_experts) p0 = moe_pack_bf16(src[lane], lane);
+                if (lane + 32 < a.num_experts) p1 = moe_pack_bf16(src[lane + 32], lane + 32);
+                if (lane + 64 < a.num_experts) p2 = moe_pack_bf16(src[lane + 64], lane + 64);
+                if (lane + 96 < a.num_experts) p3 = moe_pack_bf16(src[lane + 96], lane + 96);
+                if (lane + 128 < a.num_experts) p4 = moe_pack_bf16(src[lane + 128], lane + 128);
+                if (lane + 160 < a.num_experts) p5 = moe_pack_bf16(src[lane + 160], lane + 160);
+                if (lane + 192 < a.num_experts) p6 = moe_pack_bf16(src[lane + 192], lane + 192);
+                if (lane + 224 < a.num_experts) p7 = moe_pack_bf16(src[lane + 224], lane + 224);
+            }
+            MOE_CSWAP(p0, p1); MOE_CSWAP(p2, p3); MOE_CSWAP(p4, p5); MOE_CSWAP(p6, p7);
+            MOE_CSWAP(p0, p2); MOE_CSWAP(p1, p3); MOE_CSWAP(p4, p6); MOE_CSWAP(p5, p7);
+            MOE_CSWAP(p1, p2); MOE_CSWAP(p5, p6);
+            MOE_CSWAP(p0, p4); MOE_CSWAP(p1, p5); MOE_CSWAP(p2, p6); MOE_CSWAP(p3, p7);
+            MOE_CSWAP(p2, p4); MOE_CSWAP(p3, p5);
+            MOE_CSWAP(p1, p2); MOE_CSWAP(p3, p4); MOE_CSWAP(p5, p6);
+            float mine_v = 0.0f;
+            uint mine_id = 0u;
+            for (uint j = 0u; j < sel; ++j) {
+                const uint best = simd_max(p0);
+                if (j == lane) mine_id = 0xffffu - (best & 0xffffu);
+                if (p0 == best) {
+                    p0 = p1; p1 = p2; p2 = p3; p3 = p4;
+                    p4 = p5; p5 = p6; p6 = p7; p7 = 0u;
+                }
+            }
+            if (lane < sel) mine_v = float(src[mine_id]);
+            if (lane < sel) s_idx[lane] = mine_id;
+            if (gid.x == 0u && k_slot == 0u) {
+                const float hi = simd_shuffle(mine_v, 0);
+                const float e = lane < sel ? precise::exp(mine_v - hi) : 0.0f;
+                float sum = 0.0f;
+                for (uint j = 0u; j < den; ++j) sum += simd_shuffle(e, j);
+                if (lane < a.top_k) {
+                    picks[(ulong)row * a.top_k + lane] = mine_id;
+                    weights[(ulong)row * a.top_k + lane] = bfloat(e / sum);
+                }
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        expert = s_idx[k_slot];
+    }
     if (expert >= a.num_experts) return;
     const device bfloat* xr = x + (ulong)row * a.hidden;
     const ulong exp_base = (ulong)expert * (2u * a.moe_inter) * a.hidden;
