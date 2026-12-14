@@ -307,6 +307,14 @@ pub fn metal(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
             .{ .name = "mlx_tf_tfq5_tables", .module = b.createModule(.{ .root_source_file = b.path("engines/mlx_tf/src/tfq5_tables.zig") }) },
         },
     }) });
+    const gx_bench = b.addExecutable(.{ .name = "tf-gx-bench", .root_module = b.createModule(.{
+        .root_source_file = b.path("zig/tests/flashnext_gx_bench.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{ .{ .name = "metal", .module = metal_mod }, .{ .name = "tensorfold", .module = engine } },
+    }) });
+    b.step("tf-gx-bench", "Time the recorded 4/32 expert kernels against the grouped launches at 5 to 16 rows on this GPU").dependOn(&b.addInstallArtifact(gx_bench, .{}).step);
     const mixed_check = b.addExecutable(.{ .name = "tf-q27-mixed", .root_module = b.createModule(.{
         .root_source_file = b.path("zig/tests/contract/q27_mixed_run.zig"),
         .target = target,

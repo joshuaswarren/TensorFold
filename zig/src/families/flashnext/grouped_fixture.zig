@@ -53,6 +53,7 @@ pub const Fixture = struct {
     stored: std.ArrayList([]const u8) = .empty,
     list: ?mtl.Buffer = null,
     wrong_scales: bool = false,
+    last_gpu: f64 = 0, // gpuSeconds of the last run's command buffer (the bench's launch time)
 
     pub fn init(a: std.mem.Allocator, device: mtl.Device, queue: mtl.Queue, rows: usize, seed: u64, nonfinite: bool, two: bool) !*Fixture {
         if (rows == 0 or rows > gx.rmax) return error.GroupedFixtureShape;
@@ -194,6 +195,7 @@ pub const Fixture = struct {
         cb.commit();
         cb.wait();
         if (cb.failure() != null) return error.GroupedFixtureGpuFailure;
+        p.last_gpu = cb.gpuSeconds();
         return std.mem.concat(p.a, u8, &.{ p.bytes(p.io[3]), p.bytes(p.io[4]), p.bytes(p.io[5]), p.bytes(p.io[6]) });
     }
 

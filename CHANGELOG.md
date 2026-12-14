@@ -4,6 +4,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 
 ## Unreleased
 
+- metal(flashnext): default `TF_FN_GX_SHARED=1` on M1-family Metal (`applegpu_g13`) too, after measuring the grouped expert launches faster than the recorded per-pair kernels at every width from 5 to 16 rows on an M1 Ultra (#2764).
+
 - cuda tfq6: the batched A8 MoE kernels quantize X once a projection and read the next block's words ahead (#7965). Thanks to @Bizuayeu.
 
 - Add Flash Next CUDA TP=4 world, collective, and per-rank follower MTP memory accounting support (TP=1/TP=2 defaults unchanged).

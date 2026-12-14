@@ -586,7 +586,7 @@ pub const gx_shared_defaults = [_]struct { backend: []const u8, generation: u32 
     .{ .backend = "metal", .generation = 15, .enabled = true },
     .{ .backend = "metal", .generation = 17, .enabled = false },
     .{ .backend = "metal", .generation = 16, .enabled = false },
-    .{ .backend = "metal", .generation = 13, .enabled = false },
+    .{ .backend = "metal", .generation = 13, .enabled = true },
     .{ .backend = "metal", .generation = 14, .enabled = false },
     .{ .backend = "metal", .generation = 18, .enabled = false },
     .{ .backend = "metal", .generation = 0, .enabled = false },
