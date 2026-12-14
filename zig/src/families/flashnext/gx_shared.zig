@@ -5,7 +5,7 @@ const name = "TF_FN_GX_SHARED";
 
 /// The device generation is applegpu_gN from the existing Metal detector, not an MTLGPUFamily number.
 pub fn defaultFor(backend: []const u8, generation: u32) bool {
-    return std.mem.eql(u8, backend, "metal") and generation == 15;
+    return std.mem.eql(u8, backend, "metal") and (generation == 13 or generation == 15);
 }
 
 pub fn parse(backend: []const u8, generation: u32, raw: ?[]const u8) !bool {
@@ -44,10 +44,11 @@ test "Flash Next grouped shared: strict flags and actual Metal loader retain one
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, loader, "r.gx_shared = try @import(\"gx_shared.zig\").on(\"metal\", r.device.generation());"));
 }
 
-test "Flash Next grouped shared: M5 default is off and M3 alone opts in" {
+test "Flash Next grouped shared: M5 default is off and M1 and M3 opt in" {
     try std.testing.expect(!try parse("metal", 17, null));
     try std.testing.expect(try parse("metal", 15, null));
-    for ([_]u32{ 0, 9, 10, 13, 14, 16, 18 }) |generation| {
+    try std.testing.expect(try parse("metal", 13, null));
+    for ([_]u32{ 0, 9, 10, 14, 16, 18 }) |generation| {
         try std.testing.expect(!try parse("metal", generation, null));
     }
 }

@@ -4,6 +4,7 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 
 ## Unreleased
 
+- metal(flashnext): default `TF_FN_GX_SHARED=1` on M1-family Metal (`applegpu_g13`) too, after measuring the grouped expert launches faster than the recorded per-pair kernels at every width from 5 to 16 rows on an M1 Ultra (#2764).
 - core: add openModelLazyPrefixes, expectSpan, and offset-sorted parallel pread (#12444). Thanks to @jayleaton.
 
 - kimi metal: catch compact log stores in the KDA replay order test (#12475). Thanks to @jishnuvenugopal.
