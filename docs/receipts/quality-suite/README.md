@@ -34,6 +34,15 @@ these files, and a host test checks that the two agree.
   item instead of scoring it wrong, and the rerun at a 512-token floor scores MMLU 68/73
   (27 replies rambled past the floor with no letter and stay unscored) and long_context 8/8.
 
+- **Fleet rerun, 2026-12-14.** The same receipt re-runs the suite from upstream main
+  (`1ce28b963`) against the same served checkpoint (llama.cpp on jarvis-ml :8091). The suite
+  itself is unchanged since `fabe4c2fb5` — `tools/quality_suite.py` and
+  `web/tensorfold_web/quality.py` are byte-identical across the two heads — so the digest
+  stays `cb6d38c977a7` and the run IS comparable to the 2026-12-03 one: 177/228 (77.6%) —
+  gsm8k 81/100, mmlu 69/100, instructions 19/20, long_context 8/8, unscored 0, against
+  176/228 (gsm8k 83, mmlu 66) eleven days earlier. Both deltas sit inside greedy-rounding
+  noise on identical items.
+
 Rerun one:
 
 ```sh
