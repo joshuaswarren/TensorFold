@@ -11,23 +11,23 @@
  },
  "model": "qwen3.8-27b-64k",
  "checkpoint": "qwen3.8-27b-64k",
- "engine": "llama.cpp (jarvis-ml :8091, the router qwen38-server); eval code: ashhart/TensorFold main 1ce28b963",
+ "engine": "llama.cpp (jarvis-ml :8091, the router qwen38-server); eval code: ashhart/TensorFold main 15c2c73952",
  "machine": "jarvis-ml host (RTX 3090), driven from omp-studio-local",
- "seconds": 1527.8,
+ "seconds": 1539.6,
  "quality": {
   "overall": {
    "items": 228,
-   "passed": 177,
+   "passed": 175,
    "unscored": 0
   },
   "categories": {
    "gsm8k": {
     "items": 100,
-    "passed": 81
+    "passed": 83
    },
    "mmlu": {
     "items": 100,
-    "passed": 69
+    "passed": 65
    },
    "instructions": {
     "items": 20,
@@ -213,7 +213,7 @@
    "id": "gsm8k-348",
    "passed": true,
    "read": "10",
-   "text": "Old daily revenue: 10 \u00d7 $100 = $1,000  \nNew daily revenue: 5 \u00d7 $220 = $1,100  \nIncrease: $1,100 \u2212 $1,000 = $100  \nPercentage increase: ($100 / $1,000) \u00d7 100 = 10%\n\nAnswer: 10"
+   "text": "Old daily revenue: 10 \u00d7 $100 = $1,000  \nNew daily revenue: 5 \u00d7 $220 = $1,100  \nIncrease: $1,100 \u2212 $1,000 = $100  \nPercentage increase: $100 / $1,000 = 10%\n\nAnswer: 10"
   },
   {
    "category": "gsm8k",
@@ -234,7 +234,7 @@
    "id": "gsm8k-381",
    "passed": true,
    "read": "67",
-   "text": "Cho hiked: 14 \u00d7 8 = 112 km  \nChloe hiked: 9 \u00d7 5 = 45 km  \nDifference: 112 \u2212 45 = 67 km  \n\nAnswer: 67"
+   "text": "Cho hiked: 14 \u00d7 8 = 112 kilometers.  \nChloe hiked: 9 \u00d7 5 = 45 kilometers.  \nDifference: 112 \u2212 45 = 67 kilometers.\n\nAnswer: 67"
   },
   {
    "category": "gsm8k",
@@ -248,28 +248,28 @@
    "id": "gsm8k-429",
    "passed": true,
    "read": "13",
-   "text": "Indras has 6 letters.\n\nHalf of 6 is 3, and 4 more than that is 7, so her sister\u2019s name has 7 letters.\n\nTotal: 6 + 7 = 13.\n\nAnswer: 13"
+   "text": "Indras has 6 letters.\n\nHalf of 6 is 3, and 4 more than that is 7.\n\nTotal letters: 6 + 7 = 13.\n\nAnswer: 13"
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-436",
    "passed": true,
    "read": "15",
-   "text": "The cake is cut into 8 equal pieces, so each piece weighs 20 \u00f7 8 = 2.5 ounces.\n\nRory and her mom eat 2 pieces: 2 \u00d7 2.5 = 5 ounces.\n\nRemaining cake: 20 \u2212 5 = 15 ounces.\n\nAnswer: 15"
+   "text": "The cake is cut into 8 equal pieces, so each piece weighs 20 \u00f7 8 = 2.5 ounces.\n\nRory and her mom each have one piece, so 2 pieces are taken: 2 \u00d7 2.5 = 5 ounces.\n\nRemaining cake: 20 \u2212 5 = 15 ounces.\n\nAnswer: 15"
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-440",
    "passed": true,
    "read": "98",
-   "text": "The length is 3 yards = 9 feet.\n\nWidth = 360 \u00f7 9 = 40 feet.\n\nPerimeter = 2(9 + 40) = 98 feet.\n\nAnswer: 98"
+   "text": "The length is 3 yards = 9 feet.\n\nWidth = area \u00f7 length = 360 \u00f7 9 = 40 feet.\n\nPerimeter = 2 \u00d7 (9 + 40) = 98 feet.\n\nAnswer: 98"
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-443",
    "passed": false,
-   "read": "cut at 512 tokens (no number)",
-   "text": "Jon\u2019s total time: 40 + 80 + 50 = 170 minutes.\n\nJames\u2019s total time: 170 + 10 = 180 minutes.\n\nJames\u2019s"
+   "read": "cut at 512 tokens (180)",
+   "text": "Jon\u2019s total time: 40 + 80 + 50 = 170 minutes.\n\nJames\u2019s total time: 170 + 10 = 180 minutes.\n\nJames\u2019s swim: 10% faster than 40 minutes = 36 minutes.  \nJames\u2019s bike: 80 + 5 = 85 minutes.\n\nJames\u2019s run: 180 \u2212 "
   },
   {
    "category": "gsm8k",
@@ -304,7 +304,7 @@
    "id": "gsm8k-526",
    "passed": true,
    "read": "21",
-   "text": "The new device adds 2 kilowatt-hours per day.\n\nDaily cost increase:  \n2 \u00d7 $1.50 = $3.00\n\nWeekly cost increase:  \n7 \u00d7 $3.00 = $21.00\n\nAnswer: 21"
+   "text": "The new device adds 2 kilowatt-hours per day.\n\nWeekly added consumption: 2 \u00d7 7 = 14 kilowatt-hours.\n\nCost difference: 14 \u00d7 $1.50 = $21.\n\nAnswer: 21"
   },
   {
    "category": "gsm8k",
@@ -360,7 +360,7 @@
    "id": "gsm8k-603",
    "passed": true,
    "read": "1800",
-   "text": "Ruiz makes 120 pounds in 2 hours, so his rate is 60 pounds per hour.  \nMarissa makes 3/4 of 120 pounds per hour, which is 90 pounds per hour.  \n\nTogether in 12 hours: (60 + 90) \u00d7 12 = 1800 pounds.\n\nAnswer: 1800"
+   "text": "Ruiz makes 120 pounds in 2 hours, so his rate is 60 pounds per hour.\n\nMarissa makes 3/4 of 120 pounds per hour:\n3/4 \u00d7 120 = 90 pounds per hour.\n\nTogether in 12 hours:\n(60 + 90) \u00d7 12 = 150 \u00d7 12 = 1800 pounds.\n\nAnswer: 1800"
   },
   {
    "category": "gsm8k",
@@ -381,7 +381,7 @@
    "id": "gsm8k-613",
    "passed": true,
    "read": "93000",
-   "text": "1000 members \u00d7 3 posts/day = 3000 posts/day  \nMarch has 31 days, so 3000 \u00d7 31 = 93,000 posts\n\nAnswer: 93000"
+   "text": "1000 members \u00d7 3 posts/day = 3,000 posts per day.  \nMarch has 31 days, so 3,000 \u00d7 31 = 93,000 posts.\n\nAnswer: 93000"
   },
   {
    "category": "gsm8k",
@@ -442,9 +442,9 @@
   {
    "category": "gsm8k",
    "id": "gsm8k-709",
-   "passed": false,
-   "read": "cut at 512 tokens (2)",
-   "text": "Chocolate rate: 100 \u00f7 2 = "
+   "passed": true,
+   "read": "3000",
+   "text": "Chocolate rate: 100 \u00f7 2 = 50 quarts/hour.  \nVanilla rate: 50 \u00f7 4 = 12.5 quarts/hour.  \n\nTotal rate: 50 + 12.5 = 62.5 quarts/hour.  \nIn 48 hours: 62.5 \u00d7 48 = 3000 quarts.\n\nAnswer: 3000"
   },
   {
    "category": "gsm8k",
@@ -477,9 +477,9 @@
   {
    "category": "gsm8k",
    "id": "gsm8k-806",
-   "passed": false,
-   "read": "cut at 512 tokens (no answer)",
-   "text": ""
+   "passed": true,
+   "read": "70",
+   "text": "Third graders: 340 passed  \nFourth graders: 40 passed  \nFourth-grade pass rate: 40/100 = 40%  \nFifth-grade pass rate: 2 \u00d7 40% = 80%, so 80% of 400 = 320 passed  \n\nTotal passed: 340 + 40 + 320 = 700  \nTotal students: 500 + 100 + 400 = 1000  \n\nOverall pass rate: 700/1000 = 70%\n\nAnswer: 70%"
   },
   {
    "category": "gsm8k",
@@ -500,7 +500,7 @@
    "id": "gsm8k-824",
    "passed": true,
    "read": "52",
-   "text": "Kimberly bought 8 \u00d7 11 = 88 tins of cat food.  \nShe bought 6 \u00d7 6 = 36 tins of dog food.  \nDifference: 88 \u2212 36 = 52.\n\nAnswer: 52"
+   "text": "Kimberly bought 8 \u00d7 11 = 88 tins of cat food.  \nShe bought 6 \u00d7 6 = 36 tins of dog food.  \n\n88 \u2212 36 = 52\n\nAnswer: 52"
   },
   {
    "category": "gsm8k",
@@ -540,30 +540,30 @@
   {
    "category": "gsm8k",
    "id": "gsm8k-880",
-   "passed": false,
-   "read": "cut at 512 tokens (no number)",
-   "text": "Sarah sells 20 meters at $2 per meter:  \n20 \u00d7 $2 = $40\n\nShe buys a new"
+   "passed": true,
+   "read": "10",
+   "text": "Sarah earns 20 \u00d7 $2 = $40 from selling the rope.  \nA new 20-meter rope costs 20 \u00d7 $1.50 = $30.  \nLeftover: $40 \u2212 $30 = $10.\n\nAnswer: 10"
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-902",
    "passed": true,
    "read": "8",
-   "text": "Five notebooks cost 5 \u00d7 $1.50 = $7.50.  \nAdding the ballpen: $7.50 + $0.50 = $8.00.\n\nAnswer: 8.00"
+   "text": "5 notebooks cost 5 \u00d7 $1.50 = $7.50.  \nAdding the ballpen: $7.50 + $0.50 = $8.00.\n\nAnswer: 8.00"
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-928",
    "passed": true,
    "read": "60",
-   "text": "Monday: 39  \nTuesday: 2 \u00d7 39 = 78  \nWednesday: 78  \nThursday: 48  \nFriday: 57  \n\nTotal = 39 + 78 + 78 + 48 + 57 = 300  \nAverage = 300 \u00f7 5 = 60  \n\nAnswer: 60"
+   "text": "Monday: 39  \nTuesday and Wednesday: 2 \u00d7 39 = 78 each  \nThursday: 48  \nFriday: 57  \n\nTotal = 39 + 78 + 78 + 48 + 57 = 300  \nAverage = 300 \u00f7 5 = 60  \n\nAnswer: 60"
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-930",
    "passed": true,
    "read": "14",
-   "text": "Sophie already has 31 + 8 + 9 = 48 toys.\n\nThe tube of bouncy balls brings the total to 62, so the tube had 62 \u2212 48 = 14 bouncy balls.\n\nAnswer: 14"
+   "text": "Sophie already has 31 + 8 + 9 = 48 toys.\n\nThe bouncy balls bring the total to 62, so the tube had 62 \u2212 48 = 14 bouncy balls.\n\nAnswer: 14"
   },
   {
    "category": "gsm8k",
@@ -582,16 +582,16 @@
   {
    "category": "gsm8k",
    "id": "gsm8k-1005",
-   "passed": true,
-   "read": "1490",
-   "text": "Females initially: \\( \\frac{3}{5} \\times 50 = 30 \\)\n\nBabies per month: \\( 30 \\times 4 = 120 \\)\n\nBabies in a year: \\( 120 \\times 12 = 1440 \\)\n\nTotal after a year: \\( 50 + 1440 = 1490 \\)\n\nAnswer: 1490"
+   "passed": false,
+   "read": "cut at 512 tokens (no answer)",
+   "text": ""
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-1050",
    "passed": false,
-   "read": "cut at 512 tokens (325)",
-   "text": "She drove 325 km per day for 4 days:\n\n325"
+   "read": "cut at 512 tokens (no answer)",
+   "text": ""
   },
   {
    "category": "gsm8k",
@@ -605,14 +605,14 @@
    "id": "gsm8k-1079",
    "passed": true,
    "read": "10",
-   "text": "The watch was bought by Mr. Rogers at 75% of $2000:\n\n\\[\n0.75 \\times 2000 = 1500\n\\]\n\nHe sold it at 120% of his buying price:\n\n\\[\n1.20 \\times 1500 = 1800\n\\]\n\nThe friend paid $1800 instead of $2000, so the discount is:\n\n\\[\n2000 - 1800 = 200\n\\]\n\nAs a percentage of the original price:\n\n\\[\n\\frac{200}{2000} \\times 100 = 10\\%\n\\]\n\nAnswer: 10"
+   "text": "Original price = $2000.\n\nMr. Rogers bought it at 75%:  \n$2000 \u00d7 0.75 = $1500.\n\nHe sold it at 120% of his buying price:  \n$1500 \u00d7 1.20 = $1800.\n\nDiscount from original price:  \n$2000 \u2212 $1800 = $200.\n\nPercentage discount:  \n$200 / $2000 = 0.10 = 10%.\n\nAnswer: 10"
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-1084",
    "passed": true,
    "read": "20",
-   "text": "Let Sam get \\(S\\) feet. Harry gets \\(S + 60\\).\n\n\\[\nS + (S + 60) = 100\n\\]\n\\[\n2S + 60 = 100\n\\]\n\\[\n2S = 40\n\\]\n\\[\nS = 20\n\\]\n\nAnswer: 20"
+   "text": "Let Sam get \\(S\\) feet. Then Harry gets \\(S + 60\\) feet.\n\n\\[\nS + (S + 60) = 100\n\\]\n\\[\n2S + 60 = 100\n\\]\n\\[\n2S = 40\n\\]\n\\[\nS = 20\n\\]\n\nAnswer: 20"
   },
   {
    "category": "gsm8k",
@@ -640,7 +640,7 @@
    "id": "gsm8k-1118",
    "passed": true,
    "read": "5",
-   "text": "Initial males: 4 guppies + 3 goldfish = 7  \nInitial females: 7 guppies + 5 goldfish = 12  \n\nAdded males: 2 guppies + 2 goldfish = 4  \nAdded females: 1 guppy + 3 goldfish = 4  \n\nTotal males: 7 + 4 = 11  \nTotal females: 12 + 4 = 16  \n\nDifference: 16 \u2212 11 = 5\n\nAnswer: 5"
+   "text": "Initial males: 4 + 3 = 7  \nInitial females: 7 + 5 = 12  \n\nBought males: 2 + 2 = 4  \nBought females: 1 + 3 = 4  \n\nTotal males: 7 + 4 = 11  \nTotal females: 12 + 4 = 16  \n\nDifference: 16 \u2212 11 = 5\n\nAnswer: 5"
   },
   {
    "category": "gsm8k",
@@ -674,8 +674,8 @@
    "category": "gsm8k",
    "id": "gsm8k-1161",
    "passed": false,
-   "read": "cut at 512 tokens (40)",
-   "text": "He starts with 80 m\u00b2.\n\n- Sells half: 80 \u00d7 1/2 = 40 m\u00b2"
+   "read": "140",
+   "text": "He starts with 80 m\u00b2.\n\n- Sells half: 80 \u00d7 1/2 = 40 m\u00b2 for $50.\n- Sells another 1/4: 80 \u00d7 1/4 = 20 m\u00b2 for $30.\n- Remaining land: 80 \u2212 40 \u2212 20 = 20 m\u00b2.\n- Sells remaining at $3/m\u00b2: 20 \u00d7 3 = $60.\n\nTotal earnings: 50 + 30 + 60 = 140.\n\nAnswer: 140"
   },
   {
    "category": "gsm8k",
@@ -703,14 +703,14 @@
    "id": "gsm8k-1238",
    "passed": true,
    "read": "520",
-   "text": "Per week, Bud spends:\n\n- Pasta: $1.00  \n- Cheddar: $3.00  \n- Gruyere: twice $3.00 = $6.00  \n\nTotal per week = $1 + $3 + $6 = $10.\n\nIn one year (52 weeks): $10 \u00d7 52 = $520.\n\nAnswer: 520"
+   "text": "Per week: $1.00 + $3.00 + $6.00 = $10.00.  \nIn one year (52 weeks): 52 \u00d7 $10.00 = $520.00.\n\nAnswer: 520"
   },
   {
    "category": "gsm8k",
    "id": "gsm8k-1243",
    "passed": true,
    "read": "50",
-   "text": "The discounted bag costs $18.00 \u2212 $3.00 = $15.00.\n\nEach stick costs $15.00 \u00f7 30 = $0.50, which is 50 cents.\n\nAnswer: 50"
+   "text": "The discounted bag costs $18.00 \u2212 $3.00 = $15.00.  \nWith 30 sticks, each stick costs $15.00 \u00f7 30 = $0.50, or 50 cents.\n\nAnswer: 50"
   },
   {
    "category": "gsm8k",
@@ -724,7 +724,7 @@
    "id": "gsm8k-1284",
    "passed": true,
    "read": "25",
-   "text": "At the end of the first street: 5 children.\n\nOn the second street, each child is joined by 1 more child:\n5 \u00d7 2 = 10 children.\n\nOn the third street, each of those 10 children is joined by 2 more children:\n10 \u00d7 3 = 30 children.\n\nThen the original 5 children leave:\n30 \u2212 5 = 25 children.\n\nAnswer: 25"
+   "text": "At the end of the first street, there are 5 children.\n\nOn the second street, each child is joined by 1 more child, so the group doubles:\n5 \u00d7 2 = 10 children.\n\nOn the third street, each child is joined by 2 more children, so each child becomes a group of 3:\n10 \u00d7 3 = 30 children.\n\nThen the original 5 children leave:\n30 \u2212 5 = 25 children.\n\nAnswer: 25"
   },
   {
    "category": "gsm8k",
@@ -764,9 +764,9 @@
   {
    "category": "mmlu",
    "id": "mmlu-294",
-   "passed": true,
-   "read": "D",
-   "text": "D"
+   "passed": false,
+   "read": "cut at 512 tokens (no answer)",
+   "text": ""
   },
   {
    "category": "mmlu",
@@ -813,9 +813,9 @@
   {
    "category": "mmlu",
    "id": "mmlu-1839",
-   "passed": true,
-   "read": "A",
-   "text": "A"
+   "passed": false,
+   "read": "cut at 512 tokens (no answer)",
+   "text": ""
   },
   {
    "category": "mmlu",
@@ -869,9 +869,9 @@
   {
    "category": "mmlu",
    "id": "mmlu-2583",
-   "passed": true,
-   "read": "B",
-   "text": "B"
+   "passed": false,
+   "read": "cut at 512 tokens (no answer)",
+   "text": ""
   },
   {
    "category": "mmlu",
@@ -1240,9 +1240,9 @@
   {
    "category": "mmlu",
    "id": "mmlu-10921",
-   "passed": true,
-   "read": "C",
-   "text": "C"
+   "passed": false,
+   "read": "cut at 512 tokens (no answer)",
+   "text": ""
   },
   {
    "category": "mmlu",
@@ -1338,9 +1338,9 @@
   {
    "category": "mmlu",
    "id": "mmlu-12191",
-   "passed": true,
-   "read": "D",
-   "text": "D"
+   "passed": false,
+   "read": "cut at 512 tokens (no answer)",
+   "text": ""
   },
   {
    "category": "mmlu",
@@ -1422,9 +1422,9 @@
   {
    "category": "mmlu",
    "id": "mmlu-13349",
-   "passed": false,
-   "read": "cut at 512 tokens (no answer)",
-   "text": ""
+   "passed": true,
+   "read": "B",
+   "text": "B"
   },
   {
    "category": "mmlu",
@@ -1459,7 +1459,7 @@
    "id": "if-json-city",
    "passed": true,
    "read": "all checks",
-   "text": "{\n  \"city\": \"Tokyo\",\n  \"country\": \"Japan\",\n  \"population\": 14000000\n}"
+   "text": "{\"city\": \"Tokyo\", \"country\": \"Japan\", \"population\": 14000000}"
   },
   {
    "category": "instructions",
@@ -1473,7 +1473,7 @@
    "id": "if-no-comma",
    "passed": true,
    "read": "all checks",
-   "text": "Autumn paints the trees in gold and red. Crisp air fills the quiet woods."
+   "text": "The leaves turn gold and red. The air feels crisp and cool."
   },
   {
    "category": "instructions",
@@ -1487,14 +1487,14 @@
    "id": "if-uppercase",
    "passed": true,
    "read": "all checks",
-   "text": "SAFETY FIRST. CHECK YOUR SURROUNDINGS."
+   "text": "SAFETY FIRST. ALWAYS WEAR PROTECTIVE GEAR."
   },
   {
    "category": "instructions",
    "id": "if-ends-with",
    "passed": true,
    "read": "all checks",
-   "text": "Hi, just a quick reminder about our meeting tomorrow at 10 a.m. in Room 2B. Please bring the latest draft. See you then."
+   "text": "Hi, just a quick note to confirm our meeting tomorrow at 10 a.m. in Room 2B. Please bring the latest draft. See you then."
   },
   {
    "category": "instructions",
@@ -1515,21 +1515,21 @@
    "id": "if-bullets-3",
    "passed": true,
    "read": "all checks",
-   "text": "- It improves cognitive flexibility and problem-solving skills.\n- It opens up career opportunities and global communication.\n- It deepens cultural understanding and personal connections."
+   "text": "- It improves communication and helps you connect with more people.\n- It can boost cognitive skills such as memory and problem-solving.\n- It opens up more career and travel opportunities."
   },
   {
    "category": "instructions",
    "id": "if-paragraphs-2",
    "passed": true,
    "read": "all checks",
-   "text": "The sea is a vast body of saltwater that covers most of the Earth's surface. Its waves, tides, and currents shape coastlines and support countless forms of marine life.\n\nThe sea has long inspired human curiosity, trade, exploration, and art. From quiet shorelines to deep ocean trenches, it remains both beautiful and mysterious."
+   "text": "The sea is a vast body of saltwater that covers most of the Earth's surface. Its waves, tides, and currents shape coastlines and support countless forms of marine life.\n\nThe sea has long inspired human curiosity, trade, exploration, and art. From gentle shorelines to deep ocean trenches, it remains both beautiful and powerful."
   },
   {
    "category": "instructions",
    "id": "if-keyword-3",
    "passed": true,
    "read": "all checks",
-   "text": "Gardens are green spaces where green plants grow, and the green leaves catch the morning light."
+   "text": "In a quiet garden, green leaves shimmer in the morning light. A green path winds between beds of flowers, and the green scent of fresh soil invites calm."
   },
   {
    "category": "instructions",
@@ -1543,7 +1543,7 @@
    "id": "if-exclude",
    "passed": true,
    "read": "all checks",
-   "text": "Waves lap against a wide, pale shore where shells glitter in the foam. Gulls wheel overhead as the tide draws back over smooth stones and driftwood."
+   "text": "Waves lap against a wide, pale shore where shells glitter in the foam. Gulls wheel overhead as the tide draws back over smooth pebbles and wet driftwood."
   },
   {
    "category": "instructions",
@@ -1578,7 +1578,7 @@
    "id": "if-quote",
    "passed": true,
    "read": "all checks",
-   "text": "\"A library is a place that collects, preserves, and provides access to books and other resources for learning, research, and enjoyment.\""
+   "text": "\"A library is a place for borrowing books, accessing information, and learning.\""
   },
   {
    "category": "long_context",

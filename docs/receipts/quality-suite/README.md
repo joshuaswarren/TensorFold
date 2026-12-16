@@ -43,6 +43,15 @@ these files, and a host test checks that the two agree.
   176/228 (gsm8k 83, mmlu 66) eleven days earlier. Both deltas sit inside greedy-rounding
   noise on identical items.
 
+- **Fleet rerun, 2026-12-16.** The same receipt re-runs the suite from upstream main
+  (`15c2c73952`) against the same served checkpoint (llama.cpp on jarvis-ml :8091, reached
+  over an ssh forward while the service restarted). The suite files are again unchanged —
+  only `tools/quality_suite.py` moved since `1ce28b963`, and the digest stays
+  `cb6d38c977a7`: 175/228 (76.8%) — gsm8k 83/100, mmlu 65/100, instructions 19/20,
+  long_context 8/8, unscored 0. GSM8K and MMLU each moved a few items against the
+  2026-12-14 run (177/228); both deltas sit inside greedy-rounding noise on identical
+  items, three runs now agreeing within ±2.
+
 Rerun one:
 
 ```sh
