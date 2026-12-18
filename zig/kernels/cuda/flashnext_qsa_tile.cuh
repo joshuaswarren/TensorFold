@@ -85,3 +85,86 @@ __global__ void __launch_bounds__(256) scores(const __nv_bfloat16* IQ,
     scores_body<R, HI, false>(IQ, POOLED, POS0, SC, NB, RATIO, TOP, rows, Pg{});
 }
 }  // namespace qsa_tile
+
+namespace qsa_tile {
+// scores_tc: the opt-in Tensor Core path (TF_FLASHNEXT_QSA_TC_INDEX=1): m16n8k16 BF16 MMA with FP32
+// accumulators. Same formula as scores_body — sum_h max(q . k, 0) / sqrt(DI) — but the MMA's reduction
+// order is not warp_sum's bit order, so its outputs are not bit-identical: it runs only when asked.
+// One CTA stages a [BN][DI] pooled-block tile (XOR chunk-swizzled, conflict-free fragment reads) and
+// every warp keeps its four queries' A fragments in registers for the whole tile (no query SMEM).
+template <bool PAGED>
+__device__ __forceinline__ void scores_tc_body(const __nv_bfloat16* IQ,
+                                               const __nv_bfloat16* POOLED, const int* POS0,
+                                               float* SC, int NB, int RATIO, int TOP, int rows,
+                                               const Pg& pg) {
+    constexpr int BM = 32;                                // 8 warps, 4 query rows a warp (m16 = 4 rows x HI)
+    constexpr int BN = 64;                                // pooled blocks a CTA column tile, 8 n8 tiles a warp
+    __shared__ __nv_bfloat16 sb[BN][DI];
+    const int r0 = blockIdx.x * BM, n0 = blockIdx.y * BN;
+    const int pos0 = POS0[0];
+    const int last = min(r0 + BM, rows) - 1;
+    const int cmax = (pos0 + last + 1) / RATIO;
+    if (cmax <= TOP || n0 >= cmax) return;
+    // stage the tile: 1024 16-byte chunks over 256 threads, physical chunk swizzled by row
+    for (int e = threadIdx.x; e < BN * DI / 8; e += blockDim.x) {
+        const int n = e / (DI / 8), c = e % (DI / 8);
+        const int b = min(n0 + n, cmax - 1);
+        const __nv_bfloat16* kb = POOLED + (PAGED ? page_row(pg, b, pg.ptok / RATIO, DI) : static_cast<long long>(b) * DI);
+        tf_common::cp16(&sb[n][qmm_frag::swz<8>(n, c) * 8], kb + 8 * c);
+    }
+    qmm_frag::commit();
+
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, gid = lane >> 2, tig = lane & 3;
+    // A fragments: m = query * HI + head; a lane holds rows gid and gid + 8, k pairs 2tig and 2tig + 8
+    // a k16 step. Padded query rows re-read the last row's values; the epilogue never writes them.
+    uint32_t qa[8][4];
+    const __nv_bfloat16* ap0 = IQ + (static_cast<long long>(min(r0 + warp * 4 + (gid >> 2), rows - 1)) * 4 + (gid & 3)) * DI;
+    const __nv_bfloat16* ap1 = IQ + (static_cast<long long>(min(r0 + warp * 4 + ((gid + 8) >> 2), rows - 1)) * 4 + (gid & 3)) * DI;
+#pragma unroll
+    for (int s = 0; s < 8; ++s) {
+        qa[s][0] = *reinterpret_cast<const uint32_t*>(ap0 + 16 * s + 2 * tig);
+        qa[s][1] = *reinterpret_cast<const uint32_t*>(ap1 + 16 * s + 2 * tig);
+        qa[s][2] = *reinterpret_cast<const uint32_t*>(ap0 + 16 * s + 2 * tig + 8);
+        qa[s][3] = *reinterpret_cast<const uint32_t*>(ap1 + 16 * s + 2 * tig + 8);
+    }
+    qmm_frag::wait<0>();
+    __syncthreads();
+
+    float d[BN / 8][4];
+#pragma unroll
+    for (int nt = 0; nt < BN / 8; ++nt)
+#pragma unroll
+        for (int s = 0; s < 8; ++s) {
+            const int n = nt * 8 + gid;
+            const uint32_t b0 = *reinterpret_cast<const uint32_t*>(&sb[n][qmm_frag::swz<8>(n, 2 * s) * 8 + 2 * tig]);
+            const uint32_t b1 = *reinterpret_cast<const uint32_t*>(&sb[n][qmm_frag::swz<8>(n, 2 * s + 1) * 8 + 2 * tig]);
+            if (s == 0) qmm_frag::mma0(d[nt], qa[0], b0, b1);
+            else qmm_frag::mma(d[nt], qa[s], b0, b1);
+        }
+
+    // relu the per-head dots, then sum each query's four heads: m rows 4q + h sit in lane bits 2,3.
+    const float scale = __fsqrt_rn(static_cast<float>(DI));
+#pragma unroll
+    for (int nt = 0; nt < BN / 8; ++nt) {
+        float lo0 = fmaxf(d[nt][0], 0.0f), lo1 = fmaxf(d[nt][1], 0.0f);
+        float hi0 = fmaxf(d[nt][2], 0.0f), hi1 = fmaxf(d[nt][3], 0.0f);
+        lo0 += __shfl_xor_sync(0xFFFFFFFFu, lo0, 4); lo0 += __shfl_xor_sync(0xFFFFFFFFu, lo0, 8);
+        lo1 += __shfl_xor_sync(0xFFFFFFFFu, lo1, 4); lo1 += __shfl_xor_sync(0xFFFFFFFFu, lo1, 8);
+        hi0 += __shfl_xor_sync(0xFFFFFFFFu, hi0, 4); hi0 += __shfl_xor_sync(0xFFFFFFFFu, hi0, 8);
+        hi1 += __shfl_xor_sync(0xFFFFFFFFu, hi1, 4); hi1 += __shfl_xor_sync(0xFFFFFFFFu, hi1, 8);
+        if ((gid & 3) != 0) continue;                    // one lane a (query, col pair) writes
+        const int b = n0 + nt * 8 + 2 * tig;
+#pragma unroll
+        for (int half = 0; half < 2; ++half) {
+            const int r = r0 + warp * 4 + (gid >> 2) + 2 * half;
+            if (r >= rows) break;
+            const int complete = (pos0 + r + 1) / RATIO;
+            if (complete <= TOP) continue;
+            const float v0 = half ? hi0 : lo0, v1 = half ? hi1 : lo1;
+            if (b < complete) SC[static_cast<long long>(r) * NB + b] = __fdiv_rn(v0, scale);
+            if (b + 1 < complete) SC[static_cast<long long>(r) * NB + b + 1] = __fdiv_rn(v1, scale);
+        }
+    }
+}
+
+}  // namespace qsa_tile

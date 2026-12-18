@@ -62,3 +62,14 @@ extern "C" __global__ void __launch_bounds__(256)
                                        fn_lanes::pos(LI, l), SC + static_cast<long long>(r0) * NB, NB, RATIO, TOP, rows,
                                        Pg{});
 }
+
+// TF_FLASHNEXT_QSA_TC_INDEX=1 over a shared round's lanes, lane blockIdx.z (fn_qsa_scores_lanes' table).
+extern "C" __global__ void __launch_bounds__(256)
+    fn_qsa_scores_tc_lanes(const __nv_bfloat16* IQ, const unsigned long long* LP,
+                           const int* LI, float* SC, int NB, int RATIO, int TOP) { flashnext_pdl::enter();
+    const int l = blockIdx.z, rows = fn_lanes::rows(LI, l), r0 = fn_lanes::row0(LI, l);
+    if (static_cast<int>(blockIdx.x) * 32 >= rows) return;
+    qsa_tile::scores_tc_body<false>(IQ + static_cast<long long>(r0) * 4 * 128, fn_lanes::at(LP, l, 3),
+                                    fn_lanes::pos(LI, l), SC + static_cast<long long>(r0) * NB, NB, RATIO, TOP, rows,
+                                    Pg{});
+}

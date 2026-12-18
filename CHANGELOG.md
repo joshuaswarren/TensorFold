@@ -20,6 +20,8 @@ Add native 100% bit-exact Mistral 5 Nano BF16/MXFP4 inference support to the sta
 
 - qwen4(cuda): fuse hyper-connection projections across decode and verify rows (#7816, thanks @aakaash9)
 
+- flashnext(cuda): opt-in `TF_FLASHNEXT_QSA_TC_INDEX` scores the QSA indexer on BF16 tensor cores (`m16n8k16`, fp32 accumulators); same formula, different reduction order, so opt-in only (#10120)
+
 
 
 - qwen,cuda: wire Jacobian lens recording with safe ring and media ownership (#10098, refs #3788)

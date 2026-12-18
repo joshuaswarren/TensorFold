@@ -76,11 +76,15 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
             pool_paged: cuda.Function,
             pool_media_paged: cuda.Function,
             scores_paged: cuda.Function,
+            /// Opt-in BF16 tensor-core indexer scores (TF_FLASHNEXT_QSA_TC_INDEX=1): same formula, not the same bits.
+            scores_tc: cuda.Function,
+            scores_tc_paged: cuda.Function,
             chunks_ahead_paged: cuda.Function,
             /// A shared round's lanes in one launch a kernel (flashnext_attn_lanes.cuh, TF_FLASHNEXT_ATTN_LANES=1).
             prep_lanes: cuda.Function,
             pool_lanes: cuda.Function,
             scores_lanes: cuda.Function,
+            scores_tc_lanes: cuda.Function,
             chunks_lanes: cuda.Function,
             merge_lanes: cuda.Function,
             chunks_one_paged: cuda.Function,
@@ -117,6 +121,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
             /// Entries ours run even with a captured set loaded (TF_FLASHNEXT_OWNED, read once at load).
             mixed: u32 = 0,
             pdl: bool = false,
+            qsa_tc: bool = false,
             hc: cuda.Module,
             attn: cuda.Module,
             emb: cuda.embed_rows.EmbedRows,
@@ -129,6 +134,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
                 var g: Glue = undefined;
                 g.mixed = mixedFromEnv();
                 g.pdl = try @import("cuda_pdl.zig").read(d);
+                g.qsa_tc = @import("sys").environment.read(bool, "TF_FLASHNEXT_QSA_TC_INDEX", false) catch false;
                 g.hc = try cuda.Module.load(d, if (flashnext_geom.isQwen4Moe(S)) cuda.kernels.flashnext_hc_qwen4 else cuda.kernels.flashnext_hc);
                 errdefer g.hc.unload();
                 g.attn = try cuda.Module.load(d, cuda.kernels.flashnext_attn);
@@ -179,10 +185,13 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
                     .pool_paged = try g.attn.function("fn_qsa_pool_paged"),
                     .pool_media_paged = try g.attn.function("fn_qsa_pool_media_paged"),
                     .scores_paged = try g.attn.function("fn_qsa_scores_paged"),
+                    .scores_tc = try g.attn.function("fn_qsa_scores_tc"),
+                    .scores_tc_paged = try g.attn.function("fn_qsa_scores_tc_paged"),
                     .chunks_ahead_paged = try g.attn.function("fn_attn_chunks_ahead_paged"),
                     .prep_lanes = try g.attn.function("fn_attn_prep_lanes"),
                     .pool_lanes = try g.attn.function("fn_qsa_pool_lanes"),
                     .scores_lanes = try g.attn.function("fn_qsa_scores_lanes"),
+                    .scores_tc_lanes = try g.attn.function("fn_qsa_scores_tc_lanes"),
                     .chunks_lanes = try g.attn.function("fn_attn_chunks_lanes"),
                     .merge_lanes = try g.attn.function("fn_attn_merge_lanes"),
                     .chunks_one_paged = try g.attn.function("fn_attn_chunks_one_paged"),
@@ -319,6 +328,10 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
                     // 8 rows and 256 blocks a CTA, every head, fn_qsa_scores' sums in its order (its bits)
                     ints(&a, &.{ nb, wt.index_ratio, wt.index_top, rows });
                     if (pg.pt != 0) a.add(pg);
+                    if (g.qsa_tc) {
+                        const f = if (pg.pt != 0) g.f.scores_tc_paged else g.f.scores_tc;
+                        return g.go(f, s, .{ cdiv(rows, 32), cdiv(blocks, 64), 1 }, 256, 0, &a);
+                    }
                     const f = if (pg.pt != 0) g.f.scores_paged else g.f.scores_tile;
                     return g.go(f, s, .{ cdiv(rows, 8), cdiv(blocks, 256), 1 }, 256, 0, &a);
                 }
@@ -354,6 +367,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
                 var a: cuda.Args = .{};
                 ptrs(&a, &.{ iq, lp, li, sc });
                 ints(&a, &.{ nb, wt.index_ratio, wt.index_top });
+                if (g.qsa_tc) return g.go(g.f.scores_tc_lanes, s, .{ cdiv(max_rows, 32), cdiv(max_blocks, 64), lanes }, 256, 0, &a);
                 try g.go(g.f.scores_lanes, s, .{ cdiv(max_rows, 8), cdiv(max_blocks, 256), lanes }, 256, 0, &a);
             }
 

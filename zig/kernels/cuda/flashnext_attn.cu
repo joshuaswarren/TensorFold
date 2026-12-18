@@ -582,4 +582,18 @@ extern "C" __global__ void __launch_bounds__(256)
     qsa_tile::scores_body<8, 4, true>(IQ, POOLED, POS0, SC, NB, RATIO, TOP, rows, pg);
 }
 
+// TF_FLASHNEXT_QSA_TC_INDEX=1: the same scores through BF16 tensor cores (qsa_tile::scores_tc_body).
+extern "C" __global__ void __launch_bounds__(256)
+    fn_qsa_scores_tc(const __nv_bfloat16* IQ, const __nv_bfloat16* POOLED,
+                     const int* POS0, float* SC, int NB, int RATIO, int TOP, int rows) { flashnext_pdl::enter();
+    qsa_tile::scores_tc_body<false>(IQ, POOLED, POS0, SC, NB, RATIO, TOP, rows, Pg{});
+}
+
+extern "C" __global__ void __launch_bounds__(256)
+    fn_qsa_scores_tc_paged(const __nv_bfloat16* IQ, const __nv_bfloat16* POOLED,
+                           const int* POS0, float* SC, int NB, int RATIO, int TOP, int rows,
+                           Pg pg) { flashnext_pdl::enter();
+    qsa_tile::scores_tc_body<true>(IQ, POOLED, POS0, SC, NB, RATIO, TOP, rows, pg);
+}
+
 #include "flashnext_attn_lanes.cuh"
