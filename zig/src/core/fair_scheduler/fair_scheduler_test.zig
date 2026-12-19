@@ -174,6 +174,40 @@ test "fair scheduler: bounded prefix-locality credit prefers warm turns without 
     _ = try s.cancel(30);
 }
 
+test "fair scheduler: hot-prefix match still applies past the inline running-hash buffer" {
+    var s = try FairScheduler.init(t.allocator, .{
+        .max_queued = 96,
+        .max_running = 74,
+        .step_token_budget = 1 << 60,
+        .locality = .{ .max_credit = 128, .tokens_per_credit = 64, .hot_prefix_bonus = 32 },
+    });
+    defer s.deinit();
+
+    const running: usize = 70;
+    for (0..running) |i| {
+        try s.enqueue(.{
+            .id = @intCast(i + 1),
+            .class = .interactive,
+            .prompt_tokens = 1 << 40,
+            .prefix_hash = 0x1000 + @as(u64, @intCast(i)),
+        });
+    }
+    var grants: [running]Admission = undefined;
+    const admitted = try s.admitBatch(&grants);
+    try t.expectEqual(running, admitted.len);
+    const first_running_hash = (0x1000 + @as(u64, admitted[0].id - 1));
+
+    try s.enqueue(.{ .id = 200, .class = .interactive, .prompt_tokens = 1 << 40, .warm_prefix_tokens = 512, .prefix_hash = first_running_hash });
+    try s.enqueue(.{ .id = 201, .class = .interactive, .prompt_tokens = 1 << 40, .warm_prefix_tokens = 512, .prefix_hash = 0xdead });
+
+    const hot = (try s.admit()).?;
+    try t.expectEqual(@as(u64, 200), hot.id);
+    try t.expectEqual(@as(u64, 40), hot.locality_credit);
+    const cold = (try s.admit()).?;
+    try t.expectEqual(@as(u64, 201), cold.id);
+    try t.expectEqual(@as(u64, 8), cold.locality_credit);
+}
+
 fn fillSyntheticKv(kv: []u32, visits: []u8, start: usize, end: usize) void {
     for (start..end) |i| {
         const prev: u32 = if (i == 0) 0x51a7c0de else kv[i - 1];

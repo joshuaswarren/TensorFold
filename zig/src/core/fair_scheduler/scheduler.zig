@@ -168,15 +168,35 @@ pub const FairScheduler = struct {
     pub fn admit(self: *FairScheduler) Error!?Admission {
         if (self.running_count >= self.config.max_running) return null;
         const avail = self.availableTokenBudget();
+        // Hot-prefix lookup is collected once per admission instead of rescanning every slot per candidate.
+        var hot_buf: [64]u64 = undefined;
+        var hot_count: usize = 0;
+        var hot_map: std.AutoHashMapUnmanaged(u64, void) = .empty;
+        defer hot_map.deinit(self.allocator);
+        for (self.slots.values()) |slot| {
+            if (slot.state != .running or slot.prefix_hash == 0) continue;
+            if (hot_count < hot_buf.len) {
+                hot_buf[hot_count] = slot.prefix_hash;
+            } else {
+                if (hot_map.count() == 0) for (hot_buf[0..hot_buf.len]) |h| try hot_map.put(self.allocator, h, {});
+                try hot_map.put(self.allocator, slot.prefix_hash, {});
+            }
+            hot_count += 1;
+        }
+        const hot_list = hot_buf[0..@min(hot_count, hot_buf.len)];
         var best_opt: ?CandidateKey = null;
         var base_best_opt: ?CandidateKey = null;
         for (self.slots.values()) |slot| {
             if (slot.state != .waiting) continue;
             if (slot.progress.remaining() > 0 and avail == 0) continue;
-            const loc = self.config.localityCredit(slot.warm_prefix_tokens, self.isHotPrefix(slot.prefix_hash));
+            const hot = slot.prefix_hash != 0 and
+                ((self.last_admitted_prefix orelse 0) == slot.prefix_hash or
+                    std.mem.indexOfScalar(u64, hot_list, slot.prefix_hash) != null or
+                    hot_map.contains(slot.prefix_hash));
+            const loc = self.config.localityCredit(slot.warm_prefix_tokens, hot);
             const key = self.candidateKey(slot, loc);
-            const base_key = self.candidateKey(slot, 0);
             if (best_opt == null or isBetterKey(key, best_opt.?)) best_opt = key;
+            const base_key = if (loc == 0) key else self.candidateKey(slot, 0);
             if (base_best_opt == null or isBetterKey(base_key, base_best_opt.?)) base_best_opt = base_key;
         }
         const best = best_opt orelse return null;
@@ -433,17 +453,6 @@ pub const FairScheduler = struct {
         const slot = self.slots.getPtr(id) orelse return error.UnknownRequest;
         if (slot.state != .running) return error.NotRunning;
         return slot;
-    }
-
-    fn isHotPrefix(self: *const FairScheduler, prefix_hash: u64) bool {
-        if (prefix_hash == 0) return false;
-        if (self.last_admitted_prefix) |last| {
-            if (last == prefix_hash) return true;
-        }
-        for (self.slots.values()) |slot| {
-            if (slot.state == .running and slot.prefix_hash == prefix_hash) return true;
-        }
-        return false;
     }
 
     fn candidateKey(self: *const FairScheduler, slot: Slot, locality_credit: u64) CandidateKey {
