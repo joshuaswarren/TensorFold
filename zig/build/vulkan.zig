@@ -122,6 +122,7 @@ pub const stage3_variants = [_]ShaderVariant{
     .{ .name = "rope_bf16", .src = "zig/kernels/vulkan/fast_rope.comp", .defines = &.{ "-DUSE_BF16", "-DORACLE_QWEN35" } },
     .{ .name = "sdpa_rows_bf16", .src = "zig/kernels/vulkan/sdpa_decode_native.comp", .defines = &.{ "-DBF16_IO", "-DSDPA_DIM=256", "-DSDPA_ROWS" } },
     .{ .name = "sdpa_decode_bf16", .src = "zig/kernels/vulkan/sdpa_decode_native.comp", .defines = &.{ "-DBF16_IO", "-DSDPA_DIM=256" } },
+    .{ .name = "sdpa_indexed_bf16", .src = "zig/kernels/vulkan/sdpa_decode_indexed.comp", .defines = &.{} },
     .{ .name = "gate_bf16", .src = "zig/kernels/vulkan/attention_gate.comp", .defines = &.{} },
     .{ .name = "rope_f32", .src = "zig/kernels/vulkan/fast_rope.comp", .defines = &.{"-DORACLE_QWEN35"} },
     .{ .name = "rope_f32_kcache", .src = "zig/kernels/vulkan/fast_rope.comp", .defines = &.{ "-DORACLE_QWEN35", "-DACT_OUT_BF16" } },
@@ -133,6 +134,7 @@ pub const stage3_shaders_src =
     \\pub const rope_bf16 align(4) = @embedFile("rope_bf16.spv").*;
     \\pub const sdpa_rows_bf16 align(4) = @embedFile("sdpa_rows_bf16.spv").*;
     \\pub const sdpa_decode_bf16 align(4) = @embedFile("sdpa_decode_bf16.spv").*;
+    \\pub const sdpa_indexed_bf16 align(4) = @embedFile("sdpa_indexed_bf16.spv").*;
     \\pub const gate_bf16 align(4) = @embedFile("gate_bf16.spv").*;
     \\pub const rope_f32 align(4) = @embedFile("rope_f32.spv").*;
     \\pub const rope_f32_kcache align(4) = @embedFile("rope_f32_kcache.spv").*;
@@ -248,7 +250,7 @@ pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     m.addImport("stage1_params", b.createModule(.{ .root_source_file = b.path("zig/src/vulkan/params.zig"), .target = target, .optimize = optimize }));
     // Host-test-only .comp sources: flag-pin tests match push flags against literal masks; shipped ELFs embed SPIR-V.
     const comp_files = b.addWriteFiles();
-    inline for (.{ "gated_delta_decode", "gated_delta_prefill_oracle", "fast_rope", "gdn_conv_decode", "gdn_split" }) |name|
+    inline for (.{ "gated_delta_decode", "gated_delta_prefill_oracle", "fast_rope", "gdn_conv_decode", "gdn_split", "sdpa_decode_indexed" }) |name|
         _ = comp_files.addCopyFile(b.path("zig/kernels/vulkan/" ++ name ++ ".comp"), name ++ ".comp");
     m.addImport("vulkan_comp_sources", b.createModule(.{ .root_source_file = comp_files.add("comp_sources.zig",
         \\pub const gated_delta_decode = @embedFile("gated_delta_decode.comp");
@@ -256,6 +258,7 @@ pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         \\pub const fast_rope = @embedFile("fast_rope.comp");
         \\pub const gdn_conv_decode = @embedFile("gdn_conv_decode.comp");
         \\pub const gdn_split = @embedFile("gdn_split.comp");
+        \\pub const sdpa_decode_indexed = @embedFile("sdpa_decode_indexed.comp");
         \\
     ) }));
     return m;

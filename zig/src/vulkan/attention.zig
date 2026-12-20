@@ -36,6 +36,7 @@ pub const Shaders = struct {
     rope_bf16: []align(4) const u8,
     sdpa_rows_bf16: []align(4) const u8,
     sdpa_decode_bf16: []align(4) const u8,
+    sdpa_indexed_bf16: []align(4) const u8,
     gate_bf16: []align(4) const u8,
     rope_f32: []align(4) const u8,
     rope_f32_kcache: []align(4) const u8,
@@ -61,6 +62,7 @@ pub const Attention = struct {
     rope_bf16: dispatch.Pipeline,
     sdpa_bf16: dispatch.Pipeline,
     sdpa_decode: dispatch.Pipeline,
+    sdpa_indexed: dispatch.Pipeline,
     gate_bf16: dispatch.Pipeline,
     rope_f32: dispatch.Pipeline,
     rope_f32_kcache: dispatch.Pipeline,
@@ -79,6 +81,7 @@ pub const Attention = struct {
             .rope_bf16 = undefined,
             .sdpa_bf16 = undefined,
             .sdpa_decode = undefined,
+            .sdpa_indexed = undefined,
             .gate_bf16 = undefined,
             .rope_f32 = undefined,
             .rope_f32_kcache = undefined,
@@ -94,6 +97,8 @@ pub const Attention = struct {
         errdefer a.sdpa_bf16.deinit();
         a.sdpa_decode = try dispatch.Pipeline.init(dev, shaders.sdpa_decode_bf16, .{ .bindings = 4, .push_bytes = params.push_bytes, .writes = 1 << 3 });
         errdefer a.sdpa_decode.deinit();
+        a.sdpa_indexed = try dispatch.Pipeline.init(dev, shaders.sdpa_indexed_bf16, .{ .bindings = 5, .push_bytes = params.push_bytes, .writes = 1 << 3 });
+        errdefer a.sdpa_indexed.deinit();
         a.gate_bf16 = try dispatch.Pipeline.init(dev, shaders.gate_bf16, .{ .bindings = 3, .push_bytes = gate_push_bytes, .writes = 1 << 2 });
         errdefer a.gate_bf16.deinit();
         a.rope_f32 = try dispatch.Pipeline.init(dev, shaders.rope_f32, .{ .bindings = 3, .push_bytes = params.push_bytes, .writes = 1 << 1 });
@@ -111,6 +116,7 @@ pub const Attention = struct {
         a.rope_bf16.deinit();
         a.sdpa_bf16.deinit();
         a.sdpa_decode.deinit();
+        a.sdpa_indexed.deinit();
         a.gate_bf16.deinit();
         a.rope_f32.deinit();
         a.rope_f32_kcache.deinit();
@@ -218,6 +224,31 @@ pub const Attention = struct {
         try a.sdpa_decode.run(cmds, std.mem.asBytes(&p), .{ @intCast(query_heads), 1, 1 }, timeout_ns);
     }
 
+    // Row-list decode (sdpa_decode_indexed): the key walk reads an i32 row index per
+    // selected position instead of visiting every cache row — the actual-cpp
+    // FC_flash_attn_ext_vec_row_list mechanism. index < 0 skips the slot; rows clamp
+    // to capacity-1. No gather pass materializes the picked rows; K/V traffic is the
+    // selected list only. matrix_k carries the list length, dims the row clamp bound.
+    pub fn attendIndexed(a: *Attention, cmds: *Commands, y: View, queries: View, cache_keys: View, cache_values: View, indices: *const Buffer, sel: u64, capacity: u64, timeout_ns: u64) Error!void {
+        _ = try indexedAttendPlan(sel, capacity, queries.elements, y.elements, cache_keys.elements, cache_values.elements, indices.len);
+        if (y.kind != .bf16 or queries.kind != .bf16) return error.Invalid;
+        if (cache_keys.kind != .bf16 or cache_values.kind != .bf16) return error.Invalid;
+        if (y.overlaps(queries) or y.overlaps(cache_keys) or y.overlaps(cache_values)) return error.Aliased;
+        try a.sdpa_indexed.bind(cmds, &.{ queries.bind(), cache_keys.bind(), cache_values.bind(), y.bind(), .{ .buffer = indices, .len = sel * 4 } });
+        var p: params.Params = .{
+            .matrix_m = @intCast(query_heads),
+            .matrix_n = @intCast(kv_heads),
+            .matrix_k = @intCast(sel),
+            .flags = 0,
+            .alpha = scale,
+            .dims = @intCast(capacity), // row clamp bound
+            .shape = .{ @intCast(head_dim), try ops_mod.cast32(capacity * head_dim), @intCast(head_dim), 0 },
+            .in_strides = .{ 0, try ops_mod.cast32(capacity * head_dim), @intCast(head_dim), 0 },
+            .out_strides = .{ @intCast(head_dim), 0, 0, 0 },
+        };
+        try a.sdpa_indexed.run(cmds, std.mem.asBytes(&p), .{ @intCast(query_heads), 1, 1 }, timeout_ns);
+    }
+
     // Gate is bf16(ctx*bf16(sigmoid(gate))) narrow or f32(ctx*sigmoid(gate)) wide; qraw's second halves hold the gate.
     pub fn gateOutput(a: *Attention, cmds: *Commands, out: View, ctx: View, qraw: View, rows: u64, timeout_ns: u64) Error!void {
         const plan = try gatePlan(out.elements, ctx.elements, qraw.elements, rows);
@@ -318,6 +349,24 @@ pub fn attendPlan(prefix: u64, rows: u64, capacity: u64, q_elements: u64, y_elem
     return .{ .rows = @intCast(rows), .total_keys = try ops_mod.cast32(total) };
 }
 
+/// Row-list decode geometry: the picked-key list caps at 2048 entries (the QSA
+/// pick bound upstream), each i32; the cache and one-query activations are checked
+/// against the same shapes attendNative requires. Pure and host-tested.
+pub const max_indexed_keys: u64 = 2048;
+pub const IndexedAttendPlan = struct { sel: u32 };
+
+pub fn indexedAttendPlan(sel: u64, capacity: u64, q_elements: u64, y_elements: u64, k_elements: u64, v_elements: u64, index_bytes: u64) Error!IndexedAttendPlan {
+    if (sel == 0 or sel > max_indexed_keys) return error.Invalid;
+    if (index_bytes < sel *| 4) return error.Invalid;
+    const row_elems = query_heads * head_dim;
+    if (q_elements != row_elems or y_elements != row_elems) return error.Invalid;
+    if (capacity == 0) return error.OutOfRange;
+    const cache_elems = kv_heads *| capacity *| head_dim;
+    if (k_elements != cache_elems or v_elements != cache_elems) return error.Invalid;
+    if (capacity *| head_dim > std.math.maxInt(u32)) return error.TooLarge;
+    return .{ .sel = @intCast(sel) };
+}
+
 /// Gate geometry; words covers the bf16 pair count, elements the f32 count; pure and host-tested.
 pub const GatePlan = struct { rows: u32, words: u32, elements: u32 };
 
@@ -410,6 +459,28 @@ test "gateOutput accepts only bf16 or f32 views" {
     const ctx16m = try View.init(&buf, .u16, 1 << 16, elems);
     const qraw = try View.init(&buf, .bf16, 1 << 17, 2 * elems);
     try testing.expectError(error.Invalid, a.gateOutput(&cmds, out, ctx16m, qraw, 1, 0));
+}
+
+test "indexedAttendPlan bounds the pick list and checks the one-query shapes" {
+    const plan = try indexedAttendPlan(37, 128, 2048, 2048, 2 * 128 * 256, 2 * 128 * 256, 37 * 4);
+    try testing.expectEqual(@as(u32, 37), plan.sel);
+    try testing.expectError(error.Invalid, indexedAttendPlan(0, 128, 2048, 2048, 2 * 128 * 256, 2 * 128 * 256, 0));
+    try testing.expectError(error.Invalid, indexedAttendPlan(max_indexed_keys + 1, 128, 2048, 2048, 2 * 128 * 256, 2 * 128 * 256, (max_indexed_keys + 1) * 4));
+    try testing.expectError(error.Invalid, indexedAttendPlan(37, 128, 2048, 2048, 2 * 128 * 256, 2 * 128 * 256, 37 * 4 - 4));
+    try testing.expectError(error.Invalid, indexedAttendPlan(37, 128, 2047, 2048, 2 * 128 * 256, 2 * 128 * 256, 37 * 4));
+    try testing.expectError(error.Invalid, indexedAttendPlan(37, 128, 2048, 2048, 2 * 127 * 256, 2 * 128 * 256, 37 * 4));
+    try testing.expectError(error.OutOfRange, indexedAttendPlan(37, 0, 2048, 2048, 0, 0, 37 * 4));
+    try testing.expectError(error.TooLarge, indexedAttendPlan(1, 1 << 25, 2048, 2048, 2 * (1 << 25) * 256, 2 * (1 << 25) * 256, 4));
+}
+
+test "indexed decode source reads a row index per picked key and skips padded slots" {
+    const src = @import("vulkan_comp_sources").sdpa_decode_indexed;
+    // The port contract: index list at binding 4, base offset from lhs_size,
+    // negative entries skipped, rows clamped to dims-1 before the K/V read.
+    try testing.expect(std.mem.indexOf(u8, src, "index_data.values[params.lhs_size + key]") != null);
+    try testing.expect(std.mem.indexOf(u8, src, "if (row >= 0)") != null);
+    try testing.expect(std.mem.indexOf(u8, src, "min(uint(row), params.dims - 1u)") != null);
+    try testing.expect(std.mem.indexOf(u8, src, "binding = 4") != null);
 }
 
 test "rope push flags match the masks the embedded rope shader actually tests" {

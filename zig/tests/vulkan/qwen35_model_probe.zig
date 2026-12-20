@@ -233,6 +233,7 @@ fn bundle() engine_mod.ShaderBundle {
             .rope_bf16 = &q35s.rope_bf16,
             .sdpa_rows_bf16 = &q35s.sdpa_rows_bf16,
             .sdpa_decode_bf16 = &q35s.sdpa_decode_bf16,
+            .sdpa_indexed_bf16 = &q35s.sdpa_indexed_bf16,
             .gate_bf16 = &q35s.gate_bf16,
             .rope_f32 = &q35s.rope_f32,
             .rope_f32_kcache = &q35s.rope_f32_kcache,
