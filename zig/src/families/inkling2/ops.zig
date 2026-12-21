@@ -180,9 +180,12 @@ pub fn mixRoles(k: *const Kernels, s: cuda.Stream, roles: []const MixArgs) !void
     try go(narrowMix(k, roles[0].rows, roles[0].c, true), s, .{ .x = @intCast(roles[0].rows), .z = @intCast(roles.len) }, 512, &a);
 }
 
-/// The 64x16 prompt kernel serves SM120 only, where it was timed; every other SM keeps the staged 32x16 kernel.
+/// The 64x16 prompt kernel serves SM120 (timed upstream). TF_INK2_PROMPT_64X16=1 serves it
+/// on another SM for timing; unset keeps the staged 32x16 kernel everywhere else.
 pub fn servesPrompt64x16(capability: u32) bool {
-    return capability == 120;
+    if (capability == 120) return true;
+    const env = std.c.getenv("TF_INK2_PROMPT_64X16") orelse return false;
+    return std.mem.eql(u8, std.mem.span(env), "1");
 }
 
 /// The kernels as the contract runs them: the 64x16 prompt kernel dispatched on any SM whose image holds it.
@@ -214,10 +217,45 @@ fn small(rows: usize, j: usize, c: usize, x: u64, w: u64) bool {
     return rows <= 4 and j * c * 2 < 1 << 20 and c % 8 == 0 and c <= 8192 and x % 16 == 0 and w % 16 == 0;
 }
 
+/// A forced rowdot variant for per-SM timing (TF_INK2_ROWDOT_FORCE): every variant computes
+/// the same lane-strided sums and xor tree, so a forced choice changes only speed, never bits.
+pub const RowdotForce = enum { plain, small, stream, rows16, tiles };
+
+/// The variant named by TF_INK2_ROWDOT_FORCE, else null; unknown values disable the override.
+pub fn rowdotForce(name: ?[]const u8) ?RowdotForce {
+    const n = name orelse return null;
+    inline for (@typeInfo(RowdotForce).@"enum".field_names) |f| {
+        if (std.mem.eql(u8, n, f)) return @field(RowdotForce, f);
+    }
+    return null;
+}
+
 /// out[row, j] = x[row] . w[j] over `c` (bf16 in), `j` outputs a row, bf16 or fp32 out, sigmoid when `sigmoid`.
 pub fn rowdot(k: *const Kernels, s: cuda.Stream, x: u64, w: u64, out: u64, rows: usize, j: usize, c: usize, out_bf16: bool, sigmoid: bool) !void {
     var a: cuda.Args = .{};
     for ([_]u64{ x, w, out }) |v| a.add(v);
+    const forced_env: ?[]const u8 = if (std.c.getenv("TF_INK2_ROWDOT_FORCE")) |v| std.mem.span(v) else null;
+    const forced = rowdotForce(forced_env);
+    // A forced variant applies only where its own alignment predicate holds, so a
+    // measurement run can never launch a kernel on a shape it was not built for.
+    if (forced == .tiles and tiled(rows, j, c, x, w, out_bf16)) {
+        for ([_]i32{ int(rows), int(j), int(c), @intFromBool(sigmoid) }) |v| a.add(v);
+        const f = if (out_bf16) k.rowdot_tiles_bf16 else k.rowdot_tiles;
+        return go(f, s, .{ .x = @intCast((rows + 31) / 32), .y = @intCast((j + 15) / 16) }, 256, &a);
+    }
+    if (forced == .rows16 and decode_tile16(rows, j, c, x, w)) {
+        for ([_]i32{ int(rows), int(j), int(c), @intFromBool(sigmoid) }) |v| a.add(v);
+        const f = if (out_bf16) k.rowdot_rows16_bf16 else k.rowdot_rows16;
+        return go(f, s, .{ .x = @intCast((rows + 15) / 16), .y = @intCast((j + 15) / 16) }, 256, &a);
+    }
+    if (forced == .stream and streamed(j, c, x, w)) {
+        for ([_]i32{ int(rows), int(j), int(c), @intFromBool(out_bf16), @intFromBool(sigmoid) }) |v| a.add(v);
+        return go(k.rowdot_stream, s, .{ .x = @intCast((rows + 7) / 8), .y = @intCast((j + 7) / 8) }, 128, &a);
+    }
+    if (forced == .small and small(rows, j, c, x, w)) {
+        for ([_]i32{ int(j), int(c), @intFromBool(out_bf16), @intFromBool(sigmoid) }) |v| a.add(v);
+        return cuda.launch.launch(k.rowdot_small, .{ .grid = .{ .x = @intCast(rows), .y = @intCast((j + 1) / 2) }, .block = .{ .x = 64 }, .shared = @intCast(3 * c * 2) }, s, &a);
+    }
     if (tiled(rows, j, c, x, w, out_bf16)) { // 32 x 16 tiles, the same sums in the same order
         for ([_]i32{ int(rows), int(j), int(c), @intFromBool(sigmoid) }) |v| a.add(v);
         if (out_bf16 and !sigmoid and rows == 2048 and ((j == 3072 and c == 2304) or (j == 2304 and c == 3072)))
@@ -348,6 +386,20 @@ test "ops: the argument structs keep ops.cu's layouts" {
     try std.testing.expectEqual(@as(usize, 8 * 8 + 8 + 8 + 3 * 8 + 8 + 6 * 4), @sizeOf(MixArgs));
     try std.testing.expectEqual(@as(usize, 10 * 8 + 2 * 8 + 7 * 4 + 4), @sizeOf(ConvArgs));
     try std.testing.expectEqual(@as(usize, 32), @sizeOf(RewindSite));
+}
+
+test "ops.servesPrompt64x16: SM120 or explicit opt-in" {
+    try std.testing.expect(servesPrompt64x16(120));
+    try std.testing.expect(!servesPrompt64x16(121));
+    try std.testing.expect(!servesPrompt64x16(86));
+}
+
+test "ops.rowdotForce: names parse, junk and unset disable" {
+    try std.testing.expectEqual(@as(?RowdotForce, .tiles), rowdotForce("tiles"));
+    try std.testing.expectEqual(@as(?RowdotForce, .rows16), rowdotForce("rows16"));
+    try std.testing.expectEqual(@as(?RowdotForce, .plain), rowdotForce("plain"));
+    try std.testing.expectEqual(@as(?RowdotForce, null), rowdotForce("nope"));
+    try std.testing.expectEqual(@as(?RowdotForce, null), rowdotForce(null));
 }
 
 test "ops.rowdot: which calls take the tile kernels" {
