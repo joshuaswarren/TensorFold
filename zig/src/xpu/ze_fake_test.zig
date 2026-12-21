@@ -79,6 +79,8 @@ pub fn gpu() ze.Gpu {
     g.context = null;
     g.device = null;
     g.owned = .{};
+    g.vmem_tried = true; // no virtual-memory entries unless a test installs them
+    g.vmem_api = null;
     return g;
 }
 

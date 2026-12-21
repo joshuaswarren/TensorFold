@@ -443,8 +443,8 @@ pub fn loadGptqRank(d: *Dev, c: *const Checkpoint, rank: u32, vocab_off: u32, vo
             }, false, 0, false, stage);
             l.qn = try vecTensor(d, c, f(p, "self_attn.q_norm.weight"), true);
             l.kn = try vecTensor(d, c, f(p, "self_attn.k_norm.weight"), true);
-            l.kc = try d.alloc_(kvBytes());
-            l.vc = try d.alloc_(kvBytes());
+            l.kc = try d.allocKV(kvBytes());
+            l.vc = try d.allocKV(kvBytes());
         } else {
             l.mixer_in = try projectionGptqSliced(d, c, f(p, "linear_attn."), &.{
                 .{ .suffix = "in_proj_qkv", .n_off = rank * sh.nqk, .n_len = sh.nqk },
@@ -544,8 +544,8 @@ pub fn loadRankTracked(d: *Dev, c: *const Checkpoint, rank: u32, vocab_off: u32,
             }, false, 0, false, stage, bt_opt);
             l.qn = try bf16Tensor(d, c, f(p, "self_attn.q_norm.weight"));
             l.kn = try bf16Tensor(d, c, f(p, "self_attn.k_norm.weight"));
-            l.kc = try d.alloc_(kvBytes());
-            l.vc = try d.alloc_(kvBytes());
+            l.kc = try d.allocKV(kvBytes());
+            l.vc = try d.allocKV(kvBytes());
         } else {
             l.mixer_in = try projectionSliced(d, c, f(p, "linear_attn."), &.{
                 .{ .suffix = "in_proj_qkv", .n_off = rank * sh.nqk, .n_len = sh.nqk },

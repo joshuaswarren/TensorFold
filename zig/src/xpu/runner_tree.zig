@@ -71,6 +71,12 @@ pub fn reset(r: *Runner) !void {
             l.conv_cur = 0;
         };
     }
+    // The current slot's KV dies with the reset; other slots keep theirs.
+    var keep: u32 = 0;
+    for (r.seqs, 0..) |s, sl| {
+        if (sl != r.slot) keep = @max(keep, s.pos);
+    }
+    for (0..r.tp) |rk| r.devAt(rk).shrinkKV(keep);
     r.pos = 0;
 }
 

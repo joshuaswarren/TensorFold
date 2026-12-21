@@ -356,6 +356,9 @@ pub fn forwardRunner(r: *q.Runner, ids: []const i32, p0: u32, mode: Mode) !?i32 
     if (q.dump_dir != null and p0 == 0) try dump(&r.d, &r.acts, T, "embed", false);
     _ = &buff;
 
+    const kv_need: u32 = if (mode.multi_max_pos) |mp| mp + 1 else p0 + T;
+    for (0..tp) |rk| try r.devAt(rk).ensureKV(kv_need);
+
     const tail_hooks = q.dump_h != null or q.dump_dir != null or gemm_probe != null or gdn_probe != null or gemm_hook != null or q.a8_group != 0 or !q.prompt_tail_on;
     var tail_used = false;
     var tail_at: ?usize = null;

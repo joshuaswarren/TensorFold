@@ -92,6 +92,7 @@ pub fn restoreSlot(r: *Runner, slot: u32, snap: Snap) !void {
         const d = r.devAt(rk);
         const m = r.modelAt(rk);
         const buf = snap.bufs[rk].?;
+        try d.ensureKV(at);
         var o: usize = 0;
         for (&m.layers) |*l| {
             if (l.attn) {
@@ -157,8 +158,8 @@ pub fn ensure(r: *Runner, slot: u32) !void {
         for (&m.layers) |*l| {
             if (l.attn) {
                 if (l.slot_kc[slot] != null) continue;
-                l.slot_kc[slot] = try d.alloc_(kvBytes());
-                l.slot_vc[slot] = try d.alloc_(kvBytes());
+                l.slot_kc[slot] = try d.allocKV(kvBytes());
+                l.slot_vc[slot] = try d.allocKV(kvBytes());
             } else {
                 if (l.slot_rec[slot] != null) continue;
                 l.slot_rec[slot] = try d.alloc_(rb);

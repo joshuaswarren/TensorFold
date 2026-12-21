@@ -5,6 +5,7 @@ const safetensors = @import("safetensors.zig");
 const q = @import("qwen27.zig");
 const fwd = @import("forward.zig");
 const a8 = fwd.a8;
+const elastic = @import("elastic.zig");
 const alloc = q.alloc;
 
 // ---------------------------------------------------------------- safetensors (mmap through libc)
@@ -83,6 +84,7 @@ pub const Dev = struct {
     list: ze.H,
     staging: []u8 = &.{}, // USM host memory: the driver cannot copy from file-backed mmap pages directly
     allocated: usize = 0, // device bytes allocated (frees not counted: buffers live as long as the runner)
+    kv: std.ArrayList(elastic.Buf) = .empty, // elastic KV reservations, released before the context closes
     k: struct {
         embed: ze.H,
         add_rmsnorm_dec: ze.H,
@@ -141,9 +143,17 @@ pub const Dev = struct {
         ngen_narrow: ze.H,
     },
 
+    /// Releases every elastic KV reservation on this device; call before its context closes.
+    pub fn releaseKV(d: *Dev) void {
+        for (d.kv.items) |*b| b.deinit();
+        d.kv.deinit(alloc);
+        d.kv = .empty;
+    }
+
     /// Waits for the queue, then gives the card back everything made on it (Gpu.close).
     pub fn deinit(d: *Dev) void {
         d.settle(); // the runner's host tables and staging go next: they must be idle
+        d.releaseKV();
         d.g.close();
     }
 
@@ -173,6 +183,45 @@ pub const Dev = struct {
     pub fn alloc_(d: *Dev, bytes: usize) !*anyopaque {
         d.allocated += @max(bytes, 64);
         return d.g.deviceAlloc(@max(bytes, 64));
+    }
+
+    /// A KV cache buffer: virtual reservation committed in chunks, or a plain alloc without VMM.
+    pub fn allocKV(d: *Dev, bytes: usize) !*anyopaque {
+        if (try elastic.Buf.reserve(&d.g, alloc, bytes)) |rb| {
+            var b = rb;
+            errdefer b.deinit();
+            try d.kv.append(alloc, b);
+            d.allocated += bytes;
+            return b.va;
+        }
+        return d.alloc_(bytes);
+    }
+
+    /// Commits the KV chunks `tokens` positions need on every elastic buffer.
+    pub fn ensureKV(d: *Dev, tokens: u32) !void {
+        const rs = kvNeed(tokens);
+        for (d.kv.items) |*b| {
+            try b.ensure(rs[0].off, rs[0].len);
+            if (rs[1].len != 0) try b.ensure(rs[1].off, rs[1].len);
+        }
+    }
+
+    /// Releases the KV chunks past `tokens` positions, once the queue has drained.
+    pub fn shrinkKV(d: *Dev, tokens: u32) void {
+        if (d.kv.items.len == 0) return;
+        d.settle();
+        const sh = q.tpShape();
+        const row = @as(usize, sh.akv) * @as(usize, if (q.kv_i8) 256 else 512);
+        const pos_total = @as(usize, q.MAX_CTX) * row;
+        const keep = @min(@as(usize, tokens), @as(usize, q.MAX_CTX)) * row;
+        for (d.kv.items) |*b| {
+            b.release(keep, pos_total - keep);
+            if (q.kv_i8) {
+                const srow = @as(usize, sh.akv) * 4;
+                const sk = @min(@as(usize, tokens), @as(usize, q.MAX_CTX)) * srow;
+                b.release(pos_total + sk, @as(usize, q.MAX_CTX) * srow - sk);
+            }
+        }
     }
 
     pub fn upload(d: *Dev, bytes: []const u8) !*anyopaque {
@@ -231,6 +280,15 @@ pub const Dev = struct {
         try d.copyIn(p, std.mem.sliceAsBytes(host));
     }
 };
+
+/// The byte ranges of one KV buffer `tokens` positions touch: rows, then int8 scales.
+fn kvNeed(tokens: u32) [2]elastic.Range {
+    const sh = q.tpShape();
+    const row = @as(usize, sh.akv) * @as(usize, if (q.kv_i8) 256 else 512);
+    const n = @min(@as(usize, tokens), @as(usize, q.MAX_CTX));
+    const scales = if (q.kv_i8) n * @as(usize, sh.akv) * 4 else 0;
+    return .{ .{ .off = 0, .len = n * row }, .{ .off = @as(usize, q.MAX_CTX) * row, .len = scales } };
+}
 
 pub fn copy(d: *Dev, dst: *anyopaque, src: *anyopaque, n: usize) !void {
     try ze.check(d.g.api.zeCommandListAppendMemoryCopy(d.list, dst, src, n, null, 0, null));

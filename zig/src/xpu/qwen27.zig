@@ -455,6 +455,7 @@ pub const Runner = struct {
         r.settleAll();
         for (1..r.tp) |rk| if (r.peers_d[rk - 1].staging.len > 0) r.peers_d[rk - 1].g.free(r.peers_d[rk - 1].staging.ptr);
         if (r.d.staging.len > 0) r.d.g.free(r.d.staging.ptr);
+        for (0..r.tp) |rk| r.devAt(rk).releaseKV();
         var gpus: [4]ze.Gpu = undefined;
         for (0..r.tp) |rk| gpus[rk] = r.devAt(rk).g;
         ze.Gpu.closePeers(gpus[0..r.tp]);

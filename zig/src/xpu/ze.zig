@@ -205,6 +205,21 @@ pub fn resolve(comptime Table: type, lib: *std.DynLib) Error!Table {
     return api;
 }
 
+/// Virtual-memory entries (zeVirtualMem*/zePhysicalMem*), resolved on demand by elastic.zig.
+pub const VmemApi = struct {
+    zeVirtualMemReserve: *const fn (H, ?*const anyopaque, usize, *?*anyopaque) callconv(.c) u32,
+    zeVirtualMemFree: *const fn (H, ?*const anyopaque, usize) callconv(.c) u32,
+    zeVirtualMemQueryPageSize: *const fn (H, H, usize, *usize) callconv(.c) u32,
+    zeVirtualMemMap: *const fn (H, ?*const anyopaque, usize, H, usize, u32) callconv(.c) u32,
+    zeVirtualMemUnmap: *const fn (H, ?*const anyopaque, usize) callconv(.c) u32,
+    zePhysicalMemCreate: *const fn (H, H, *const PhysicalMemDesc, *H) callconv(.c) u32,
+    zePhysicalMemDestroy: *const fn (H, H) callconv(.c) u32,
+};
+/// ze_physical_mem_desc_t (ZE_STRUCTURE_TYPE_PHYSICAL_MEM_DESC); flags 0 is device memory.
+pub const PhysicalMemDesc = extern struct { stype: u32 = 0x20, pNext: ?*const anyopaque = null, flags: u32 = 0, size: usize = 0 };
+/// ZE_MEMORY_ACCESS_ATTRIBUTE_READWRITE for zeVirtualMemMap.
+pub const mem_access_readwrite: u32 = 1;
+
 /// The loader, a context and the first device whose PCI id is `device_id`.
 pub const Gpu = struct {
     lib: std.DynLib,
@@ -213,6 +228,8 @@ pub const Gpu = struct {
     device: H,
     context: H,
     props: DeviceProperties,
+    vmem_api: ?VmemApi = null,
+    vmem_tried: bool = false,
     shared_ctx: bool = false, // true on non-owning peers opened by openPeers; closePeers releases the group
     owned: Owned = .{}, // what close() gives back
 
