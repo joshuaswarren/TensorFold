@@ -31,7 +31,7 @@ test "qmmf exact panels: constructor includes pinned production and directed byt
     const lane: q.Lane = .{ .mod = .{ .d = &driver, .handle = null }, .fns = @splat(@splat(f)), .f32_fns = @splat(@splat(f)), .reduce = @splat(f), .half = @splat(@splat(@splat(f))), .clusters = false };
     var registrations = try contract.Registrations.load(gpu, stream, lane, 121);
     defer registrations.deinit();
-    try std.testing.expectEqual(@as(usize, 27), registrations.len);
+    try std.testing.expectEqual(@as(usize, 21), registrations.len);
     var pinned_comparisons: usize = 0;
     var directed: usize = 0;
     for (registrations.products[0..registrations.len], 0..) |*p, i| {
@@ -48,7 +48,7 @@ test "qmmf exact panels: constructor includes pinned production and directed byt
                 const w = try q.pinned(.{ .mode = .fp4, .codes = 16, .scales = 32, .n = @intCast(shape.n), .k = @intCast(shape.k), .npad = @intCast(shape.n) }, p.split);
                 const plan = q.planFor(shape.rows, w, p.lane.clusters);
                 try std.testing.expectEqual(p.split, plan.sk);
-                try std.testing.expectEqual(p.lane.clusters and p.split > 1, plan.cluster);
+                try std.testing.expectEqual(p.lane.clusters and p.split > 1 and p.split <= 4, plan.cluster);
                 pinned_comparisons += 1;
             }
         }
@@ -58,8 +58,8 @@ test "qmmf exact panels: constructor includes pinned production and directed byt
             for (k.spec.served) |shape| try std.testing.expectEqual(@as(u32, 8), q.splitK(shape.n, shape.k));
         }
     }
-    try std.testing.expectEqual(@as(usize, 448), pinned_comparisons);
-    try std.testing.expectEqual(@as(usize, 8), directed);
+    try std.testing.expectEqual(@as(usize, 384), pinned_comparisons);
+    try std.testing.expectEqual(@as(usize, 4), directed);
 }
 
 test "qmmf exact panels: gate corpora survive directed products with their ordinary global scale" {
@@ -155,7 +155,7 @@ test "qmmf exact registration: actual constructor appends every candidate and it
     var registrations = try contract.Registrations.load(gpu, stream, lane, 121);
     defer registrations.deinit();
     try registrations.append(a, &kernels);
-    try std.testing.expectEqual(@as(usize, 27), kernels.items.len);
+    try std.testing.expectEqual(@as(usize, 21), kernels.items.len);
     try std.testing.expectEqual(@as(usize, 5), Mock.lookups);
     try std.testing.expectEqual(@as(usize, 4), Mock.attrs);
     try std.testing.expect(!Mock.wrong_symbol);

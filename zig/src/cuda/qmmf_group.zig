@@ -141,19 +141,21 @@ test "grouped projections: the served Qwen3.8-27B groups keep each projection's 
         // GDN qkv + z, FP8: two slices each, 320 + 192 blocks in clusters of 2
         const gdn = plan(l, &.{ weight(.fp8, 10240, 5120), weight(.fp8, 6144, 5120) }, outs[0..2], m).?;
         try t.expect(gdn.kind == .fp8 and gdn.cluster == 2 and gdn.blocks == 512 and gdn.segs.s[1].sk == 2);
-        // GDN a + b, BF16 heads: half tiles as their own launches, 8 slices, 16 + 16 blocks
-        const ab = plan(l, &.{ weight(.bf16, 48, 5120), weight(.bf16, 48, 5120) }, outs[0..2], m).?;
-        try t.expect(ab.kind == .bf16_half and ab.cluster == 8 and ab.blocks == 32 and ab.segs.s[0].tiles == 2);
-        // attention q + k + v, FP8: q one slice (192 blocks), k and v 8 slices (128 each); clusters of 8 by projection
-        const qkv = plan(l, &.{ weight(.fp8, 12288, 5120), weight(.fp8, 1024, 5120), weight(.fp8, 1024, 5120) }, outs[0..3], m).?;
-        try t.expect(qkv.cluster == 8 and qkv.blocks == 448 and qkv.segs.count == 3);
+        // GDN a + b, BF16 heads: half tiles as their own launches, 4 slices pinned (natural K8 takes reduce_kernel), 16 + 16 blocks
+        const ab = plan(l, &.{ try q.pinned(weight(.bf16, 48, 5120), 4), try q.pinned(weight(.bf16, 48, 5120), 4) }, outs[0..2], m).?;
+        try t.expect(ab.kind == .bf16_half and ab.cluster == 4 and ab.blocks == 16 and ab.segs.s[0].tiles == 2);
+        // attention q + k + v, FP8: q one slice (192 blocks), k and v 4 slices pinned (64 each); clusters of 4 by projection
+        const qkv = plan(l, &.{ weight(.fp8, 12288, 5120), try q.pinned(weight(.fp8, 1024, 5120), 4), try q.pinned(weight(.fp8, 1024, 5120), 4) }, outs[0..3], m).?;
+        try t.expect(qkv.cluster == 4 and qkv.blocks == 320 and qkv.segs.count == 3);
         try t.expectEqual(@as(i32, 1), qkv.segs.s[0].sk);
-        try t.expectEqual(@as(i32, 8), qkv.segs.s[2].sk);
-        try t.expectEqual(@as(i32, 320), qkv.segs.s[2].first);
+        try t.expectEqual(@as(i32, 4), qkv.segs.s[2].sk);
+        try t.expectEqual(@as(i32, 256), qkv.segs.s[2].first);
     }
-    // 193 one-slice tiles round up to 200 blocks so the 8-slice projection's clusters start on a cluster
-    const pad = plan(l, &.{ weight(.fp4, 12352, 4096), weight(.fp4, 200, 4096) }, outs[0..2], 3).?;
-    try t.expect(pad.cluster == 8 and pad.segs.s[0].tiles == 193 and pad.segs.s[1].first == 200 and pad.blocks == 232);
+    // natural K8 slices meet in reduce_kernel, which a grouped launch has no slot for
+    try t.expect(plan(l, &.{ weight(.bf16, 48, 5120), weight(.bf16, 48, 5120) }, outs[0..2], 1) == null);
+    // 193 one-slice tiles round up to 196 blocks so the 4-slice projection's clusters start on a cluster
+    const pad = plan(l, &.{ weight(.fp4, 12352, 4096), try q.pinned(weight(.fp4, 200, 4096), 4) }, outs[0..2], 3).?;
+    try t.expect(pad.cluster == 4 and pad.segs.s[0].tiles == 193 and pad.segs.s[1].first == 196 and pad.blocks == 212);
 }
 
 test "grouped projections refuse what their own launches would run another way" {
@@ -178,13 +180,13 @@ test "grouped projections refuse what their own launches would run another way" 
     var ql = testLane(true);
     ql.half_below = q.half_below_wide;
     ql.quarter_below = q.quarter_below_default;
-    const ab_q = plan(ql, &.{ weight(.bf16, 48, 5120), weight(.bf16, 48, 5120) }, outs[0..2], 1).?;
-    try t.expect(ab_q.kind == .bf16_quarter and ab_q.cluster == 8 and ab_q.blocks == 48 and ab_q.segs.s[0].tiles == 3);
-    const mid = plan(ql, &.{ weight(.bf16, 512, 5120), weight(.bf16, 512, 5120) }, outs[0..2], 1).?;
-    try t.expect(mid.kind == .bf16_half and mid.cluster == 8 and mid.blocks == 256 and mid.segs.s[0].tiles == 16);
+    const ab_q = plan(ql, &.{ try q.pinned(weight(.bf16, 48, 5120), 4), try q.pinned(weight(.bf16, 48, 5120), 4) }, outs[0..2], 1).?;
+    try t.expect(ab_q.kind == .bf16_quarter and ab_q.cluster == 4 and ab_q.blocks == 24 and ab_q.segs.s[0].tiles == 3);
+    const mid = plan(ql, &.{ try q.pinned(weight(.bf16, 1024, 5120), 4), try q.pinned(weight(.bf16, 1024, 5120), 4) }, outs[0..2], 1).?;
+    try t.expect(mid.kind == .bf16_half and mid.cluster == 4 and mid.blocks == 256 and mid.segs.s[0].tiles == 32);
     var no_half = ql;
     no_half.half_below = 0;
-    try t.expect(plan(no_half, &.{ weight(.bf16, 48, 5120), weight(.bf16, 48, 5120) }, outs[0..2], 1).?.kind == .bf16);
+    try t.expect(plan(no_half, &.{ try q.pinned(weight(.bf16, 48, 5120), 4), try q.pinned(weight(.bf16, 48, 5120), 4) }, outs[0..2], 1).?.kind == .bf16);
 }
 
 test "table rows: QMMF kinds keep their original symbol pairs and order" {

@@ -87,7 +87,7 @@ pub fn planFor(m: usize, w: Weight, clusters: bool) Plan {
 
 fn planSlices(m: usize, sk: u32, clusters: bool) Plan {
     const fused = sk > 1 and m >= fused_rows;
-    const cluster = !fused and sk > 1 and sk <= 8 and clusters;
+    const cluster = !fused and sk > 1 and sk <= 4 and clusters; // sk=8 clusters measured slower than the reduce path on sm_120
     return .{ .bm = if (fused) 64 else bucket(m), .sk = sk, .fused = fused, .cluster = cluster, .reduce = !fused and sk > 1 and !cluster };
 }
 

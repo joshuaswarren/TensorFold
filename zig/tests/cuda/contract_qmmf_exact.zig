@@ -69,7 +69,7 @@ pub const Product = struct {
     pub fn kernel(self: *Product) g.Kernel {
         var s = spec(self.format, self.lane.clusters, self.control != null);
         if (self.split != 0) {
-            s.name = panels.pinName(self.format, self.lane.clusters, self.split);
+            s.name = panels.pinName(self.format, self.lane.clusters and self.split <= 4, self.split);
             s.served = &production;
             s.tiles = .{ .{}, .{}, .{} };
         } else if (self.directed != .natural) {
@@ -223,7 +223,7 @@ pub const Product = struct {
 };
 
 pub const Registrations = struct {
-    products: [27]Product = undefined,
+    products: [21]Product = undefined,
     len: usize = 0,
     pub fn load(gpu: check.Gpu, s: cuda.Stream, lane: q.Lane, sm: u32) !Registrations {
         if (!wide.supported(sm)) return .{};
@@ -244,16 +244,16 @@ pub const Registrations = struct {
         r.len = 5;
         for ([_]q.Out{ .bf16, .f32 }, 0..) |out, oi| {
             for ([_]u32{ 1, 2, 4, 8 }) |sk| for ([_]bool{ false, true }, 0..) |cluster, ci| {
-                if (sk == 1 and cluster) continue;
+                if (cluster and (sk == 1 or sk == 8)) continue; // sk=8 always takes the reduce path now
                 r.products[r.len] = r.products[oi * 2 + ci];
                 r.products[r.len].split = sk;
                 r.len += 1;
             };
-            for ([_]panels.Case{ .scales, .ties }) |which| for (0..2) |ci| {
-                r.products[r.len] = r.products[oi * 2 + ci];
+            for ([_]panels.Case{ .scales, .ties }) |which| {
+                r.products[r.len] = r.products[oi * 2]; // directed shapes split K8: the cluster merge is unreachable
                 r.products[r.len].directed = which;
                 r.len += 1;
-            };
+            }
             _ = out;
         }
         return r;

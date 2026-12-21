@@ -67,7 +67,7 @@ test "tile shared bytes, slices and row tiles as the Python host picks them" {
     const p = plan(300, 2560, 6144, true);
     try std.testing.expect(p.fused and p.bm == 64 and !p.cluster and !p.reduce);
     const q = plan(3, 2560, 6144, true);
-    try std.testing.expect(!q.fused and q.cluster and q.bm == 16 and q.sk == 8);
+    try std.testing.expect(!q.fused and !q.cluster and q.reduce and q.bm == 16 and q.sk == 8);
     const r = plan(3, 2560, 6144, false);
     try std.testing.expect(r.reduce and !r.cluster);
 }
@@ -395,13 +395,13 @@ test "bf16 quarter tiles and narrow-N prompt cluster-K unfuse guard half_below =
     const s: Stream = .{ .d = &d, .handle = null };
 
     // Narrow BF16 decode takes 16-col quarter tile (2 warps, 16384 B shared, cluster z=sk)
-    const w_q = try pinned(.{ .mode = .bf16, .codes = 0x100, .scales = 0, .n = 48, .k = 5120, .npad = 128 }, 8);
+    const w_q = try pinned(.{ .mode = .bf16, .codes = 0x100, .scales = 0, .n = 48, .k = 5120, .npad = 128 }, 4);
     try l.matmul(s, 0x100, w_q.k, 1, w_q, 0x200, 0);
     try std.testing.expectEqual(@as(usize, 31), Fake.last_fn);
-    try std.testing.expectEqual([3]u32{ 3, 1, 8 }, Fake.grid);
+    try std.testing.expectEqual([3]u32{ 3, 1, 4 }, Fake.grid);
     try std.testing.expectEqual(@as(u32, 64), Fake.block_x);
     try std.testing.expectEqual(@as(u32, 16384), Fake.shared);
-    try std.testing.expectEqual(@as(u32, 8), Fake.cluster_z);
+    try std.testing.expectEqual(@as(u32, 4), Fake.cluster_z);
 
     // Narrow-N prompt with clusters unfuses with identical p.sk (bit-exact cluster reduction)
     const w_p = try pinned(.{ .mode = .bf16, .codes = 0x100, .scales = 0, .n = 256, .k = 5120, .npad = 256 }, 8);

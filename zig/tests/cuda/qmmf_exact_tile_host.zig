@@ -116,13 +116,14 @@ test "qmmf exact tile: launch recorder retains every pinned split, output type, 
         const w = try q.pinned(gate(), sk);
         Trace.reset();
         try l.matmulOut(s, 0x8000000, 5128, m, w, 0x9000000, out, 0xa000000);
-        try std.testing.expectEqual(@as(usize, 20) + 2 * oi + @intFromBool(clusters and sk > 1), Trace.first_id);
+        const clustered = clusters and sk > 1 and sk <= 4;
+        try std.testing.expectEqual(@as(usize, 20) + 2 * oi + @intFromBool(clustered), Trace.first_id);
         try std.testing.expectEqual(@as(u32, 136), Trace.first_grid);
         try std.testing.expectEqual(@as(u32, 26624), Trace.first_shared);
         try std.testing.expectEqual(@as(i32, @intCast(sk)), Trace.first_split);
         try std.testing.expectEqual(@as(i32, if (m == 1) 5120 else 5128), Trace.rows_stride);
-        try std.testing.expectEqual(@as(usize, if (!clusters and sk > 1) 2 else 1), Trace.calls);
-        try std.testing.expectEqual(if (clusters and sk > 1) sk else 0, Trace.cluster);
+        try std.testing.expectEqual(@as(usize, if (sk > 1 and !clustered) 2 else 1), Trace.calls);
+        try std.testing.expectEqual(if (clustered) sk else 0, Trace.cluster);
         try std.testing.expect(Trace.dependent);
     };
     var down = gate();

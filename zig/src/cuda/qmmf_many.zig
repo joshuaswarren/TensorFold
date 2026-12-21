@@ -32,6 +32,8 @@ pub fn eligible(l: q.Lane, rows: usize, parts: []const Many) bool {
     const sk = q.slices(first);
     if (first.mode != .fp4 or first.k == 0 or first.k % 64 != 0) return false;
     if (sk == 0 or sk > 8 or sk & (sk - 1) != 0 or first.k / 64 % sk != 0 or (sk > 1 and !l.clusters)) return false;
+    const p = q.planFor(rows, first, l.clusters);
+    if (p.cluster != (p.sk > 1)) return false; // a non-cluster split needs its reduce_kernel, which a grouped launch has no slot for
     for (parts, 0..) |part, i| {
         const w = part.w;
         if (w.mode != first.mode or w.k != first.k or q.slices(w) != sk or w.n == 0 or w.npad < w.n or w.npad % 128 != 0) return false;
