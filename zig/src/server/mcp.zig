@@ -240,14 +240,28 @@ pub const Session = struct {
         }
     }
 
-    /// The end of a session: close the wire, stop every server, and join every call thread before teardown.
+    /// The end of a session: stop servers, drain calls on the open wire, then close it and join every call thread.
     pub fn finish(s: *Session) void {
+        s.servers.stopAll();
+        const io = s.ctx.io;
+        const started = std.Io.Clock.awake.now(io).toNanoseconds();
+        // a loading server's own stop takes two grace periods at most; a pull gets drain_s and resumes next time
+        const serve_ms = 2 * @as(i96, s.ctx.grace_ms) + 1000 * @as(i96, s.ctx.drain_s);
+        while (true) {
+            s.reap();
+            if (s.calls.items.len == 0) break;
+            const waited_ms = @divTrunc(std.Io.Clock.awake.now(io).toNanoseconds() - started, std.time.ns_per_ms);
+            const serving = for (s.calls.items) |c| {
+                if (c.tool == .serve) break true;
+            } else false;
+            if (waited_ms >= (if (serving) serve_ms else 1000 * @as(i96, s.ctx.drain_s))) break;
+            io.sleep(.fromMilliseconds(20), .awake) catch {};
+        }
         s.ending.store(true, .release);
         s.wire_mutex.lockUncancelable(s.ctx.io);
         s.wire_closed = true;
         s.wire_mutex.unlock(s.ctx.io);
         for (s.calls.items) |c| c.cancelled.store(true, .release);
-        s.servers.stopAll();
         // Join every call thread so teardown never frees Session or Wire under a live worker.
         for (s.calls.items) |c| {
             if (c.thread) |t| t.join();
