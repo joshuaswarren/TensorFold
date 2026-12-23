@@ -3,6 +3,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("sys").c;
 const pc = @import("prompt_cache.zig");
+const index = @import("prompt_cache_index.zig");
 const oracle = @import("prompt_cache_index_oracle.zig");
 const Fake = @import("prompt_cache_fake.zig").Fake;
 const gpa = std.testing.allocator;
@@ -117,15 +118,19 @@ fn probes(s: *const pc.Store, len: usize, winner: ?*const pc.Entry) usize {
 
 const Work = struct { probes: usize = 0, compares: usize = 0, tokens: usize = 0 };
 
-/// What find does for `q`: entries examined, whole-prefix compares the last-token check lets through, tokens compared.
+/// What find does for `q`: entries examined, whole-prefix compares the tail checks let through, tokens hashed or compared.
 fn work(s: *const pc.Store, q: []const u32, winner: ?*const pc.Entry) Work {
     var w: Work = .{};
     for (s.by_position.items) |e| if (e.at < q.len) {
         w.probes += 1;
         const n = e.tokens.len;
-        if (q[n - 1] == e.tokens[n - 1]) {
-            w.compares += 1;
-            w.tokens += if (std.mem.indexOfDiff(u32, q[0..n], e.tokens)) |d| d + 1 else n;
+        if (q[n - 1] == e.tail_last) {
+            const win = @min(n, index.tail_window);
+            w.tokens += win;
+            if (pc.Store.sharedKey(q[n - win .. n]) == e.tail_key) {
+                w.compares += 1;
+                w.tokens += if (std.mem.indexOfDiff(u32, q[0..n], e.tokens)) |d| d + 1 else n;
+            }
         }
         if (e == winner) break;
     };

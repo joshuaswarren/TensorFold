@@ -118,6 +118,8 @@ pub const Entry = struct {
     remote: bool = false, // built on another machine's prefix (#1594 step 2b): a stream resuming it is remote too
     spliced: bool = false, // compacted via zero-RoPE KV splice: non-shared across conversations, never disk-written
     anchor: bool = false, // pre-reasoning or mutated-turn complete-message boundary anchor: protected from supersession
+    tail_key: u64 = 0, // sharedKey over the last index.tail_window tokens: same-tail probes skip a compare that would chase the token array
+    tail_last: u32 = 0, // the tokens' last word, kept with the entry: a probe's first check never leaves the entry's line
 };
 pub const Counts = struct { hits: u64 = 0, misses: u64 = 0, kept: u64 = 0, evicted: u64 = 0, refused: u64 = 0, failed: u64 = 0, trimmed: u64 = 0, lookup_failed: u64 = 0, spliced: u64 = 0 };
 pub const RestoreDetails = @import("prompt_cache_restore.zig").Details;

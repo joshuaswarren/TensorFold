@@ -3,13 +3,19 @@ const std = @import("std");
 const pc = @import("prompt_cache.zig");
 const modes = @import("cache_modes.zig");
 
+/// Words hashed into `Entry.tail_key` at publish: long enough to split same-boundary tails, short enough to hash per probe.
+pub const tail_window = 32;
+
 /// The longest kept token prefix with matching canonical spans through its position, leaving at least one row.
 pub fn find(s: *pc.Store, prompt: []const u32, starts: []const u32, spans: []const modes.Span) ?*pc.Entry {
     std.debug.assert(s.by_position.items.len == s.entries.items.len); // add and Store.remove keep them equal
     for (s.by_position.items[below(s, prompt.len)..]) |e| { // longest first: the first match is the scan's winner
         if (e.expired or e.salt != s.salt or e.tokens.len == 0 or e.tokens.len > prompt.len or e.at >= prompt.len or !@import("prompt_cache_splice.zig").usableEntry(s, e, starts)) continue;
         const n = e.tokens.len;
-        if (prompt[n - 1] != e.tokens[n - 1] or !std.mem.eql(u32, prompt[0..n], e.tokens)) continue;
+        if (prompt[n - 1] != e.tail_last) continue; // the stored word equals tokens[n - 1] without touching the array's memory
+        const w = @min(n, tail_window);
+        if (pc.Store.sharedKey(prompt[n - w .. n]) != e.tail_key) continue; // the tails differ before position n - w too
+        if (!std.mem.eql(u32, prompt[0..n], e.tokens)) continue;
         if (!modes.equal(e.decode_spans, spans, e.at) or !@import("cache_images.zig").matches(s, e)) continue;
         return e;
     }
@@ -20,6 +26,11 @@ pub fn find(s: *pc.Store, prompt: []const u32, starts: []const u32, spans: []con
 pub fn add(s: *pc.Store, entry: *pc.Entry) !void {
     try s.entries.ensureUnusedCapacity(s.gpa, 1);
     try s.by_position.ensureUnusedCapacity(s.gpa, 1);
+    if (entry.tokens.len > 0) { // the tail fingerprint rides on the entry, so a scan never fetches token memory it rejects
+        const w = @min(entry.tokens.len, tail_window);
+        entry.tail_key = pc.Store.sharedKey(entry.tokens[entry.tokens.len - w ..]);
+        entry.tail_last = entry.tokens[entry.tokens.len - 1];
+    }
     s.entries.appendAssumeCapacity(entry);
     s.serials += 1; // every entry the store holds is named by its own serial, never 0 (Store.reborrow)
     entry.serial = s.serials;

@@ -112,6 +112,27 @@ test "snapshot index: randomized mutation and query oracle covers modes grids ti
     }
 }
 
+test "snapshot index: the tail fingerprint rides the entry and prunes a divergent window" {
+    var prompt: [96]u32 = undefined;
+    for (&prompt, 0..) |*t, i| t.* = @intCast(i * 7 + 1);
+    var f: Fake = .{ .gpa = a };
+    var s = pc.Store.init(a, f.snapshots(), .{ .min_prompt = 0 }, 1 << 20);
+    defer s.deinit();
+    try keep(&s, &f, &prompt, 24, &.{});
+    try keep(&s, &f, &prompt, 64, &.{});
+    for (s.entries.items) |e| {
+        const n = e.tokens.len;
+        try std.testing.expectEqual(e.tokens[n - 1], e.tail_last);
+        try std.testing.expectEqual(pc.Store.sharedKey(e.tokens[n - @min(n, index.tail_window) ..]), e.tail_key);
+    }
+    var changed = prompt;
+    changed[40] = 999_999; // inside the longer state's tail window, past the earlier state
+    try std.testing.expectEqual(@as(u32, 24), s.find(&changed, &.{}, &.{}).?.at);
+    changed[16] = 999_997; // inside the earlier state too: nothing kept is a prefix of this fork
+    try std.testing.expect(s.find(&changed, &.{}, &.{}) == null);
+    try oracle.check(&s);
+}
+
 test "snapshot index: explicit lookahead spans and planned starts retain old winner" {
     const prompt = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
     var f: Fake = .{ .gpa = a };
