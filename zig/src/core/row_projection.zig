@@ -5,6 +5,8 @@ const sources = @import("kernel_sources");
 
 /// 4-bit groups of 64 with fp32 sums take simdgroup-matrix tiles instead (8 rows a weight read).
 pub const simd = @import("simd_qmm.zig");
+/// The tiles' 1-2 row scalar twin with its input computed in the same dispatch.
+pub const simd_fused = @import("simd_qmm_fused.zig");
 /// Groups of 64 at any width with fp32 sums: the same tiles, rows at a stride.
 pub const simd_bits = @import("simd_qmm_bits.zig");
 
@@ -170,6 +172,7 @@ pub fn callIndexed(p: *const Pipelines, x: Experts, slots: usize, relu2: bool) !
 
 test {
     _ = simd;
+    _ = simd_fused;
     _ = simd_bits;
 }
 

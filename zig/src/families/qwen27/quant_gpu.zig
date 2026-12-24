@@ -30,6 +30,8 @@ pub const Kernels = struct {
     profiler: ?*profile.Trace = null,
     row_pipelines: ?row.Pipelines = null,
     simd: ?row.simd.Pipelines = null,
+    simd_glu: ?row.simd_fused.Glu = null,
+    simd_nrm: ?row.simd_fused.Nrm = null,
     simd_bits: ?row.simd_bits.Pipelines = null,
     /// Raw matrices take simd_qmm_bits' tiles; off on tensor units, whose raw matrices are runs short of a lane tile.
     raw_tiles: bool = true,
@@ -53,10 +55,10 @@ pub const Kernels = struct {
     sum_twins: std.AutoHashMapUnmanaged([2]usize, bool) = .empty,
     /// Per [n, k]: whether chunk pairs through half operands give simd_qmm's tiles' bits (checked once on this chip).
     pair_half_twins: std.AutoHashMapUnmanaged([2]usize, bool) = .empty,
-    /// Per [n, k]: whether tf_sq_glu's fused silu·mul staging keeps `mlp` + the scalar twin's bits.
-    glu_twins: std.AutoHashMapUnmanaged([2]usize, bool) = .empty,
-    /// Per [n, k, shift, has_r]: whether tf_sq_nrm's staged norm_xs row keeps normShift + the scalar twin's bits.
-    nrm_twins: std.AutoHashMapUnmanaged([4]usize, bool) = .empty,
+    /// Per [n, k, chunks]: whether tf_sq_glu's fused silu·mul staging keeps `mlp` + the scalar twin's bits.
+    glu_twins: std.AutoHashMapUnmanaged([3]usize, bool) = .empty,
+    /// Per [n, k, chunks, shift, has_r]: whether tf_sq_nrm's staged norm_xs row keeps normShift + the scalar twin's bits.
+    nrm_twins: std.AutoHashMapUnmanaged([5]usize, bool) = .empty,
     /// The last norm's output, its tf_sq_fits words and tf_sq_prep_h output, while no later norm writes over it.
     fits: ?Fits = null,
     fits_words: ?mtl.Buffer = null,
@@ -106,6 +108,8 @@ pub const Kernels = struct {
         }
         if (k.row_pipelines) |*pipelines| pipelines.deinit();
         if (k.simd) |*pipelines| pipelines.deinit();
+        if (k.simd_glu) |*pipelines| pipelines.deinit();
+        if (k.simd_nrm) |*pipelines| pipelines.deinit();
         if (k.simd_bits) |*pipelines| pipelines.deinit();
         k.twins.deinit(k.allocator);
         k.bit_twins.deinit(k.allocator);
@@ -521,13 +525,13 @@ pub const Kernels = struct {
         if (rows == 0 or rows > row.simd.max_scalar_rows) return false;
         const m = row.simd.Matrix{ .w = raw.w, .w_off = raw.w_off, .scales = raw.scales, .s_off = raw.s_off, .biases = raw.biases, .b_off = raw.b_off, .n = raw.n, .k = raw.k };
         if (!try quant_simd.twin(k, m)) return false; // the fused kernel keeps the scalar twin's shape
-        if (!try quant_simd.gluTwin(k, m, width)) return false;
         const gn = if (p.gn != 0) p.gn else p.n;
-        const c = row.simd.callGlu(&k.simd.?, raw.n, raw.k, rows, gn) catch return false;
+        if (!try quant_simd.gluTwin(k, m, width, gn)) return false;
+        const c = row.simd_fused.callGlu(&k.simd_glu.?, raw.n, raw.k, rows, gn) catch return false;
         var span = profile.begin(k.profiler, input_encoder, .dense);
         span.shape = .{ .n = @intCast(raw.n), .k = @intCast(raw.k), .sk = 1, .bits = raw.bits };
         errdefer span.cancel();
-        row.simd.encodeGlu(span.encoder, c, m, gate.buffer, gate.offset, up.buffer, up.offset, y.buffer, y.offset);
+        row.simd_fused.encodeGlu(span.encoder, c, m, gate.buffer, gate.offset, up.buffer, up.offset, y.buffer, y.offset);
         try span.end();
         return true;
     }
@@ -551,7 +555,8 @@ pub const Kernels = struct {
             const raw = run.linear.raw.?;
             const m = row.simd.Matrix{ .w = raw.w, .w_off = raw.w_off, .scales = raw.scales, .s_off = raw.s_off, .biases = raw.biases, .b_off = raw.b_off, .n = raw.n, .k = raw.k };
             if (!try quant_simd.twin(k, m)) return false; // the fused kernel keeps the scalar twin's shape
-            if (!try quant_simd.nrmTwin(k, m, width, shift, r != null)) return false;
+            const gn = if (run.linear.gn != 0) run.linear.gn else p.n;
+            if (!try quant_simd.nrmTwin(k, m, width, shift, r != null, gn)) return false;
         }
         var span = profile.begin(k.profiler, input_encoder, .dense);
         span.shape = .{ .n = @intCast(p.n), .k = @intCast(width), .sk = 1, .bits = 4 };
@@ -562,8 +567,8 @@ pub const Kernels = struct {
             const m = row.simd.Matrix{ .w = raw.w, .w_off = raw.w_off, .scales = raw.scales, .s_off = raw.s_off, .biases = raw.biases, .b_off = raw.b_off, .n = raw.n, .k = raw.k };
             const gn = if (run.linear.gn != 0) run.linear.gn else p.n;
             const yn = if (p.runs.len > 0) p.n else raw.n;
-            const c = row.simd.callNrm(&k.simd.?, raw.n, raw.k, rows, gn, shift, r != null, yn, ri == 0 and r != null) catch return false;
-            row.simd.encodeNrm(span.encoder, c, m, h.buffer, h.offset, y.buffer, y.offset + @as(usize, run.first) * 2, rb.buffer, rb.offset, wt.buffer, wt.offset, eps.buffer, eps.offset, ho.buffer, ho.offset);
+            const c = row.simd_fused.callNrm(&k.simd_nrm.?, raw.n, raw.k, rows, gn, shift, r != null, yn, ri == 0 and r != null) catch return false;
+            row.simd_fused.encodeNrm(span.encoder, c, m, h.buffer, h.offset, y.buffer, y.offset + @as(usize, run.first) * 2, rb.buffer, rb.offset, wt.buffer, wt.offset, eps.buffer, eps.offset, ho.buffer, ho.offset);
         }
         try span.end();
         k.fits = null; // the staged row replaces the norm's output, so no prompt half words stand

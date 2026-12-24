@@ -93,24 +93,26 @@ pub fn halfCall(k: anytype, m: row.simd.Matrix, x: Ref, rows: u32, gn: usize) !?
     return if (ok) c else null;
 }
 
-/// Checks tf_sq_glu's fused silu·mul staging against `mlp` + the scalar twin once per [n, k] shape.
-pub fn gluTwin(k: anytype, m: row.simd.Matrix, width: u32) !bool {
-    if (k.glu_twins.get(.{ m.n, m.k })) |ok| return ok;
-    const ok = try gluExact(k, m, width);
+/// Checks tf_sq_glu's fused silu·mul staging against `mlp` + the scalar twin once per [n, k] and `whole`'s chunks.
+pub fn gluTwin(k: anytype, m: row.simd.Matrix, width: u32, whole: usize) !bool {
+    const key = .{ m.n, m.k, row.simd.chunks(m.n, whole) };
+    if (k.glu_twins.get(key)) |ok| return ok;
+    const ok = try gluExact(k, m, width, whole);
     if (ok) {
         std.log.info("qwen27: {d}x{d} tf_sq_glu twin: bits match, fused", .{ m.n, m.k });
     } else {
         std.log.info("qwen27: {d}x{d} keeps the mlp dispatch (the fused glu scalar's bits differ on this chip)", .{ m.n, m.k });
     }
-    try k.glu_twins.put(k.allocator, .{ m.n, m.k }, ok);
+    try k.glu_twins.put(k.allocator, key, ok);
     return ok;
 }
 
-/// Checks tf_sq_nrm's staged norm_xs row against `normShift` + the scalar twin once per [n, k, shift, has_r].
-pub fn nrmTwin(k: anytype, m: row.simd.Matrix, width: u32, shift: bool, has_r: bool) !bool {
-    const key = .{ m.n, m.k, @intFromBool(shift), @intFromBool(has_r) };
+/// Checks tf_sq_nrm's staged norm_xs row against `normShift` + the scalar twin once per shape, `whole`'s chunks, kind.
+pub fn nrmTwin(k: anytype, m: row.simd.Matrix, width: u32, shift: bool, has_r: bool, whole: usize) !bool {
+    if (k.simd_nrm) |p| if (p.width != width) return false; // compiled for one width: another keeps its norm dispatch
+    const key = .{ m.n, m.k, row.simd.chunks(m.n, whole), @intFromBool(shift), @intFromBool(has_r) };
     if (k.nrm_twins.get(key)) |ok| return ok;
-    const ok = try nrmExact(k, m, width, shift, has_r);
+    const ok = try nrmExact(k, m, width, shift, has_r, whole);
     if (ok) {
         std.log.info("qwen27: {d}x{d} tf_sq_nrm twin: bits match, fused", .{ m.n, m.k });
     } else {
@@ -121,8 +123,9 @@ pub fn nrmTwin(k: anytype, m: row.simd.Matrix, width: u32, shift: bool, has_r: b
 }
 
 /// normShift + tf_sq_scalar vs tf_sq_nrm on one H + R pair at 1 and 2 rows; has_r picks the input_norm kind.
-fn nrmExact(k: anytype, m: row.simd.Matrix, width: u32, shift: bool, has_r: bool) !bool {
+fn nrmExact(k: anytype, m: row.simd.Matrix, width: u32, shift: bool, has_r: bool, whole: usize) !bool {
     if (k.simd == null) k.simd = try row.simd.Pipelines.load(k.device);
+    if (k.simd_nrm == null) k.simd_nrm = try row.simd_fused.Nrm.load(k.allocator, k.device, width);
     const pool = mtl.objc.Pool.push();
     defer pool.pop();
     const hbuf = try k.device.buffer(4 * width * 2, mtl.ResourceOptions.shared);
@@ -163,15 +166,16 @@ fn nrmExact(k: anytype, m: row.simd.Matrix, width: u32, shift: bool, has_r: bool
     const queue = try k.device.queue();
     defer queue.deinit();
     for ([_]usize{ 1, 2 }) |rows| {
+        const fused = row.simd_fused.callNrm(&k.simd_nrm.?, m.n, m.k, rows, whole, shift, has_r, m.n, has_r) catch return false;
         dims.slice(i32, 2)[0] = @intCast(rows);
         dims.slice(i32, 2)[1] = @intCast(gpu.padded(@intCast(rows)));
         const cb = queue.commandBuffer();
         const e = cb.compute(.serial);
         try k.normShift(e, .{ .buffer = hbuf, .offset = 0 }, if (has_r) .{ .buffer = rbuf, .offset = 0 } else null, .{ .buffer = wt, .offset = 0 }, .{ .buffer = eps, .offset = 0 }, .{ .buffer = dims, .offset = 0 }, .{ .buffer = hos[0], .offset = 0 }, .{ .buffer = xos[0], .offset = 0 }, .{ .buffer = xs, .offset = 0 }, width, @intCast(rows), shift);
         e.barrier();
-        row.simd.encode(e, try row.simd.call(&k.simd.?, m.n, m.k, rows, true, false, 0), m, xos[0], 0, outs[0], 0);
+        row.simd.encode(e, try row.simd.call(&k.simd.?, m.n, m.k, rows, true, false, whole), m, xos[0], 0, outs[0], 0);
         e.barrier();
-        row.simd.encodeNrm(e, try row.simd.callNrm(&k.simd.?, m.n, m.k, rows, 0, shift, has_r, m.n, has_r), m, hbuf, 0, outs[1], 0, rbuf, 0, wt, 0, eps, 0, hos[1], 0);
+        row.simd_fused.encodeNrm(e, fused, m, hbuf, 0, outs[1], 0, rbuf, 0, wt, 0, eps, 0, hos[1], 0);
         e.end();
         cb.commit();
         cb.wait();
@@ -186,8 +190,9 @@ fn nrmExact(k: anytype, m: row.simd.Matrix, width: u32, shift: bool, has_r: bool
 }
 
 /// mlp + tf_sq_scalar vs tf_sq_glu on one gate|up row pair, at 1 and 2 rows.
-fn gluExact(k: anytype, m: row.simd.Matrix, width: u32) !bool {
+fn gluExact(k: anytype, m: row.simd.Matrix, width: u32, whole: usize) !bool {
     if (k.simd == null) k.simd = try row.simd.Pipelines.load(k.device);
+    if (k.simd_glu == null) k.simd_glu = try row.simd_fused.Glu.load(k.allocator, k.device);
     const pool = mtl.objc.Pool.push();
     defer pool.pop();
     const fused = try k.device.buffer(4 * 2 * width * 2, mtl.ResourceOptions.shared);
@@ -210,15 +215,16 @@ fn gluExact(k: anytype, m: row.simd.Matrix, width: u32) !bool {
     const queue = try k.device.queue();
     defer queue.deinit();
     for ([_]usize{ 1, 2 }) |rows| {
+        const launch = row.simd_fused.callGlu(&k.simd_glu.?, m.n, m.k, rows, whole) catch return false;
         dims.slice(i32, 2)[0] = @intCast(rows);
         dims.slice(i32, 2)[1] = @intCast(gpu.padded(@intCast(rows)));
         const cb = queue.commandBuffer();
         const e = cb.compute(.serial);
         try k.mlp(e, .{ .buffer = fused, .offset = 0 }, .{ .buffer = fused, .offset = width * 2 }, .{ .buffer = dims, .offset = 0 }, .{ .buffer = act, .offset = 0 }, .{ .buffer = xs, .offset = 0 }, width, @intCast(rows));
         e.barrier();
-        row.simd.encode(e, try row.simd.call(&k.simd.?, m.n, m.k, rows, true, false, 0), m, act, 0, outs[0], 0);
+        row.simd.encode(e, try row.simd.call(&k.simd.?, m.n, m.k, rows, true, false, whole), m, act, 0, outs[0], 0);
         e.barrier();
-        row.simd.encodeGlu(e, try row.simd.callGlu(&k.simd.?, m.n, m.k, rows, 0), m, fused, 0, fused, width * 2, outs[1], 0);
+        row.simd_fused.encodeGlu(e, launch, m, fused, 0, fused, width * 2, outs[1], 0);
         e.end();
         cb.commit();
         cb.wait();

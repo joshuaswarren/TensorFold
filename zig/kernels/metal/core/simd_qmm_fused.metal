@@ -1,4 +1,3 @@
-
 // bf16(silu(g) * u): q27_mlp's fp32 math and one rounding, run where tf_sq_scalar stages an input.
 inline float tf_sq_glu_act(float g, float u) { return float(bfloat(g / (1.0f + metal::exp(-g)) * u)); }
 
@@ -110,6 +109,7 @@ TF_SQ_GLU(8, 1, 32, 1) TF_SQ_GLU(8, 2, 32, 1) TF_SQ_GLU(8, 1, 16, 2) TF_SQ_GLU(8
 TF_SQ_GLU(16, 1, 32, 1) TF_SQ_GLU(16, 2, 32, 1) TF_SQ_GLU(16, 1, 16, 2) TF_SQ_GLU(16, 2, 16, 2)
 TF_SQ_GLU(32, 1, 32, 1) TF_SQ_GLU(32, 2, 32, 1) TF_SQ_GLU(32, 1, 32, 2) TF_SQ_GLU(32, 2, 32, 2)
 
+#ifdef TF_SQ_NRM_K  // the norm's width, a compile-time constant as in norm_xs (simd_qmm_fused.zig defines it)
 // tf_sq_scalar staging a norm_xs RMSNorm row in place of X: bf16(w * (bf16(H + R) * rsqrt(mean(h^2) + eps))).
 struct TfSqNrmArgs { int K, N, R; float one; uint shift; uint has_r; uint yn; uint w_ho; };
 // norm_xs's exact reduction order: 16-elem fma chains, one simd_sum per virtual simdgroup, sequential partials.
@@ -169,7 +169,7 @@ template <int S, int NR, int XB, int RS>
     threadgroup_barrier(mem_flags::mem_threadgroup);
     float total = 0.0f;
     for (int i = 0; i < VSG; i++) total += red[i];
-    inv[r] = metal::rsqrt(total / float(K) + EPS[0]);
+    inv[r] = metal::rsqrt(total / float(TF_SQ_NRM_K) + EPS[0]);
   }
   const device uint4* wr[NR];
   const device bfloat* sr[NR];
@@ -259,3 +259,4 @@ template <int S, int NR, int XB, int RS>
 TF_SQ_NRM(8, 1, 32, 1) TF_SQ_NRM(8, 2, 32, 1) TF_SQ_NRM(8, 1, 16, 2) TF_SQ_NRM(8, 2, 16, 2)
 TF_SQ_NRM(16, 1, 32, 1) TF_SQ_NRM(16, 2, 32, 1) TF_SQ_NRM(16, 1, 16, 2) TF_SQ_NRM(16, 2, 16, 2)
 TF_SQ_NRM(32, 1, 32, 1) TF_SQ_NRM(32, 2, 32, 1) TF_SQ_NRM(32, 1, 32, 2) TF_SQ_NRM(32, 2, 32, 2)
+#endif
