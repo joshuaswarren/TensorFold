@@ -25,9 +25,9 @@ extern fn tf_tq3h_run(
 pub const dims: u32 = 128;
 pub const inter: u32 = 256;
 const experts: u32 = 6;
-const rows: usize = 48;
-const top_k: u32 = 3;
-const pick_stride: u32 = top_k + 1;
+pub const rows: usize = 48;
+pub const top_k: u32 = 3;
+pub const pick_stride: u32 = top_k + 1;
 const out_slot_stride: u32 = pick_stride + 1;
 const poison: u8 = 0xA5;
 
@@ -402,7 +402,7 @@ pub const Dense = struct {
     x: []f16,
     out: []u8,
     want: []u8,
-    const n_rows = 80;
+    pub const n_rows = 80;
 
     pub fn init(f: *Fixture, u: usize, signs: [2]ref.Signs, ldo: u32, lim: f32, mode: u32, out_f32: bool) !*Dense {
         const d = try gpa.create(Dense);

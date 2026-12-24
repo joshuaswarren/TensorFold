@@ -82,6 +82,43 @@ test "TFQ3 grouped contract: fused dense SwiGLU writes the oracle's bytes at 3, 
     }
 }
 
+test "TFQ3 grouped contract: a NaN input row stays NaN through the clamps, and no other row changes" {
+    host.setMath();
+    const f = try host.Fixture.init();
+    defer f.deinit();
+    const nan_row = 5;
+    const cases = try moeCases(f);
+    defer for (cases) |c| c.deinit();
+    for (cases) |c| {
+        c.x[nan_row * host.dims] = std.math.nan(f16);
+        _ = try c.run(f, 0);
+        var seen: usize = 0;
+        for (c.members[0 .. host.rows * host.top_k], 0..) |pair, q| {
+            const got = c.act[q * host.inter ..][0..host.inter];
+            if (@divTrunc(pair, host.pick_stride) != nan_row) {
+                try t.expectEqualSlices(u16, c.want_act[q * host.inter ..][0..host.inter], got);
+                continue;
+            }
+            for (got) |h| try t.expect(std.math.isNan(@as(f16, @bitCast(h))));
+            seen += 1;
+        }
+        try t.expectEqual(@as(usize, host.top_k), seen);
+    }
+    const dense = try host.Dense.init(f, 0, .{ .{}, .{} }, host.inter, 7.0, 2, false);
+    defer dense.deinit();
+    dense.x[nan_row * host.dims] = std.math.nan(f16);
+    _ = try dense.run(f, 0);
+    const line = host.inter * 2;
+    for (0..host.Dense.n_rows) |r| {
+        const got = dense.out[r * line ..][0..line];
+        if (r != nan_row) {
+            try t.expectEqualSlices(u8, dense.want[r * line ..][0..line], got);
+            continue;
+        }
+        for (0..host.inter) |i| try t.expect(std.mem.readInt(u16, got[2 * i ..][0..2], .little) & 0x7fff > 0x7f80);
+    }
+}
+
 test "TFQ3 grouped contract: every planted fault in the CUDA source changes output bytes" {
     host.setMath();
     const f = try host.Fixture.init();
