@@ -4,6 +4,7 @@ const mtl = @import("metal");
 const tf = @import("tensorfold");
 const contract = @import("contract");
 const rig_ = @import("rig.zig");
+const fused = @import("metal_q27_fused.zig");
 const c = contract.spec;
 const g = contract.gates;
 const checkpoint = tf.checkpoint_metal;
@@ -344,12 +345,14 @@ pub const Suite = struct {
     kernels: *std.ArrayList(g.Kernel),
     stacks: std.ArrayList(*StackProbe) = .empty,
     bytes: std.ArrayList(*ByteProbe) = .empty,
+    fused: std.ArrayList(*fused.Probe) = .empty,
 
     fn wanted(only: ?[]const u8, name: []const u8) bool {
         return if (only) |f| std.mem.indexOf(u8, name, f) != null else true;
     }
 
     pub fn collect(s: *Suite, only: ?[]const u8) !void {
+        try fused.collect(s.a, s.device, s.queue, only, &s.fused, s.kernels);
         for ([_]bool{ false, true }) |bad| {
             const name: []const u8 = if (bad) "control: qwen27 copy q27_stack, wrong stride" else "qwen27 copy q27_stack";
             if (!wanted(only, name)) continue;
@@ -373,6 +376,7 @@ pub const Suite = struct {
     }
 
     pub fn deinit(s: *Suite) void {
+        fused.release(s.a, &s.fused);
         for (s.stacks.items) |p| {
             p.deinit();
             s.a.destroy(p);

@@ -54,6 +54,14 @@ pub fn hostTests(b: *std.Build, family: *std.Build.Step) void {
     }) }));
     b.step("test-qwen27-paged-contract-host", "Paged prompt source controls, shuffled pages and boundary witnesses without a device").dependOn(&q27_pages.step);
     step.dependOn(&q27_pages.step);
+    const fused_step = b.step("test-qwen27-fused-contract-host", "Fused scalar twins: launches, float64 rows, planted faults and shape coverage without a device");
+    const fused_sources = b.createModule(.{ .root_source_file = b.path("zig/kernels/metal/sources.zig") });
+    const fused_metal = b.createModule(.{ .root_source_file = b.path("zig/src/metal/metal.zig"), .target = b.graph.host });
+    const fused = b.createModule(.{ .root_source_file = b.path("zig/src/core/simd_qmm_fused.zig"), .target = b.graph.host, .optimize = .debug, .link_libc = true, .imports = &.{ .{ .name = "metal", .module = fused_metal }, .{ .name = "kernel_sources", .module = fused_sources } } });
+    fused_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = fused, .filters = &.{"simd_qmm fused:"} })).step);
+    for ([_][]const u8{ "zig/tests/contract/q27_fused_ref.zig", "zig/tests/contract/q27_fused_cases.zig" }) |path|
+        fused_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path(path), .target = b.graph.host, .optimize = .debug, .imports = &.{ .{ .name = "contract", .module = contract }, .{ .name = "simd_fused", .module = fused } } }) })).step);
+    step.dependOn(fused_step);
     const lookup = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("zig/tests/contract/metal_flashnext_35b_lookup_test.zig"),
         .target = b.graph.host,
