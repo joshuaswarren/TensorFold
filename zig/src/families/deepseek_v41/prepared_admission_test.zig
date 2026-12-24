@@ -25,10 +25,7 @@ fn refuse(gpa: std.mem.Allocator, root: []const u8, which: u32, world: u32) !voi
 }
 
 test "prepared admission: each real pre-transfer refusal releases the arena, including allocation failures" {
-    const env = struct {
-        extern "c" fn setenv([*:0]const u8, [*:0]const u8, c_int) c_int;
-        extern "c" fn unsetenv([*:0]const u8) c_int;
-    };
+    const env = @import("sys").env;
     defer _ = env.unsetenv("TF_DSV41_RELEASE_PREVIEW");
     _ = env.setenv("TF_DSV41_RELEASE_PREVIEW", "0", 1);
     for ([_]u32{ 4, 3, 8 }, 0..) |world, which| {

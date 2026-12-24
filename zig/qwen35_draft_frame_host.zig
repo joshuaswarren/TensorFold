@@ -31,8 +31,8 @@ test "Draft frames: a grown tree's node budget past the block (TF_DRAFT_NODES) s
     items[0].depth = 24;
     try std.testing.expectError(error.BadDraftFrame, F.stage(config(), grown, &items, &refs, &storage));
 }
-extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
-extern "c" fn unsetenv(name: [*:0]const u8) c_int;
+const setenv = @import("sys").env.setenv;
+const unsetenv = @import("sys").env.unsetenv;
 test "Draft frames: the actual drafter advertises batched holds" {
     var d: q.draft.Draft = undefined;
     d.attn_kv = null;

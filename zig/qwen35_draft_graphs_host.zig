@@ -176,8 +176,8 @@ const Fake = struct {
     }
 };
 
-extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
-extern "c" fn unsetenv(name: [*:0]const u8) c_int;
+const setenv = @import("sys").env.setenv;
+const unsetenv = @import("sys").env.unsetenv;
 
 fn function(d: *const cuda.Driver, id: usize) cuda.Function {
     return .{ .d = d, .handle = @ptrFromInt(id) };

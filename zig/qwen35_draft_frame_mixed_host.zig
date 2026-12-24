@@ -13,10 +13,7 @@ fn weight() cuda.qlinear.Affine4 {
     return .{ .w = 1, .s = 2, .b = 3, .n = 256, .k = 256, .npad = 256 };
 }
 
-const c_env = struct {
-    extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
-    extern "c" fn unsetenv(name: [*:0]const u8) c_int;
-};
+const c_env = @import("sys").env;
 
 test "Draft frames: mixed affine-4 head rebuilds sums after row compaction" {
     const F = q.draft.frame;
