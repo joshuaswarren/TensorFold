@@ -25,22 +25,30 @@ pub fn forwardVerify(self: *Model, tokens: []const u32, out_argmax: []u32) !void
 }
 
 pub fn commitVerified(self: *Model, kept_rows: []const u32, last_tokens: []const u32, out_taps: []BufferRef) !usize {
+    // kept_rows index last_tokens and the saved per-row verify buffers, so a
+    // commit can never carry more rows than the verify pass produced.
+    if (kept_rows.len > last_tokens.len) return error.InvalidRow;
     const keep_len: u32 = @intCast(kept_rows.len);
     const has_gdn = self.gdn_state_buf.len > 0;
     const has_other_rec = self.mamba_ssm_state_buf.len > 0 or self.short_conv_state_buf.len > 0;
     const has_rec = has_gdn or has_other_rec;
 
     if (has_rec and kept_rows.len < last_tokens.len) {
+        for (kept_rows) |kr| {
+            if (kr >= last_tokens.len) return error.InvalidRow;
+        }
         if (has_gdn and !has_other_rec and self.verify_gdn_qkv_buf != null and self.verify_snap_gdn_conv != null and self.verify_snap_gdn_state != null) {
             try self.replayGdnStateSingleCb(kept_rows);
             self.pos += keep_len;
         } else {
+            var accepted_toks: [128]u32 = undefined;
+            // Refuse past the gather bound before touching device state rather
+            // than silently replaying a prefix while pos claims the rest.
+            if (kept_rows.len > accepted_toks.len) return error.BatchTooLarge;
             try self.restoreRecurrentState();
             if (kept_rows.len > 0) {
-                var accepted_toks: [128]u32 = undefined;
-                const n_acc = @min(kept_rows.len, accepted_toks.len);
-                for (0..n_acc) |i| accepted_toks[i] = last_tokens[kept_rows[i]];
-                _ = try self.forwardInternal(accepted_toks[0..n_acc], false, false, true);
+                for (kept_rows, 0..) |kr, i| accepted_toks[i] = last_tokens[kr];
+                _ = try self.forwardInternal(accepted_toks[0..kept_rows.len], false, false, true);
             }
         }
     } else {
