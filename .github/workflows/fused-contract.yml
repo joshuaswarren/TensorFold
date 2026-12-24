@@ -1,0 +1,34 @@
+name: Fused scalar contract
+on:
+  push:
+    branches: [scratch/fused-contract]
+permissions:
+  contents: read
+jobs:
+  metal:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.0
+          use-cache: false
+      - name: Metal toolchain
+        run: xcrun -sdk macosx metal -v || { xcodebuild -downloadComponent MetalToolchain && xcrun -sdk macosx metal -v; }
+      - name: Machine
+        run: sw_vers; sysctl -n machdep.cpu.brand_string hw.memsize; system_profiler SPDisplaysDataType | head -30
+      - name: Build the contract runner
+        run: zig build tf-kernel-contract -Dcpu=apple_m1
+      - name: Offline M1 and M2 limits
+        if: ${{ !cancelled() }}
+        run: ./zig-out/bin/tf-kernel-contract --only "simd_qmm fused" --offline offline 2>&1 | tee contract.log; exit "${PIPESTATUS[0]}"
+      - name: Every runtime Metal source compiles
+        if: ${{ !cancelled() }}
+        run: zig build test-metal-compile --summary all
