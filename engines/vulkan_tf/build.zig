@@ -231,6 +231,14 @@ pub fn build(b: *std.Build) void {
     }), .filters = &.{"speculate safety:"} }));
     b.step("test-speculate-safety-host", "Verify speculative chain/tree slice bounds and lookahead clamping without a GPU").dependOn(&speculate_safety.step);
     test_step.dependOn(&speculate_safety.step);
+    const verify_commit = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/model_verify_test.zig"),
+        .target = b.graph.host,
+        .optimize = if (host_safe) .ReleaseSafe else .Debug,
+        .link_libc = true,
+    }), .filters = &.{"verify commit:"} }));
+    b.step("test-verify-commit-host", "Verify kept-row bounds and the no-recurrent commit path without a GPU").dependOn(&verify_commit.step);
+    test_step.dependOn(&verify_commit.step);
     test_step.dependOn(&dynamic.step);
     const day0_mod = b.createModule(.{
         .root_source_file = b.path("src/day0_host_tests.zig"),
