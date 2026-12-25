@@ -96,6 +96,12 @@ pub const Probe = struct {
         // Row 0's best value sits at two ids: the pick is the lower one.
         p.x[0 * vocab + 70001] = c.toBf16(5);
         p.x[0 * vocab + 1234] = c.toBf16(5);
+        // Row 1's subnormal fixture: +0 at 50, the smallest positive subnormal at 100 — a float read flushes it to 0 and picks 50.
+        if (s.rows > 1) {
+            @memset(p.x[1 * vocab ..][0..vocab], 0xbf80);
+            p.x[1 * vocab + 50] = 0;
+            p.x[1 * vocab + 100] = 1;
+        }
         p.args[0] = try p.rig.input(std.mem.sliceAsBytes(p.x));
         const n: u32 = vocab;
         p.args[1] = try p.rig.input(std.mem.asBytes(&n));
