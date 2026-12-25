@@ -1,9 +1,4 @@
-//! Device probe for issue #3622: runs the Qwen4 Ultra Vulkan routed+shared expert path over a
-//! fabricated one-layer TFP6 pack and prints wall time plus output hashes. The shard content is
-//! deterministic PRNG bytes, so a serial-launch build and a grouped-launch build compare
-//! bit-for-bit on the same GPU.
-//!
-//! usage: tf-vulkan-moe-probe <spirv_dir> <pack_dir> <rows> <iters> [shared|spread|mixed]
+//! Issue-3622 device probe: Ultra Vulkan routed+shared experts on a fabricated pack; wall time and output hashes.
 const std = @import("std");
 const vk = @import("vulkan");
 const core = @import("core");
@@ -38,10 +33,7 @@ fn bf16(value: f32) u16 {
     return @truncate((u + 0x7fff + ((u >> 16) & 1)) >> 16);
 }
 
-/// One 16K-aligned synthetic layer shard: every routed and shared projection's metadata names the
-/// same validated weight, scale and su/sv windows (all 512x2048 / 2048x512 tensors at rate_x2=9
-/// share identical word counts), so the shard stays under a megabyte while exercising the real
-/// descriptor, admission and kernel path.
+/// One 16K-aligned shard under a megabyte: 512x2048 and 2048x512 tensors share one weight window's word counts.
 fn shard(a: std.mem.Allocator) ![]u8 {
     const count = 257 * 3;
     const scales = format.alignUp16k(64 + count * @sizeOf(format.Tfp6TensorMeta));
@@ -122,8 +114,7 @@ fn readback(a: std.mem.Allocator, b: *Storage, buffer: vk.Buffer, offset: usize,
     return std.hash.XxHash64.hash(0, out);
 }
 
-/// Counting-sort of the downloaded picks, mirroring the launch path's grouping, so the probe
-/// reports how many expert launches each distribution produces.
+/// Counting-sort of the downloaded picks, mirroring the launch path's grouping.
 fn groupStats(ids: []const i32) Stats {
     var counts: [experts]u32 = @splat(0);
     for (ids) |id| counts[@intCast(id)] += 1;
