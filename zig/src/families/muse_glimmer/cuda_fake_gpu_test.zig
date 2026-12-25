@@ -372,36 +372,12 @@ pub const FakeGpu = struct {
         }
     }
 
-    fn fusedInv(x: []const f32, eps: f32, dt: Dtype) f32 {
-        // Emulate the fused kernel's packed BF16 or scalar FP16 per-thread sums for the micro fixture.
-        var partials: [64]f32 = @splat(0);
-        if (dt == .bf16) {
-            for (0..x.len / 4) |i| {
-                const v = x[i * 4 ..][0..4];
-                partials[i] = @mulAdd(f32, v[0], v[0], @mulAdd(f32, v[1], v[1], @mulAdd(f32, v[2], v[2], v[3] * v[3])));
-            }
-        } else {
-            for (x, 0..) |v, i| partials[i] = v * v;
-        }
-        var total: f32 = 0;
-        for (0..2) |w| {
-            var lanes = partials[w * 32 ..][0..32].*;
-            var off: usize = 16;
-            while (off > 0) : (off >>= 1) {
-                const before = lanes;
-                for (&lanes, 0..) |*v, i| v.* = before[i] + before[i ^ off];
-            }
-            total += lanes[0];
-        }
-        return 1.0 / @sqrt(total / @as(f32, @floatFromInt(x.len)) + eps);
-    }
-
     fn execPostNormFused(g: *FakeGpu, rows: usize, p: [*]?*anyopaque) void {
         const res = ptrAs(f32, argVal(u64, p, 0));
         const sub = constPtrAs(u16, argVal(u64, p, 1));
         const pw = constPtrAs(u16, argVal(u64, p, 2));
         const tap = argVal(u64, p, 5);
-        const ntaps: usize = @intCast(argVal(i32, p, 6));
+        const ntaps: i32 = argVal(i32, p, 6);
         const ti = argVal(i32, p, 7);
         const nw = constPtrAs(u16, argVal(u64, p, 8));
         const no = ptrAs(u16, argVal(u64, p, 9));
@@ -410,19 +386,13 @@ pub const FakeGpu = struct {
         std.debug.assert(argVal(u64, p, 3) == 0 and h <= 64);
         g.fused_count += 1;
         if (tap != 0) g.tap_count += 1;
+        // Shared row body (issue 11758): the tap write is the only difference from execPostNorm.
+        const write_tap = tap != 0 and ti >= 0 and ti < ntaps;
         for (0..rows) |r| {
-            var values: [64]f32 = undefined;
-            for (values[0..h], 0..) |*v, d| v.* = ref.load16(sub[r * h + d], dt);
-            const inv_sub = fusedInv(values[0..h], argVal(f32, p, 11), dt);
-            for (0..h) |d| {
-                const delta = ref.round16((values[d] * inv_sub) * (1.0 + ref.load16(pw[d], dt)), dt);
-                const v = ref.round16(res[r * h + d] + delta, dt);
-                res[r * h + d] = v;
-                if (tap != 0 and ti >= 0) ptrAs(u16, tap)[(r * ntaps + @as(usize, @intCast(ti))) * h + d] = ref.store16(v, dt);
-            }
-            const inv_next = fusedInv(res[r * h ..][0..h], argVal(f32, p, 12), dt);
-            const bias: f32 = if (argVal(i32, p, 13) != 0) 1 else 0;
-            for (0..h) |d| no[r * h + d] = ref.store16((res[r * h + d] * inv_next) * (bias + ref.load16(nw[d], dt)), dt);
+            ref.postNormResidual(res[r * h ..][0..h], sub[r * h ..][0..h], pw[0..h], nw[0..h], no[r * h ..][0..h], argVal(f32, p, 11), argVal(f32, p, 12), argVal(i32, p, 13) != 0, dt);
+            if (write_tap) for (0..h) |d| {
+                ptrAs(u16, tap)[(r * @as(usize, @intCast(ntaps)) + @as(usize, @intCast(ti))) * h + d] = ref.store16(res[r * h + d], dt);
+            };
         }
     }
 

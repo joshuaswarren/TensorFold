@@ -79,7 +79,7 @@ test "muse_glimmer cuda parity: weightless embed_norm, centered vs plain final R
             const nw = if (next_centered) &w_layer else &w_final;
             ref.postNormResidual(&res, &sub, &pw, nw, &next_out, 1e-8, 1e-5, next_centered, dt);
             var expect_next: [dim]u16 = undefined;
-            ref.rmsNormF32(&res, nw, &expect_next, 1e-5, next_centered, dt);
+            ref.postNormResidualNext(&res, nw, &expect_next, 1e-5, next_centered, dt);
             try t.expectEqualSlices(u16, &expect_next, &next_out);
         }
     }
