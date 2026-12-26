@@ -193,6 +193,30 @@ test "top-k: penalty and unpenalized entry points preserve tokens and RNG state"
     }
 }
 
+test "penalty scatter preserves bf16 ties, non-finite fallback and RNG state" {
+    var seen = std.AutoHashMap(u32, u32).init(a);
+    defer seen.deinit();
+    for ([_]u32{ 0, 2, 3, 5, 6, 0xFFFFFFFF }) |id| try seen.put(id, 2);
+    try seen.put(1, 0);
+
+    const row = [_]u16{ 0x4020, 0x4000, 0xC000, 0x7FC0, 0x8000, 0x7F80, 0xFF80 };
+    const invalid = [_]u16{ 0x7FC0, 0x7F80, 0xFF80 };
+    for ([_][]const u16{ &row, &invalid }) |logits| {
+        for (cases) |c| {
+            const p = paramsFor(sampler.SamplingParams, c, 2, true);
+            const rp = paramsFor(reference.SamplingParams, c, 2, true);
+            for (0..32) |seed| {
+                var rng = sampler.Rng.init(seed);
+                var ref_rng = reference.Rng.init(seed);
+                const want = try reference.sampleLogitsWithPenaltiesBf16(a, logits, 2, 4, rp, &ref_rng, &seen);
+                const got = try sampler.sampleLogitsWithPenaltiesBf16(a, logits, 2, 4, p, &rng, &seen);
+                try eq(want, got);
+                try eq(ref_rng.state, rng.state);
+            }
+        }
+    }
+}
+
 test "top-k: speculative residual draws remain exact" {
     var target_logits: [1024]Logit = undefined;
     var draft_logits: [1024]Logit = undefined;

@@ -131,6 +131,25 @@ fn filterAndNormalize(cands: *std.ArrayList(Cand), params: SamplingParams) bool 
     return true;
 }
 
+fn collectCandidates(comptime T: type, a: std.mem.Allocator, cands: *std.ArrayList(Cand), logits: []const T, max_val: f32, params: SamplingParams) !void {
+    const temp = params.temperature;
+    const inv_temp = 1.0 / temp;
+    const clean_min_p = if (std.math.isFinite(params.min_p)) params.min_p else 0.0;
+    const eff_min_p = @max(clean_min_p, 1e-5);
+    const cutoff = max_val + temp * @log(eff_min_p);
+
+    try cands.ensureTotalCapacity(a, 256);
+    for (logits, 0..) |raw, idx| {
+        const v = toF32(T, raw);
+        if (v >= cutoff and std.math.isFinite(v)) {
+            const p = @exp((v - max_val) * inv_temp);
+            if (std.math.isFinite(p) and p > 0.0) {
+                try cands.append(a, .{ .id = @intCast(idx), .prob = p });
+            }
+        }
+    }
+}
+
 pub const SparseDist = struct {
     cands: std.ArrayList(Cand) = .empty,
 
@@ -170,22 +189,7 @@ pub const SparseDist = struct {
             return dist;
         }
 
-        const temp = params.temperature;
-        const inv_temp = 1.0 / temp;
-        const clean_min_p = if (std.math.isFinite(params.min_p)) params.min_p else 0.0;
-        const eff_min_p = @max(clean_min_p, 1e-5);
-        const cutoff = max_val + temp * @log(eff_min_p);
-
-        try dist.cands.ensureTotalCapacity(a, 256);
-        for (logits, 0..) |raw, idx| {
-            const v = toF32(T, raw);
-            if (v >= cutoff and std.math.isFinite(v)) {
-                const p = @exp((v - max_val) * inv_temp);
-                if (std.math.isFinite(p) and p > 0.0) {
-                    try dist.cands.append(a, .{ .id = @intCast(idx), .prob = p });
-                }
-            }
-        }
+        try collectCandidates(T, a, &dist.cands, logits, max_val, params);
 
         if (dist.cands.items.len == 0) {
             try dist.cands.append(a, .{ .id = greedy_id, .prob = 1.0 });
@@ -298,59 +302,28 @@ fn sampleTypedWithPenalties(
         return dist.sample(rng);
     }
 
-    const counts = seen_counts.?;
-
-    var adj_max: f32 = -std.math.inf(f32);
-    var adj_greedy: u32 = greedy_id;
-    for (logits, 0..) |raw, idx| {
-        var v = toF32(T, raw);
-        if (!std.math.isFinite(v)) continue;
-        if (counts.get(@intCast(idx))) |cnt| {
-            if (cnt > 0) {
-                if (rep != 1.0) {
-                    v = if (v > 0.0) v / rep else v * rep;
-                }
-                v -= pres_pen + freq_pen * @as(f32, @floatFromInt(cnt));
-            }
-        }
-        if (std.math.isFinite(v) and v > adj_max) {
-            adj_max = v;
-            adj_greedy = @intCast(idx);
-        }
+    // Scatter penalties once, then scan in token ID order without vocabulary-wide hash lookups.
+    const adjusted = try a.alloc(f32, logits.len);
+    defer a.free(adjusted);
+    for (adjusted, logits) |*v, raw| v.* = toF32(T, raw);
+    var it = seen_counts.?.iterator();
+    while (it.next()) |entry| {
+        const id = entry.key_ptr.*;
+        const cnt = entry.value_ptr.*;
+        if (id >= adjusted.len or cnt == 0 or !std.math.isFinite(adjusted[id])) continue;
+        var v = adjusted[id];
+        if (rep != 1.0) v = if (v > 0.0) v / rep else v * rep;
+        adjusted[id] = v - (pres_pen + freq_pen * @as(f32, @floatFromInt(cnt)));
     }
 
-    if (isGreedyTemp(params.temperature) or !std.math.isFinite(adj_max)) {
-        return adj_greedy;
-    }
+    const top = argmaxF32(adjusted);
+    if (!std.math.isFinite(top.max_val)) return greedy_id;
+    if (isGreedyTemp(params.temperature)) return top.id;
 
     var dist = SparseDist{};
     defer dist.deinit(a);
-    const temp = params.temperature;
-    const inv_temp = 1.0 / temp;
-    const clean_min_p = if (std.math.isFinite(params.min_p)) params.min_p else 0.0;
-    const eff_min_p = @max(clean_min_p, 1e-5);
-    const cutoff = adj_max + temp * @log(eff_min_p);
-
-    try dist.cands.ensureTotalCapacity(a, 256);
-    for (logits, 0..) |raw, idx| {
-        var v = toF32(T, raw);
-        if (!std.math.isFinite(v)) continue;
-        if (counts.get(@intCast(idx))) |cnt| {
-            if (cnt > 0) {
-                if (rep != 1.0) {
-                    v = if (v > 0.0) v / rep else v * rep;
-                }
-                v -= pres_pen + freq_pen * @as(f32, @floatFromInt(cnt));
-            }
-        }
-        if (std.math.isFinite(v) and v >= cutoff) {
-            const p = @exp((v - adj_max) * inv_temp);
-            if (std.math.isFinite(p) and p > 0.0) {
-                try dist.cands.append(a, .{ .id = @intCast(idx), .prob = p });
-            }
-        }
-    }
-    if (!filterAndNormalize(&dist.cands, params)) return adj_greedy;
+    try collectCandidates(f32, a, &dist.cands, adjusted, top.max_val, params);
+    if (!filterAndNormalize(&dist.cands, params)) return top.id;
     return dist.sample(rng);
 }
 
