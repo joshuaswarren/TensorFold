@@ -100,17 +100,6 @@ fn packSm(sign: u1, mant: u16, sign_mode: SignMode, stored_mant_bits: u4, mant_s
     };
 }
 
-fn unpackSm(sm_val: u16, sign_mode: SignMode, stored_mant_bits: u4, mant_shift: u4) struct { sign: u1, mant: u16 } {
-    return switch (sign_mode) {
-        .mixed => .{
-            .sign = @truncate(sm_val >> stored_mant_bits),
-            .mant = (sm_val & ((@as(u16, 1) << stored_mant_bits) - 1)) << mant_shift,
-        },
-        .all_pos => .{ .sign = 0, .mant = sm_val << mant_shift },
-        .all_neg => .{ .sign = 1, .mant = sm_val << mant_shift },
-    };
-}
-
 fn smBitWidth(sign_mode: SignMode, stored_mant_bits: u4) u5 {
     const sign_bits: u5 = if (sign_mode == .mixed) 1 else 0;
     return sign_bits + @as(u5, stored_mant_bits);
@@ -322,34 +311,48 @@ const BitWriter = struct {
 const BitReader = struct {
     src: []const u8,
     at: usize,
-    bit_pos: u4 = 0,
+    buf: u64 = 0,
+    avail: u7 = 0,
 
-    fn readBit(self: *BitReader) Error!u1 {
-        if (self.at >= self.src.len) return error.TruncatedPayload;
-        const shift: u3 = @intCast(7 - self.bit_pos);
-        const bit: u1 = @truncate(self.src[self.at] >> shift);
-        self.bit_pos += 1;
-        if (self.bit_pos == 8) {
-            self.bit_pos = 0;
-            self.at += 1;
-        }
-        return bit;
+    inline fn refillFast(self: *BitReader) void {
+        std.debug.assert(self.avail <= 56 and self.at + 8 <= self.src.len);
+        const word = std.mem.readInt(u64, self.src[self.at..][0..8], .big);
+        const shift: u6 = @intCast(self.avail);
+        const rem: u6 = @intCast((64 - self.avail) & 7);
+        self.buf |= (word >> shift) & (~@as(u64, 0) << rem);
+        self.at += (64 - self.avail) >> 3;
+        self.avail = 64 - @as(u7, rem);
     }
 
-    fn readBits(self: *BitReader, nbits: u5) Error!u16 {
-        var val: u16 = 0;
-        var i: u5 = 0;
-        while (i < nbits) : (i += 1) val = (val << 1) | @as(u16, try self.readBit());
+    fn refillTail(self: *BitReader) void {
+        while (self.avail <= 56 and self.at < self.src.len) {
+            const shift: u6 = @intCast(56 - self.avail);
+            self.buf |= @as(u64, self.src[self.at]) << shift;
+            self.at += 1;
+            self.avail += 8;
+        }
+    }
+
+    inline fn takeUnchecked(self: *BitReader, nbits: u6) u16 {
+        const val: u16 = @intCast(self.buf >> @intCast(64 - @as(u7, nbits)));
+        self.buf <<= nbits;
+        self.avail -= nbits;
         return val;
     }
 
-    fn alignAndVerifyZeroPad(self: *BitReader) Error!void {
-        if (self.bit_pos == 0) return;
-        const rem: u3 = @intCast(8 - self.bit_pos);
-        const mask: u8 = (@as(u8, 1) << rem) - 1;
-        if ((self.src[self.at] & mask) != 0) return error.NonCanonicalPayload;
-        self.bit_pos = 0;
-        self.at += 1;
+    fn readBits(self: *BitReader, nbits: u5) Error!u16 {
+        if (self.avail < nbits) self.refillTail();
+        if (self.avail < nbits) return error.TruncatedPayload;
+        return self.takeUnchecked(@intCast(nbits));
+    }
+
+    fn alignAndVerifyZeroPad(self: *BitReader) Error!usize {
+        const pad_bits: u6 = @intCast(self.avail & 7);
+        if (pad_bits != 0) {
+            const shift: u6 = @intCast(64 - @as(u7, pad_bits));
+            if ((self.buf >> shift) != 0) return error.NonCanonicalPayload;
+        }
+        return self.at - (self.avail >> 3);
     }
 };
 
@@ -422,6 +425,7 @@ pub fn decode(payload: []const u8, dtype: frame.KvDtype, page: []u8) Error!void 
         var syms: [256]u8 = undefined;
         var lens: [256]u4 = undefined;
         var bl_count: [max_code_bits + 1]u16 = @splat(0);
+        var max_len: u4 = 1;
         var kraft: u32 = 0;
         const len_start = at + num_syms;
         for (0..num_syms) |i| {
@@ -434,6 +438,7 @@ pub fn decode(payload: []const u8, dtype: frame.KvDtype, page: []u8) Error!void 
             if (l_raw == 0 or l_raw > max_code_bits) return error.InvalidExpTable;
             const l: u4 = @intCast(l_raw);
             lens[i] = l;
+            if (l > max_len) max_len = l;
             bl_count[l] += 1;
             kraft += @as(u32, 1) << @intCast(max_code_bits - l);
         }
@@ -454,53 +459,123 @@ pub fn decode(payload: []const u8, dtype: frame.KvDtype, page: []u8) Error!void 
             ordered_syms[pos[lens[i]]] = syms[i];
             pos[lens[i]] += 1;
         }
-        var first_code: [max_code_bits + 1]u16 = @splat(0);
-        var c: u32 = 0;
-        for (1..max_code_bits + 1) |bits| {
-            c = (c + bl_count[bits - 1]) << 1;
-            first_code[bits] = @intCast(c);
-        }
-
-        var reader: BitReader = .{ .src = payload, .at = at };
-        for (0..count) |i| {
-            var acc: u32 = 0;
-            var decoded_sym: ?u8 = null;
-            for (1..max_code_bits + 1) |bits| {
-                acc = (acc << 1) | @as(u32, try reader.readBit());
-                const base: u32 = first_code[bits];
-                if (acc >= base and acc - base < bl_count[bits]) {
-                    decoded_sym = ordered_syms[first_idx[bits] + @as(usize, @intCast(acc - base))];
-                    break;
-                }
-            }
-            page[count + i] = decoded_sym orelse return error.InvalidExpTable;
-        }
-        try reader.alignAndVerifyZeroPad();
-        at = reader.at;
+        at = try decodeExps(payload, at, max_len, &bl_count, &first_idx, &ordered_syms, page[count .. 2 * count]);
     }
 
     const sm_bits = smBitWidth(sign_mode, stored_mant);
+    at = switch (dtype) {
+        inline else => |dt| switch (sign_mode) {
+            inline else => |sm| try decodeSm(dt, sm, payload, at, page, stored_mant, mant_shift, sm_bits),
+        },
+    };
+    if (at != payload.len) return error.TrailingPayload;
+}
+
+// Each LUT entry packs (code_len << 8) | sym across all (1 << max_len) canonical prefixes.
+fn decodeExps(payload: []const u8, start_at: usize, max_len: u4, bl_count: *const [max_code_bits + 1]u16, first_idx: *const [max_code_bits + 1]u16, ordered_syms: *const [256]u8, exps: []u8) Error!usize {
+    if (exps.len == 0) return start_at;
+    var lut_buf: [kraft_target]u16 = undefined;
+    const lut = lut_buf[0 .. @as(usize, 1) << max_len];
+    var code_base: usize = 0;
+    for (1..@as(usize, max_len) + 1) |bits| {
+        const n_codes: usize = bl_count[bits];
+        if (n_codes == 0) continue;
+        const span: usize = @as(usize, 1) << @intCast(max_len - bits);
+        for (ordered_syms[first_idx[bits] .. first_idx[bits] + n_codes]) |sym| {
+            @memset(lut[code_base .. code_base + span], (@as(u16, @intCast(bits)) << 8) | sym);
+            code_base += span;
+        }
+    }
+    std.debug.assert(code_base == lut.len);
+    var reader: BitReader = .{ .src = payload, .at = start_at };
+    var i: usize = 0;
+    const lut_shift: u6 = @intCast(64 - @as(u7, max_len));
+    const batch_bits: u7 = 4 * @as(u7, max_len);
+    while (i + 4 <= exps.len and reader.at + 8 <= payload.len) : (i += 4) {
+        if (reader.avail < batch_bits) reader.refillFast();
+        inline for (0..4) |k| {
+            const entry = lut[@intCast(reader.buf >> lut_shift)];
+            const len: u6 = @intCast(entry >> 8);
+            reader.buf <<= len;
+            reader.avail -= len;
+            exps[i + k] = @truncate(entry);
+        }
+    }
+    while (i < exps.len) : (i += 1) {
+        if (reader.avail < max_len) reader.refillTail();
+        const entry = lut[@intCast(reader.buf >> lut_shift)];
+        const len: u6 = @intCast(entry >> 8);
+        if (reader.avail < len) return error.TruncatedPayload;
+        reader.buf <<= len;
+        reader.avail -= len;
+        exps[i] = @truncate(entry);
+    }
+    return reader.alignAndVerifyZeroPad();
+}
+
+inline fn joinUnpacked(comptime dtype: frame.KvDtype, comptime sign_mode: SignMode, exp: u8, sm_raw: u16, stored_mant: u4, mant_shift: u4) u16 {
+    const mant_mask: u16 = (@as(u16, 1) << stored_mant) - 1;
+    const sign: u1 = switch (sign_mode) {
+        .mixed => @truncate(sm_raw >> stored_mant),
+        .all_pos => 0,
+        .all_neg => 1,
+    };
+    const mant: u16 = switch (sign_mode) {
+        .mixed => (sm_raw & mant_mask) << mant_shift,
+        .all_pos, .all_neg => sm_raw << mant_shift,
+    };
+    return joinWord(sign, exp, mant, dtype);
+}
+
+fn decodeSm(
+    comptime dtype: frame.KvDtype,
+    comptime sign_mode: SignMode,
+    payload: []const u8,
+    start_at: usize,
+    page: []u8,
+    stored_mant: u4,
+    mant_shift: u4,
+    sm_bits: u5,
+) Error!usize {
+    const count = page.len / 2;
+    const exps = page[count .. 2 * count];
     if (sm_bits == 0) {
         const sign: u1 = if (sign_mode == .all_neg) 1 else 0;
-        for (0..count) |i| writeWord(page, i, joinWord(sign, page[count + i], 0, dtype));
-    } else if (sm_bits == 8) {
-        if (payload.len - at < count) return error.TruncatedPayload;
-        for (0..count) |i| {
-            const exp = page[count + i];
-            const sm = unpackSm(payload[at + i], sign_mode, stored_mant, mant_shift);
-            writeWord(page, i, joinWord(sm.sign, exp, sm.mant, dtype));
-        }
-        at += count;
-    } else {
-        var reader: BitReader = .{ .src = payload, .at = at };
-        for (0..count) |i| {
-            const exp = page[count + i];
-            const sm_raw = try reader.readBits(sm_bits);
-            const sm = unpackSm(sm_raw, sign_mode, stored_mant, mant_shift);
-            writeWord(page, i, joinWord(sm.sign, exp, sm.mant, dtype));
-        }
-        try reader.alignAndVerifyZeroPad();
-        at = reader.at;
+        for (0..count) |i| writeWord(page, i, joinWord(sign, exps[i], 0, dtype));
+        return start_at;
     }
-    if (at != payload.len) return error.TrailingPayload;
+    if (sm_bits == 8) {
+        if (dtype == .bf16 and sign_mode != .mixed) unreachable;
+        if (payload.len - start_at < count) return error.TruncatedPayload;
+        const c_stored: u4 = if (sign_mode == .mixed) 7 else 8;
+        const c_shift: u4 = fullMantBits(dtype) - c_stored;
+        std.debug.assert(stored_mant == c_stored and mant_shift == c_shift);
+        const sm_bytes = payload[start_at .. start_at + count];
+        var i: usize = 0;
+        while (i + 8 <= count) : (i += 8) {
+            const e: [8]u8 = exps[i..][0..8].*;
+            const s: [8]u8 = sm_bytes[i..][0..8].*;
+            inline for (0..8) |k| writeWord(page, i + k, joinUnpacked(dtype, sign_mode, e[k], s[k], c_stored, c_shift));
+        }
+        while (i < count) : (i += 1) writeWord(page, i, joinUnpacked(dtype, sign_mode, exps[i], sm_bytes[i], c_stored, c_shift));
+        return start_at + count;
+    }
+    const width: u6 = @intCast(sm_bits);
+    const batch_bits: u7 = @as(u7, sm_bits) * 4;
+    var reader: BitReader = .{ .src = payload, .at = start_at };
+    var i: usize = 0;
+    while (i + 4 <= count and reader.at + 8 <= payload.len) : (i += 4) {
+        if (reader.avail < batch_bits) reader.refillFast();
+        const e: [4]u8 = exps[i..][0..4].*;
+        inline for (0..4) |k| {
+            const sm_raw = reader.takeUnchecked(width);
+            writeWord(page, i + k, joinUnpacked(dtype, sign_mode, e[k], sm_raw, stored_mant, mant_shift));
+        }
+    }
+    while (i < count) : (i += 1) {
+        const exp = exps[i];
+        const sm_raw = try reader.readBits(sm_bits);
+        writeWord(page, i, joinUnpacked(dtype, sign_mode, exp, sm_raw, stored_mant, mant_shift));
+    }
+    return reader.alignAndVerifyZeroPad();
 }

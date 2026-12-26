@@ -535,3 +535,48 @@ fn bundleAllocationSweep(allocator: std.mem.Allocator) !void {
 test "bundle and exp_plane_pack unwind cleanly on caller OOM and never allocate internally" {
     try t.checkAllAllocationFailures(t.allocator, bundleAllocationSweep, .{});
 }
+
+test "exp_pack decode preserves exact outputs and errors across LUT widths, batch edges, and bit-padding tails" {
+    var raw: [512]u8 = undefined;
+    var payload: [640]u8 = undefined;
+    var decoded: [512]u8 = undefined;
+    const counts = [_]usize{ 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 256 };
+    const masks = [_]u16{ 0xffff, 0xfff8, 0xfffc, 0xff80 };
+    for ([_]kv.KvDtype{ .bf16, .fp16 }) |dtype| {
+        for (counts) |count| {
+            const len = count * 2;
+            for (masks, 0..) |mask, mi| {
+                for ([_]bool{ false, true }) |all_pos| {
+                    fillGaussianPage(raw[0..len], dtype, 1.0, 0xa100 + count * 17 + mi, mask, all_pos);
+                    const p = kv.exp_pack.plan(raw[0..len], dtype);
+                    try t.expect(kv.exp_pack.encode(raw[0..len], dtype, &p, .{ .output = payload[0..p.payload_len] }));
+                    @memset(decoded[0..len], 0xcc);
+                    try kv.exp_pack.decode(payload[0..p.payload_len], dtype, decoded[0..len]);
+                    try t.expectEqualSlices(u8, raw[0..len], decoded[0..len]);
+                    if (count <= 17 and p.payload_len > 4) {
+                        try t.expectError(error.TruncatedPayload, kv.exp_pack.decode(payload[0 .. p.payload_len - 1], dtype, decoded[0..len]));
+                    }
+                }
+            }
+        }
+    }
+    var two_sym: [34]u8 = undefined;
+    for (0..17) |i| std.mem.writeInt(u16, two_sym[2 * i ..][0..2], if (i % 2 == 0) 0x3f81 else 0x4003, .little);
+    const p2 = kv.exp_pack.plan(&two_sym, .bf16);
+    try t.expectEqual(@as(u16, 2), p2.num_syms);
+    try t.expect(kv.exp_pack.encode(&two_sym, .bf16, &p2, .{ .output = payload[0..p2.payload_len] }));
+    try kv.exp_pack.decode(payload[0..p2.payload_len], .bf16, decoded[0..two_sym.len]);
+    try t.expectEqualSlices(u8, &two_sym, decoded[0..two_sym.len]);
+    // Corrupt non-zero pad bit in the exponent bitstream tail (17 bits => 7 zero pad bits in byte 2 of exp data).
+    var bad_exp = payload[0..p2.payload_len];
+    const exp_tail_idx: usize = 2 + 2 + 1 + 2;
+    bad_exp[exp_tail_idx] ^= 0x01;
+    try t.expectError(error.NonCanonicalPayload, kv.exp_pack.decode(bad_exp, .bf16, decoded[0..two_sym.len]));
+    bad_exp[exp_tail_idx] ^= 0x01;
+    // Corrupt non-zero pad bit in the sign-mantissa tail (17 * 7 = 119 bits => 1 zero pad bit in last byte).
+    bad_exp[p2.payload_len - 1] ^= 0x01;
+    try t.expectError(error.NonCanonicalPayload, kv.exp_pack.decode(bad_exp, .bf16, decoded[0..two_sym.len]));
+    bad_exp[p2.payload_len - 1] ^= 0x01;
+    payload[p2.payload_len] = 0x00;
+    try t.expectError(error.TrailingPayload, kv.exp_pack.decode(payload[0 .. p2.payload_len + 1], .bf16, decoded[0..two_sym.len]));
+}
