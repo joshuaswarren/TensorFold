@@ -104,6 +104,28 @@ test "host sampling: randomized heap boundaries preserve ordered candidates and 
     }
 }
 
+test "host sampling: a lower id at the block cutoff can win and nonfinite losers still fall back" {
+    var values: [35]f64 = @splat(-9.0);
+    var ids: [35]u64 = @splat(90);
+    values[0] = 1.0;
+    values[1] = -0.0;
+    values[18] = 0.0;
+    ids[18] = 4;
+    values[34] = -0.0;
+    ids[34] = 4;
+
+    const full = try reference.ordered(t.allocator, &values, &ids);
+    defer t.allocator.free(full);
+    const selected = (try selection.topK(t.allocator, &values, &ids, 2)).?;
+    defer t.allocator.free(selected);
+    try sameCandidates(full[0..2], selected);
+
+    for ([_]f64{ std.math.nan(f64), std.math.inf(f64), -std.math.inf(f64) }) |exception| {
+        values[26] = exception;
+        try t.expectEqual(@as(?[]selection.Candidate, null), try selection.topK(t.allocator, &values, &ids, 2));
+    }
+}
+
 test "host sampling: NaNs and infinities retain the original full-sort behavior" {
     const nan: f64 = @bitCast(@as(u64, 0x7ff8000000000042));
     const cases = [_][8]f64{

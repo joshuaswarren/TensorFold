@@ -43,6 +43,13 @@ fn sink(indices: []usize, o: Order, start: usize) void {
     }
 }
 
+fn admit(indices: []usize, o: Order, i: usize) void {
+    if (o.before(i, indices[0])) {
+        indices[0] = i;
+        sink(indices, o, 0);
+    }
+}
+
 /// Allocate only k candidates and k indices; null asks the caller to use the unchanged nonfinite path.
 pub fn topK(gpa: Allocator, values: []const f64, ids: []const u64, k: usize) !?[]Candidate {
     std.debug.assert(values.len == ids.len and k > 0 and k <= values.len);
@@ -58,12 +65,22 @@ pub fn topK(gpa: Allocator, values: []const f64, ids: []const u64, k: usize) !?[
         parent -= 1;
         sink(indices, o, parent);
     }
-    for (values[k..], k..) |value, i| {
+    const width = 8;
+    const Block = @Vector(width, f64);
+    const finite: Block = @splat(std.math.floatMax(f64));
+    var at = k;
+    // The heap floor can only rise. Values equal to it still need the id and input-position tie break.
+    while (at + width <= values.len) : (at += width) {
+        const row: Block = values[at..][0..width].*;
+        if (!@reduce(.And, @abs(row) <= finite)) return null;
+        const cutoff: Block = @splat(values[indices[0]]);
+        const eligible: @Vector(width, u1) = @intFromBool(row >= cutoff);
+        var bits: u8 = @bitCast(eligible);
+        while (bits != 0) : (bits &= bits - 1) admit(indices, o, at + @ctz(bits));
+    }
+    for (values[at..], at..) |value, i| {
         if (!std.math.isFinite(value)) return null;
-        if (o.before(i, indices[0])) {
-            indices[0] = i;
-            sink(indices, o, 0);
-        }
+        admit(indices, o, i);
     }
     std.mem.sort(usize, indices, o, Order.before);
     const selected = try gpa.alloc(Candidate, k);
