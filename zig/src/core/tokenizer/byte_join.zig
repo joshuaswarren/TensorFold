@@ -20,10 +20,46 @@ fn byteLevel(d: *const steps.Decoder) bool {
     return d.sequence.len > 0;
 }
 
+// Non-ASCII alphabet entries all have a two-byte UTF-8 spelling.
+const reverse_pairs: [256]i16 = blk: {
+    var table: [256]i16 = @splat(-1);
+    for (steps.byte_chars, 0..) |cp, byte| if (cp >= 0x80) {
+        table[cp - 0x80] = byte;
+    };
+    break :blk table;
+};
+
 /// Appends token `id`'s bytes; an id the vocabulary lacks adds none, as ``decode`` skips it.
 pub fn append(t: *const Tokenizer, out: *std.ArrayList(u8), a: Allocator, id: u32) Allocator.Error!void {
     const token = t.id_to_token.get(id) orelse return;
-    return steps.appendBytes(out, a, token);
+    const start = out.items.len;
+    const dst = try out.addManyAsSlice(a, token.len); // decoding never makes a token longer
+    var read: usize = 0;
+    var written: usize = 0;
+    while (read < token.len) : (written += 1) {
+        const first = token[read];
+        if (first >= '!' and first <= '~') {
+            dst[written] = first;
+            read += 1;
+            continue;
+        }
+        if (first >= 0xc2 and first <= 0xc5 and read + 1 < token.len) {
+            const second = token[read + 1];
+            if (second >= 0x80 and second <= 0xbf) {
+                const key = @as(usize, first - 0xc2) * 64 + (second - 0x80);
+                const byte = reverse_pairs[key];
+                if (byte >= 0) {
+                    dst[written] = @intCast(byte);
+                    read += 2;
+                    continue;
+                }
+            }
+        }
+        // Like the batch decoder, preserve the entire token if any one character has no byte.
+        @memcpy(dst, token);
+        return;
+    }
+    out.shrinkRetainingCapacity(start + written);
 }
 
 /// A tokenizer.json of every byte as a token, then `more`, with `decoder` as its decoder's JSON.
@@ -73,6 +109,41 @@ test "byte-level decode is its tokens' bytes joined, whatever the tokens" {
             try std.testing.expectEqualStrings(try t.decode(a, ids[0..n], false), joined.items);
         }
     }
+}
+
+test "streaming ByteLevel reserves once without changing the token bytes" {
+    const a = std.testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(a);
+    defer arena.deinit();
+    var t = try tokenizer.parse(a, try sample(arena.allocator(), &.{}, "{\"type\":\"ByteLevel\"}"));
+    defer t.deinit();
+
+    const tokens = [_][]const u8{
+        "",                    "word",                               "\u{120}", "\u{120}word",
+        "!~",                  "a b",                                "a\x7fb",  "\u{120}\u{120}word",
+        "x\u{10a}",
+        "\u{120}é",
+        "\u{120}word\u{4f60}", "prefix" ++ "0123456789" ++ "suffix",
+    };
+    var want: std.ArrayList(u8) = .empty;
+    defer want.deinit(a);
+    var got: std.ArrayList(u8) = .empty;
+    defer got.deinit(a);
+    try want.appendSlice(a, "prior:");
+    try got.appendSlice(a, "prior:");
+    for (0..256) |id| {
+        try want.append(a, @intCast(id));
+        try append(&t, &got, a, @intCast(id));
+    }
+    try std.testing.expectEqualSlices(u8, want.items, got.items);
+    for (tokens, 257..) |token, id| {
+        try t.id_to_token.put(@intCast(id), token);
+        try steps.appendBytes(&want, a, token);
+        try append(&t, &got, a, @intCast(id));
+        try std.testing.expectEqualSlices(u8, want.items, got.items);
+    }
+    try append(&t, &got, a, 256);
+    try std.testing.expectEqualSlices(u8, want.items, got.items);
 }
 
 test "a decoder that reads its tokens together is not a byte join" {
