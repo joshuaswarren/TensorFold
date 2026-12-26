@@ -284,6 +284,42 @@ test "a node split across an image keeps it on both sides, so another picture th
     try testing.expectEqualSlices(u32, &.{ 0, 1, 5 }, try adopted(&s, &f, withImages(&two, &a), &got));
 }
 
+test "a long radix edge stops before the first differing page including its lookahead" {
+    const page = 4;
+    const ahead = 3;
+    const pages = 40;
+    var f: Fake = .{};
+    var s = try radix.Store.init(testing.allocator, f.family(), f.pages(), .{
+        .page = page,
+        .lookahead = ahead,
+        .min_gap = 1,
+        .min_prompt = 0,
+    });
+    defer s.deinit();
+    s.limit(.{ .pages = 64, .snaps = 8 });
+    const saved = seq(page * pages + ahead);
+    const mine = seq(pages);
+    f.take(&mine);
+    defer f.end(&mine);
+    var path: [pages]u32 = undefined;
+    try testing.expect(s.keep(.of(&saved), page * pages, null, &mine, &path).held);
+
+    var last: ?*radix.Node = null;
+    for ([_]usize{ 1, 16, 17, 30, pages }) |limit| {
+        try testing.expectEqual(limit, s.tree.heldPrefix(.{ .tokens = saved[0 .. limit * page + ahead] }, limit, &path, &last));
+        try testing.expectEqualSlices(u32, mine[0..limit], path[0..limit]);
+    }
+
+    var query = saved;
+    for (0..query.len) |i| {
+        query[i] ^= 1;
+        const want = (i -| ahead) / page;
+        try testing.expectEqual(want, s.tree.heldPrefix(.{ .tokens = &query }, pages, &path, &last));
+        try testing.expectEqualSlices(u32, mine[0..want], path[0..want]);
+        query[i] = saved[i];
+    }
+}
+
 test "with a lookahead word, a split at an image's first row keeps it in the head's last window and the tail" {
     var f: Fake = .{};
     var s = try radix.Store.init(testing.allocator, f.family(), f.pages(), .{ .page = 4, .lookahead = 1, .min_gap = 1, .min_prompt = 0 });

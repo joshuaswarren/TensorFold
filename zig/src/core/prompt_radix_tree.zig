@@ -213,14 +213,26 @@ pub const Tree = struct {
         return null;
     }
 
-    /// Whole pages of `n` (from `at`) that `k` repeats, words, `ahead` more and images each, at most `most`.
+    /// Whole pages of a matched child from `at`, including the lookahead of each page, at most `most`.
     fn common(t: *const Tree, n: *const Node, k: Key, at: usize, most: usize) usize {
+        const stop = @min(t.npages(n), most);
+        if (stop <= 1) return stop;
         const w = t.page + t.ahead;
-        var p: usize = 0;
-        while (p < t.npages(n) and p < most) : (p += 1) {
-            const lo = at + p * t.page;
-            if (!std.mem.eql(u32, n.tokens[p * t.page ..][0..w], k.tokens[lo..][0..w])) break;
-            if (!sameImages(n.images, k.images, lo, lo + w)) break;
+        const text_only = n.images.len == 0 and k.images.len == 0;
+        var p: usize = 1; // child already compared the first page, its lookahead and its images.
+        if (text_only) {
+            const batch_pages = 16;
+            while (stop - p >= batch_pages) : (p += batch_pages) {
+                const off = p * t.page;
+                const words = batch_pages * t.page + t.ahead;
+                if (!std.mem.eql(u32, n.tokens[off..][0..words], k.tokens[at + off ..][0..words])) break;
+            }
+        }
+        while (p < stop) : (p += 1) {
+            const off = p * t.page;
+            const lo = at + off;
+            if (!std.mem.eql(u32, n.tokens[off..][0..w], k.tokens[lo..][0..w])) break;
+            if (!text_only and !sameImages(n.images, k.images, lo, lo + w)) break;
         }
         return p;
     }
