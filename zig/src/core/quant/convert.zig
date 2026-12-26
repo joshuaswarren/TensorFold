@@ -39,12 +39,38 @@ pub fn widenInto(dst: []u8, src: Tensor) Error!void {
     const n = src.numel();
     if (dst.len != n * 4) return error.UnexpectedTensor;
     switch (src.dtype) {
-        .f32, .bf16, .f16 => for (0..n) |i| std.mem.writeInt(u32, dst[4 * i ..][0..4], @bitCast(load(src.dtype, src.bytes, i)), .little),
+        .bf16 => widenBf16(dst, src.bytes, n),
+        .f32, .f16 => for (0..n) |i| std.mem.writeInt(u32, dst[4 * i ..][0..4], @bitCast(load(src.dtype, src.bytes, i)), .little),
         .f64 => for (0..n) |i| {
             const v: f64 = @bitCast(std.mem.readInt(u64, src.bytes[8 * i ..][0..8], .little));
             std.mem.writeInt(u32, dst[4 * i ..][0..4], @bitCast(@as(f32, @floatCast(v))), .little);
         },
         else => return error.UnexpectedTensor,
+    }
+}
+
+fn widenBf16(dst: []u8, src: []const u8, n: usize) void {
+    const lanes = 8;
+    const zero: @Vector(2 * lanes, u8) = @splat(0);
+    const mask = comptime blk: {
+        var indices: @Vector(4 * lanes, i32) = undefined;
+        for (0..lanes) |i| {
+            indices[4 * i] = -1;
+            indices[4 * i + 1] = -1;
+            indices[4 * i + 2] = @intCast(2 * i);
+            indices[4 * i + 3] = @intCast(2 * i + 1);
+        }
+        break :blk indices;
+    };
+
+    var i: usize = 0;
+    while (i + lanes <= n) : (i += lanes) {
+        const bytes: @Vector(2 * lanes, u8) = src[2 * i ..][0 .. 2 * lanes].*;
+        dst[4 * i ..][0 .. 4 * lanes].* = @shuffle(u8, bytes, zero, mask);
+    }
+    for (i..n) |j| {
+        const bits = std.mem.readInt(u16, src[2 * j ..][0..2], .little);
+        std.mem.writeInt(u32, dst[4 * j ..][0..4], @as(u32, bits) << 16, .little);
     }
 }
 
@@ -54,6 +80,30 @@ pub fn float32(a: std.mem.Allocator, src: Tensor) Error!Tensor {
     const out = try a.alloc(u8, src.numel() * 4);
     try widenInto(out, src);
     return .{ .dtype = .f32, .rank = src.rank, .shape = src.shape, .bytes = out };
+}
+
+test "widenInto preserves all BF16 encodings and a partial vector on unaligned buffers" {
+    const a = std.testing.allocator;
+    const encodings = 1 << 16;
+    const n = encodings + 7;
+    const input = try a.alloc(u8, 2 * n + 1);
+    defer a.free(input);
+    const output = try a.alloc(u8, 4 * n + 2);
+    defer a.free(output);
+    for (0..n) |i| std.mem.writeInt(u16, input[2 * i + 1 ..][0..2], @truncate(i), .little);
+    @memset(output, 0xa5);
+    try widenInto(output[1 .. output.len - 1], .{
+        .dtype = .bf16,
+        .rank = 1,
+        .shape = .{ n, 1, 1, 1, 1 },
+        .bytes = input[1..],
+    });
+    for (0..n) |i| {
+        const expected = @as(u32, @as(u16, @truncate(i))) << 16;
+        try std.testing.expectEqual(expected, std.mem.readInt(u32, output[4 * i + 1 ..][0..4], .little));
+    }
+    try std.testing.expectEqual(@as(u8, 0xa5), output[0]);
+    try std.testing.expectEqual(@as(u8, 0xa5), output[output.len - 1]);
 }
 
 test "bf16 rounds to nearest even" {
