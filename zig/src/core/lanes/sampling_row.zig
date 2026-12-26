@@ -93,26 +93,6 @@ fn scanRow(comptime masked: bool, logits: []const u16, mask: []const u32) error{
     return .{ .best = best, .allowed = allowed };
 }
 
-/// Inserts an allowed candidate among the best `values.len` after equal values, or appends it when `all` are kept.
-inline fn keep(values: []f64, ids: []u64, filled: *usize, all: bool, x: f64, id: usize) void {
-    const k = values.len;
-    if (all) {
-        values[filled.*] = x;
-        ids[filled.*] = id;
-        filled.* += 1;
-        return;
-    }
-    if (filled.* == k and x <= values[k - 1]) return;
-    var at = @min(filled.*, k - 1);
-    while (at > 0 and x > values[at - 1]) : (at -= 1) {
-        values[at] = values[at - 1];
-        ids[at] = ids[at - 1];
-    }
-    values[at] = x;
-    ids[at] = id;
-    filled.* = @min(filled.* + 1, k);
-}
-
 /// The unchanged top-k candidates for the shared fp64 keyed sampler; a `mask` keeps its allowed ones (-inf's draw).
 pub fn draw(gpa: std.mem.Allocator, logits: []const u16, settings: ?Sampling, position: u64, mask: []const u32) !u32 {
     if (settings) |s| if (try topk.draw(logits, s, position, mask)) |token| return token;
@@ -120,20 +100,27 @@ pub fn draw(gpa: std.mem.Allocator, logits: []const u16, settings: ?Sampling, po
     const best = row.best orelse return error.NoAllowedToken;
     const s = settings orelse return @intCast(best);
     if (s.temperature <= 0) return @intCast(best);
-    const k = if (s.top_k == 0) row.allowed else @min(row.allowed, s.top_k);
-    const values = try gpa.alloc(f64, k);
+    if (s.top_k != 0 and s.top_k < row.allowed) return topk.drawLarge(gpa, logits, s, position, mask);
+    const values = try gpa.alloc(f64, row.allowed);
     defer gpa.free(values);
-    const ids = try gpa.alloc(u64, k);
+    const ids = try gpa.alloc(u64, row.allowed);
     defer gpa.free(ids);
-    var filled: usize = 0;
     if (mask.len == 0) {
-        for (logits, 0..) |word, id| keep(values, ids, &filled, k == row.allowed, value(word), id);
-    } else for (mask[0..@min(mask.len, (logits.len + 31) / 32)], 0..) |bits, w| {
-        var left = bits;
-        while (left != 0) : (left &= left - 1) {
-            const id = w * 32 + @ctz(left);
-            if (id >= logits.len) break;
-            keep(values, ids, &filled, k == row.allowed, value(logits[id]), id);
+        for (logits, values, ids, 0..) |word, *v, *id, i| {
+            v.* = value(word);
+            id.* = i;
+        }
+    } else {
+        var filled: usize = 0;
+        for (mask[0..@min(mask.len, (logits.len + 31) / 32)], 0..) |bits, w| {
+            var left = bits;
+            while (left != 0) : (left &= left - 1) {
+                const id = w * 32 + @ctz(left);
+                if (id >= logits.len) break;
+                values[filled] = value(logits[id]);
+                ids[filled] = id;
+                filled += 1;
+            }
         }
     }
     return @intCast(try sampling.choose(gpa, values, ids, position, s));

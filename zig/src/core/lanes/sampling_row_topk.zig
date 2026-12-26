@@ -83,6 +83,83 @@ fn drawWith(comptime prune: bool, logits: []const u16, settings: sampling.Sampli
     return @as(u32, @intCast(chosen));
 }
 
+fn worstFirst(_: void, a: Entry, b: Entry) std.math.Order {
+    if (a.key != b.key) return std.math.order(a.key, b.key);
+    return std.math.order(b.id, a.id);
+}
+
+const Heap = std.PriorityQueue(Entry, void, worstFirst);
+
+inline fn retainLarge(gpa: std.mem.Allocator, heap: *Heap, k: usize, word: u16, id: usize) !void {
+    const rank = key(word);
+    if (heap.count() == k) {
+        // Later IDs cannot replace an equal key.
+        if (rank <= heap.peek().?.key) return;
+        _ = heap.pop();
+    }
+    try heap.push(gpa, .{ .key = rank, .word = word, .id = id });
+}
+
+/// The ordered top-k cut of an already validated row, with at least k allowed candidates.
+fn selectLarge(gpa: std.mem.Allocator, logits: []const u16, k: usize, mask: []const u32) ![]sampling.Candidate {
+    var heap: Heap = .initContext({});
+    defer heap.deinit(gpa);
+    try heap.ensureTotalCapacityPrecise(gpa, k);
+    var at: usize = 0;
+    while (at + block <= logits.len) : (at += block) {
+        var left = row_draw.maskWord(mask, at / block);
+        if (left == 0) continue;
+        if (heap.count() == k) {
+            const words: Block = logits[at..][0..block].*;
+            if (@reduce(.Max, row_draw.keys(block, words)) <= heap.peek().?.key) continue;
+        }
+        while (left != 0) : (left &= left - 1) {
+            const id = at + @ctz(left);
+            try retainLarge(gpa, &heap, k, logits[id], id);
+        }
+    }
+    for (logits[at..], at..) |word, id| {
+        if (mask.len == 0 or grammar.allows(mask, id)) try retainLarge(gpa, &heap, k, word, id);
+    }
+
+    const ordered = try gpa.alloc(sampling.Candidate, k);
+    var i = k;
+    while (i > 0) {
+        i -= 1;
+        const e = heap.pop().?;
+        ordered[i] = .{ .value = value(e.word), .id = e.id };
+    }
+    return ordered;
+}
+
+/// Draw from the large bounded cut without reshuffling candidates or changing the sampling math.
+pub fn drawLarge(gpa: std.mem.Allocator, logits: []const u16, settings: sampling.Sampling, position: u64, mask: []const u32) !u32 {
+    const ordered = try selectLarge(gpa, logits, settings.top_k, mask);
+    defer gpa.free(ordered);
+    return @intCast(try sampling.chooseOrdered(gpa, ordered, position, settings));
+}
+
+test "large cut keeps the lowest IDs of tied zero encodings behind a masked tail" {
+    const gpa = std.testing.allocator;
+    var logits: [521]u16 = @splat(0xbf80);
+    var mask: [17]u32 = @splat(0);
+    for (0..logits.len) |i| {
+        if (i % 2 == 0) continue;
+        logits[i] = if (i % 4 == 1) 0 else 0x8000;
+        mask[i / 32] |= @as(u32, 1) << @intCast(i % 32);
+    }
+    logits[519] = 0x3f80;
+    mask[16] |= @as(u32, 1) << 31; // mask bits beyond the last logit are not candidates.
+    const ordered = try selectLarge(gpa, &logits, 129, &mask);
+    defer gpa.free(ordered);
+    try std.testing.expectEqual(@as(u64, 519), ordered[0].id);
+    for (ordered[1..], 0..) |candidate, i| {
+        try std.testing.expectEqual(@as(u64, 2 * i + 1), candidate.id);
+        const signed_zero: u64 = if (i % 2 == 0) 0 else 1 << 63;
+        try std.testing.expectEqual(signed_zero, @as(u64, @bitCast(candidate.value)));
+    }
+}
+
 /// The scalar walk `select` replaces: every word validated, then inserted after its equal keys.
 fn selectScalar(logits: []const u16, k: usize, mask: []const u32, selected: *[capacity]Entry) !usize {
     var filled: usize = 0;
