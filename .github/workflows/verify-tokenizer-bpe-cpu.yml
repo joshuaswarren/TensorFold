@@ -21,7 +21,7 @@ jobs:
         shell: bash
         run: |
           base_rev=caafcb1f14c00ddf1642c5b45d04236217fb55e8
-          head_rev=$(git rev-parse HEAD~2)
+          head_rev=37e0bc66392c450844d537ac35abcccf222ce628
           git rev-parse "$base_rev" "$head_rev"
           zig version
           lscpu | grep -E '^Model name:|^Architecture:'
@@ -40,8 +40,7 @@ jobs:
           fi
           cat "$RUNNER_TEMP/red.log"
           grep -q 'BPE reuses bounded word scratch without retaining symbols or merge candidates.*FAIL (OutOfMemory)' "$RUNNER_TEMP/red.log"
-          zig test -lc --dep checkpoint_eos -Mroot="$test" -Mcheckpoint_eos="$eos"
-          zig fmt --check build.zig zig
+          zig test -lc --test-filter 'BPE reuses bounded word scratch' --dep checkpoint_eos -Mroot="$test" -Mcheckpoint_eos="$eos"
           git diff --check "$base_rev" "$head_rev"
       - name: Benchmark cold tokenizer memo
         shell: bash
@@ -49,7 +48,14 @@ jobs:
           curl -fsSL --retry 2 --max-time 30 'https://huggingface.co/Qwen/Qwen3-0.6B/resolve/c1899de289a04d12100db370d81485cdf75e47ca/tokenizer.json' -o "$RUNNER_TEMP/tokenizer.json"
           sha256sum "$RUNNER_TEMP/tokenizer.json"
           python3 tools/zig/bench_tokenizer_bpe.py "$RUNNER_TEMP/base-check" "$RUNNER_TEMP/head-check" "$RUNNER_TEMP/tokenizer.json"
+      - name: Full host tokenizer unit suite and formatting
+        shell: bash
+        run: |
+          zig test -lc --dep checkpoint_eos --dep sys -Mroot=zig/src/core/tokenizer/tokenizer.zig \
+            -Mcheckpoint_eos=zig/src/core/tokenizer/eos.zig -Msys=zig/src/platform/sys.zig
+          zig fmt --check build.zig zig
       - name: Lean check on base and candidate
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           base="$RUNNER_TEMP/base"
@@ -59,6 +65,7 @@ jobs:
           tail -5 "$RUNNER_TEMP/lean-base.txt" "$RUNNER_TEMP/lean-head.txt"
           python3 tools/zig/lean_new.py "$RUNNER_TEMP/lean-base.txt" "$RUNNER_TEMP/lean-head.txt"
   host:
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
