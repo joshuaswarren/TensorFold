@@ -8,6 +8,9 @@ const HC = @import("vulkan_hc.zig");
 const PLE = @import("vulkan_ple.zig");
 const GDN = @import("vulkan_gdn.zig");
 const QSA = @import("vulkan_qsa.zig");
+const affine = @import("vulkan_affine4.zig");
+const affine_moe = @import("vulkan_affine4_moe.zig");
+const Reader = @import("reader.zig").Reader;
 const Packed = @import("vulkan_experts.zig");
 const B = @import("vulkan_storage.zig").Backend;
 const Model = @import("model.zig").Model(B);
@@ -17,6 +20,7 @@ const State = @import("state.zig").State(B);
 
 pub const Images = struct {
     dense: []align(4) const u8,
+    affine4: []align(4) const u8,
     hc: HC.Shaders,
     ple: PLE.Shaders,
     gdn: GDN.Shaders,
@@ -40,6 +44,9 @@ pub const Gpu = struct {
     qsa: QSA.Kernels,
     greedy: vk.Greedy,
     experts: ?Packed.Experts = null,
+    affine_pipe: ?vk.dispatch.Pipeline = null,
+    affine_experts: ?affine_moe.Experts = null,
+    c: *const cfg.Config,
 
     pub const Loader = struct {
         images: Images,
@@ -56,9 +63,13 @@ pub const Gpu = struct {
             errdefer gdn.deinitDrained();
             var qsa = try QSA.Kernels.init(b, c, p, true, l.images.qsa);
             errdefer qsa.deinitDrained();
+            var affine_pipe = if (c.mlxAffine4()) try affine.init(b, l.images.affine4) else null;
+            errdefer if (affine_pipe) |*pipe| pipe.deinit();
             const greedy = try vk.Greedy.init(b.dev, l.images.greedy, c.vocab);
             return .{
                 .storage = b,
+                .c = c,
+                .affine_pipe = affine_pipe,
                 .images = l.images,
                 .dense = .{ .storage = b, .kernels = dense },
                 .hc = hc,
@@ -70,9 +81,24 @@ pub const Gpu = struct {
         }
     };
 
-    /// Vulkan admission accepts only the packed Qwen4 Ultra graph.
-    pub fn usesTfp6(_: std.mem.Allocator, _: std.Io, _: []const u8) bool {
+    pub fn usesTfp6(a: std.mem.Allocator, io: std.Io, dir: []const u8) bool {
+        const first = std.fs.path.join(a, &.{ dir, "moe_L00.tffp6" }) catch return false;
+        defer a.free(first);
+        std.Io.Dir.cwd().access(io, first, .{}) catch return false;
         return true;
+    }
+
+    pub fn usesSafetensorsMoe(_: *const Reader, c: *const cfg.Config) bool {
+        return c.mlxAffine4();
+    }
+
+    pub fn safetensorsMoeBytes(_: *Reader, c: *const cfg.Config, rows: usize, _: *cfg.Problem) !usize {
+        return affine_moe.weightBytes(c, rows);
+    }
+
+    pub fn loadSafetensorsMoe(g: *Gpu, a: std.mem.Allocator, r: *Reader, rows: usize, _: bool, p: *cfg.Problem) !void {
+        if (g.affine_experts != null or g.affine_pipe == null) return error.Qwen4RoutedLayer;
+        g.affine_experts = try affine_moe.Experts.init(a, g.storage, r, g.c, rows, g.images.experts, p);
     }
 
     pub fn tfp6Bytes(_: anytype, a: std.mem.Allocator, io: std.Io, dir: []const u8, _: *const cfg.Config, _: usize, _: *cfg.Problem) !usize {
@@ -93,9 +119,10 @@ pub const Gpu = struct {
         plan.device = try std.math.add(u64, plan.device, try std.math.add(usize, pad, helpers));
         if (plan.device > options.budget) return error.Qwen4PathDoesNotFit;
         const public_limit = b.dev.properties.limits.maxStorageBufferRange;
-        const head_bytes = try std.math.mul(u64, c.vocab, c.hidden * 2);
+        const head_bytes = try std.math.mul(u64, c.vocab, if (c.mlxAffine4()) c.hidden / 2 else c.hidden * 2);
         const largest_cache = try std.math.mul(u64, options.capacity, c.kv_heads * c.head_dim * 2);
-        if (@max(head_bytes, largest_cache) > public_limit) return error.Qwen4VulkanDescriptorRange;
+        const weight_range = if (c.mlxAffine4()) c.experts * c.hidden * c.intermediate / 2 else head_bytes;
+        if (@max(weight_range, largest_cache) > public_limit) return error.Qwen4VulkanDescriptorRange;
         const allocation_limit = @min(b.dev.v13.maxBufferSize, b.dev.v11.maxMemoryAllocationSize);
         if (@max(plan.state, plan.scratch, head_bytes) > allocation_limit) return error.Qwen4VulkanAllocationRange;
         return plan;
@@ -107,6 +134,8 @@ pub const Gpu = struct {
     }
 
     pub fn deinitDrained(g: *Gpu) void {
+        if (g.affine_experts) |*e| e.deinitDrained();
+        if (g.affine_pipe) |*pipe| pipe.deinit();
         if (g.experts) |*e| e.deinitDrained();
         g.greedy.deinit();
         g.qsa.deinitDrained();
@@ -129,6 +158,12 @@ pub const Gpu = struct {
     }
 
     pub fn project(g: *Gpu, w: Model.Matrix, x: Tensor, y: Tensor) !void {
+        if (w.params.format == .mlx4) {
+            if (w.params.group != 64 or w.params.scale_kind != .bf16 or w.params.n <= 0 or w.params.k <= 0 or
+                y.width != w.params.n or x.width != w.params.k) return error.Qwen4VulkanWeightFormat;
+            const pipe = if (g.affine_pipe) |*pipe| pipe else return error.Qwen4VulkanWeightFormat;
+            return affine.projection(g.storage, pipe, .{ .weight = w.weight, .scales = w.scales, .biases = w.biases }, x, y, null, 0, 1);
+        }
         try g.dense.run(w, x, y);
     }
 
@@ -170,6 +205,10 @@ pub const Gpu = struct {
     }
 
     pub fn expertsForward(g: *Gpu, layer: usize, x: Tensor, logits: Tensor, shared_gate: Tensor, shared: Tensor, picks: Tensor, weights: Tensor, acts: Tensor, down: Tensor, y: Tensor) !void {
+        if (g.affine_experts) |*e| {
+            const pipe = if (g.affine_pipe) |*pipe| pipe else return error.Qwen4RoutedLayer;
+            return e.forward(pipe, &g.hc, layer, x, logits, shared_gate, shared, picks, weights, acts, down, y);
+        }
         const e = if (g.experts) |*e| e else return error.Qwen4RoutedLayer;
         try e.expertsForward(layer, x, logits, shared_gate, shared, picks, weights, acts, down, y);
     }

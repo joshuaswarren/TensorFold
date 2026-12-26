@@ -158,6 +158,7 @@ test {
     _ = @import("cuda_experts.zig");
     _ = @import("config_test.zig");
     _ = @import("weights_test.zig");
+    _ = @import("mlx_affine4_test.zig");
     _ = @import("tfq_v2b_test.zig");
     _ = @import("graph_test.zig");
     _ = @import("reader_test.zig");

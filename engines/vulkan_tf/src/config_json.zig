@@ -42,6 +42,11 @@ pub fn parse(a: std.mem.Allocator, bytes: []const u8) !ModelConfig {
 
     const published: ?ergo_fields.Fields = if (ergo_fields.matches(tc)) try ergo_fields.parse(tc) else null;
     const mtype = if (tc.get("model_type")) |mv| (if (mv == .string) mv.string else return error.InvalidConfig) else "qwen3_5";
+    // Never interpret Qwen4's HC/QSA graph as a legacy hybrid just because it has experts.
+    if (std.mem.eql(u8, mtype, "qwen4_moe") or std.mem.eql(u8, mtype, "qwen4_moe_text")) {
+        std.log.warn("vulkan_tf: Qwen4 MoE requires the native Qwen4 Vulkan build", .{});
+        return error.UnsupportedModelType;
+    }
     const num_layers = try getUsize(tc, "num_hidden_layers");
     if (num_layers == 0) return error.InvalidConfig;
     if (num_layers > max_layers) return error.TooManyLayers;

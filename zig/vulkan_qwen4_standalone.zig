@@ -11,6 +11,7 @@ pub const Text = @import("vulkan_qwen4_text.zig").Text;
 
 const images: native.Images = .{
     .dense = &image.dense,
+    .affine4 = &image.mlx_affine4,
     .hc = .init(.{ .sum = &image.hc_sum, .norm = &image.hc_norm, .mix = &image.hc_mix, .activation = &image.hc_activation, .writeback = &image.hc_writeback, .swiglu = &image.hc_swiglu }),
     .ple = .{ .gate = &image.ple_gate, .gate_shuffle = &image.ple_gate_shuffle, .conv = &image.ple_conv },
     .gdn = .{ .prepare = &image.gdn_prepare, .recurrence = &image.gdn_recurrence, .output = &image.gdn_output },
@@ -35,7 +36,10 @@ pub fn matches(a: std.mem.Allocator, io: std.Io, dir: []const u8) bool {
     defer document.deinit();
     if (document.value != .object) return false;
     const model_type = document.value.object.get("model_type") orelse return false;
-    if (model_type != .string or !std.mem.eql(u8, model_type.string, "qwen4_moe")) return false;
+    if (model_type != .string) return false;
+    if (std.mem.eql(u8, model_type.string, "qwen4_moe_text")) return true;
+    if (!std.mem.eql(u8, model_type.string, "qwen4_moe")) return false;
+    if (document.value.object.contains("quantization") or document.value.object.contains("quantization_config")) return true;
     const member = std.fs.path.join(a, &.{ dir, "moe_L00.tffp6" }) catch return false;
     defer a.free(member);
     std.Io.Dir.cwd().access(io, member, .{}) catch return false;
@@ -171,4 +175,8 @@ pub fn generate(a: std.mem.Allocator, io: std.Io, dir: []const u8, tokens: []con
     const s = try Session.open(a, io, dir, opts, p);
     defer s.close();
     _ = try s.generate(tokens, opts.max_tokens, p, downstream);
+}
+
+test "Vulkan Qwen4 MLX affine4 smoke: multiple rows route and combine distinct packed experts" {
+    try @import("qwen4_vulkan_affine4_smoke.zig").run(images);
 }

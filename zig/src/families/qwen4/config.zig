@@ -64,6 +64,9 @@ pub const Config = struct {
         c.doc.deinit();
         c.* = undefined;
     }
+    pub fn mlxAffine4(c: *const Config) bool {
+        return c.experts != 0 and c.quant.mode == .mlx and c.quant.default.format == .mlx4 and c.quant.default.group == 64;
+    }
     pub fn wide(c: *const Config) usize {
         return c.hidden * c.streams;
     }

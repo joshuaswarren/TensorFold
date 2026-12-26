@@ -201,13 +201,14 @@ pub fn Placed(comptime B: type) type {
                 return if (err == error.ShortRead) error.Qwen4LookupShape else err;
             return buf[0..len];
         }
-        fn raw(self: *Self, name: []const u8, tail: []const u8) !B.Buffer {
-            const t = try self.tensor(name, tail);
+        fn raw(self: *Self, name: []const u8, tail: []const u8, want: schema.Want) !B.Buffer {
+            const t = try self.tensor(want.stored_name orelse name, tail);
+            const bytes = @import("mlx_affine4.zig").slice(t.bytes, want.stored_rows, want.row_start, want.shape.dims[0]);
             if (self.dry) {
-                try self.addBytes(t.bytes.len);
+                try self.addBytes(bytes.len);
                 return undefined;
             }
-            return self.put(t.bytes);
+            return self.put(bytes);
         }
         /// A lazily mapped checkpoint keeps no tensor mapped past its placement: every byte taken here is copied.
         pub fn take(self: *Self, name: []const u8, want: schema.Want) !void {
@@ -216,7 +217,7 @@ pub fn Placed(comptime B: type) type {
             return self.place(name, want);
         }
         fn place(self: *Self, name: []const u8, want: schema.Want) !void {
-            if (want.role == .integer_vector or want.role == .fp8_table or want.role == .bf16_table or want.role == .utq_nf4_table or want.role == .utq_nf4_scale or want.role == .table_scale) return;
+            if (want.role == .mlx_table or want.role == .integer_vector or want.role == .fp8_table or want.role == .bf16_table or want.role == .utq_nf4_table or want.role == .utq_nf4_scale or want.role == .table_scale) return;
             if (want.role == .expert_stack) return self.stack(name, want);
             if (want.role == .embedding and !(self.c.tie_embeddings and std.mem.endsWith(u8, name, "embed_tokens"))) return;
             const mem = self.storage.allocator();
@@ -266,17 +267,17 @@ pub fn Placed(comptime B: type) type {
             }
             if (want.utq_checkpoint and utq_serve.isInt8Gs64(self.reader.header, name)) {
                 if (comptime !supports_utq) return error.UnsupportedUtqBackend;
-                const sw = try self.raw(name, "weight");
-                const ss = try self.raw(name, "weight_scale");
+                const sw = try self.raw(name, "weight", want);
+                const ss = try self.raw(name, "weight_scale", want);
                 if (self.dry) return;
                 const p: wo.Params = .{ .rows = 1, .n = @intCast(n), .k = @intCast(k), .format = .bf16, .group = 64, .scale_kind = .f16 };
                 try self.matrices.put(mem, try mem.dupe(u8, name), .{ .weight = sw, .scales = ss, .biases = self.dummy, .params = p, .utq_int8_gs64 = true });
                 return;
             }
             if (want.exl3_checkpoint and exl3.hasMatrix(self.reader.header, name)) {
-                const trellis = try self.raw(name, "trellis");
-                const suh = try self.raw(name, "suh");
-                const svh = try self.raw(name, "svh");
+                const trellis = try self.raw(name, "trellis", want);
+                const suh = try self.raw(name, "suh", want);
+                const svh = try self.raw(name, "svh", want);
                 if (self.dry) return;
                 const p: wo.Params = .{ .rows = 1, .n = @intCast(n), .k = @intCast(k), .format = .bf16, .group = 64, .scale_kind = .bf16 };
                 var problem: cfg.Problem = .{};
@@ -293,15 +294,15 @@ pub fn Placed(comptime B: type) type {
             }
             const scale = switch (recipe.format) {
                 .bf16 => self.dummy,
-                .mlx4, .mlx8 => try self.raw(name, "scales"),
+                .mlx4, .mlx8 => try self.raw(name, "scales", want),
                 .fp8 => self.dummy,
-                .nvfp4 => try self.raw(name, "weight_scale"),
+                .nvfp4 => try self.raw(name, "weight_scale", want),
             };
-            const biases = if (recipe.format == .mlx4 or recipe.format == .mlx8) try self.raw(name, "biases") else self.dummy;
-            const stored_weight = try self.tensor(name, "weight");
-            if (self.dry) return self.addBytes(stored_weight.bytes.len);
-            const weight = try self.put(stored_weight.bytes);
-            const kind: wo.Scale = if (recipe.format == .mlx4 or recipe.format == .mlx8) switch ((try self.tensor(name, "scales")).dtype) {
+            const biases = if (recipe.format == .mlx4 or recipe.format == .mlx8) try self.raw(name, "biases", want) else self.dummy;
+            const weight = try self.raw(name, "weight", want);
+            if (self.dry) return;
+            const stored_weight = try self.tensor(want.stored_name orelse name, "weight");
+            const kind: wo.Scale = if (recipe.format == .mlx4 or recipe.format == .mlx8) switch ((try self.tensor(want.stored_name orelse name, "scales")).dtype) {
                 .bf16 => .bf16,
                 .f16 => .f16,
                 .f32 => .f32,
@@ -392,7 +393,9 @@ pub fn Placed(comptime B: type) type {
         /// Batched parallel PLE table lookup for prefill (8 threads when rows >= 256, single CachedPle fetch).
         pub fn lookupPleBatch(self: *Self, name: []const u8, ids_all: []const usize, rows: usize, heads: usize, width: usize, out: []u16, problem: *cfg.Problem) !void {
             if (rows == 0) return;
-            if (self.packedTable(name) and self.reader.stats.packed_ple != .exl3 and self.reader.stats.packed_ple != .utq_nf4_gs64 and !self.reader.lazy) {
+            if (self.packedTable(name) and !self.c.mlxAffine4() and self.reader.stats.packed_ple != .exl3 and
+                self.reader.stats.packed_ple != .utq_nf4_gs64 and !self.reader.lazy)
+            {
                 try self.lookup(name, ids_all[0], out[0..width], problem);
                 const cached = self.ple_cache.get(name) orelse return error.Qwen4MoeTableShardShape;
                 return batch_lookup.runPleBatch(cached, ids_all, rows, heads, width, out);
@@ -419,6 +422,7 @@ pub fn Placed(comptime B: type) type {
         }
         /// The checkpoint's row is a lookup, not a projection: only the selected row is decoded and staged.
         pub fn lookup(self: *Self, name: []const u8, id: usize, out: []u16, problem: *cfg.Problem) !void {
+            if (self.c.mlxAffine4()) return self.reader.affine4Row(self.c, name, id, out);
             // A lazy row is read into scratch: at most two bytes a value, on the heap past the stack's share.
             var small: [8192]u8 = undefined;
             const heap = if (self.reader.lazy and out.len * 2 > small.len) try self.a.alloc(u8, out.len * 2) else null;

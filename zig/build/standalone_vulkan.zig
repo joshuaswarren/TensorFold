@@ -1,13 +1,17 @@
 //! The #6333 standalone Qwen4 module assembled for the release entry wrapper.
 const std = @import("std");
 pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, vulkan: *std.Build.Module, path: []const u8) *std.Build.Module {
+    return entry(b, target, optimize, backend(b, target, optimize, vulkan, path));
+}
+
+pub fn backend(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, vulkan: *std.Build.Module, path: []const u8) *std.Build.Module {
     const assets = b.addWriteFiles();
     const names = .{
-        "dense",            "hc_sum",     "hc_norm",     "hc_mix",         "hc_activation",     "hc_writeback",     "hc_swiglu",
-        "ple_gate",         "ple_conv",   "gdn_prepare", "gdn_recurrence", "gdn_output",        "qsa_prepare",      "qsa_pool",
-        "qsa_score",        "qsa_select", "qsa_parts",   "qsa_merge",      "tfq6_prepare_bf16", "tfq6_prepare_f32", "tfq6_project_bf16",
-        "tfq6_project_f32", "route",      "mix",         "expert_act",     "finite_logits",     "argreduce_chunk",  "argreduce_combine",
-        "ple_gate_shuffle",
+        "dense",            "hc_sum",      "hc_norm",     "hc_mix",         "hc_activation",     "hc_writeback",     "hc_swiglu",
+        "ple_gate",         "ple_conv",    "gdn_prepare", "gdn_recurrence", "gdn_output",        "qsa_prepare",      "qsa_pool",
+        "qsa_score",        "qsa_select",  "qsa_parts",   "qsa_merge",      "tfq6_prepare_bf16", "tfq6_prepare_f32", "tfq6_project_bf16",
+        "tfq6_project_f32", "route",       "mix",         "expert_act",     "finite_logits",     "argreduce_chunk",  "argreduce_combine",
+        "ple_gate_shuffle", "mlx_affine4",
     };
     var declarations: []const u8 = "";
     inline for (names) |name| {
@@ -17,7 +21,7 @@ pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     }
     const images = b.createModule(.{ .root_source_file = assets.add("qwen4_spirv.zig", declarations) });
     const core = @import("vulkan.zig").coreModule(b, target, optimize);
-    const qwen4 = b.createModule(.{
+    return b.createModule(.{
         .root_source_file = b.path("zig/vulkan_qwen4_standalone.zig"),
         .target = target,
         .optimize = optimize,
@@ -31,6 +35,9 @@ pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
             .{ .name = "hybrid_graph", .module = b.createModule(.{ .root_source_file = b.path("zig/src/families/flashnext/forward_graph.zig"), .target = target }) },
         },
     });
+}
+
+pub fn entry(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, qwen4: *std.Build.Module) *std.Build.Module {
     const main = b.createModule(.{
         .root_source_file = b.path("engines/vulkan_tf/src/qwen4_main.zig"),
         .target = target,

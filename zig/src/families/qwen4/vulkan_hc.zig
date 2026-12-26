@@ -65,6 +65,16 @@ const View = struct {
     }
 };
 
+pub fn initPipeline(d: *const vk.Device, op: Op, code: []align(4) const u8) !vk.dispatch.Pipeline {
+    const local = try vk.dispatch.localSize(code);
+    if (!std.mem.eql(u32, &local, &.{ 256, 1, 1 })) return error.BadWorkgroup;
+    return vk.dispatch.Pipeline.init(d, code, .{
+        .bindings = counts.get(op),
+        .push_bytes = @sizeOf(Push),
+        .writes = masks.get(op),
+    });
+}
+
 pub const Kernels = struct {
     storage: *Storage,
     geometry: layout.Geometry,
@@ -85,14 +95,7 @@ pub const Kernels = struct {
         var built: usize = 0;
         errdefer for (k.pipes[0..built]) |*pipe| pipe.deinit();
         for (std.enums.values(Op), &k.pipes) |op, *pipe| {
-            const code = images.get(op);
-            const local = try vk.dispatch.localSize(code);
-            if (!std.mem.eql(u32, &local, &.{ 256, 1, 1 })) return error.BadWorkgroup;
-            pipe.* = try vk.dispatch.Pipeline.init(d, code, .{
-                .bindings = counts.get(op),
-                .push_bytes = @sizeOf(Push),
-                .writes = masks.get(op),
-            });
+            pipe.* = try initPipeline(d, op, images.get(op));
             built += 1;
         }
         return k;

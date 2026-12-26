@@ -173,7 +173,7 @@ fn rank(kind: c.VkPhysicalDeviceType) u8 {
 }
 
 /// A device's 1.0 properties, queue families and, on a 1.3 device, its features, judged against `want`.
-fn candidate(rt: *const Runtime, pd: c.VkPhysicalDevice, want: Features, props: *c.VkPhysicalDeviceProperties) Candidate {
+fn candidate(rt: *const Runtime, pd: c.VkPhysicalDevice, want: Features, props: *c.VkPhysicalDeviceProperties, software: bool) Candidate {
     var p2: c.VkPhysicalDeviceProperties2 = .{ .sType = c.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
     rt.api.vkGetPhysicalDeviceProperties2(pd, &p2);
     props.* = p2.properties;
@@ -192,7 +192,11 @@ fn candidate(rt: *const Runtime, pd: c.VkPhysicalDevice, want: Features, props: 
         available = chain.available();
         lacking = missing(want, available);
     }
-    return .{ .kind = props.deviceType, .family = family orelse 0, .refusal = refusal(props.apiVersion, props.deviceType, family, lacking), .lacking = lacking, .available = available };
+    const kind: c.VkPhysicalDeviceType = if (software and props.deviceType == c.VK_PHYSICAL_DEVICE_TYPE_CPU)
+        c.VK_PHYSICAL_DEVICE_TYPE_OTHER
+    else
+        props.deviceType;
+    return .{ .kind = props.deviceType, .family = family orelse 0, .refusal = refusal(props.apiVersion, kind, family, lacking), .lacking = lacking, .available = available };
 }
 
 fn writeVersion(w: *std.Io.Writer, v: u32) std.Io.Writer.Error!void {
@@ -255,6 +259,16 @@ pub const Device = struct {
 
     /// The chosen GPU with one compute queue and `options.features` enabled; any refusal is logged per device.
     pub fn open(rt: *const Runtime, options: Options) Error!Device {
+        return select(rt, options, false);
+    }
+
+    /// Shader correctness tests can execute on a Vulkan CPU implementation; serving never admits one.
+    pub fn openForShaderTest(rt: *const Runtime, options: Options) Error!Device {
+        if (!@import("builtin").is_test) @compileError("CPU Vulkan is only available in shader tests");
+        return select(rt, options, true);
+    }
+
+    fn select(rt: *const Runtime, options: Options, software: bool) Error!Device {
         // shortcut: at most 16 devices; more is refused, not truncated; read the count first if a host ever lists more
         var handles: [16]c.VkPhysicalDevice = undefined;
         var n: u32 = handles.len;
@@ -267,7 +281,7 @@ pub const Device = struct {
         n = @min(n, handles.len);
         var props: [16]c.VkPhysicalDeviceProperties = undefined;
         var cands: [16]Candidate = undefined;
-        for (handles[0..n], cands[0..n], props[0..n]) |pd, *cand, *p| cand.* = candidate(rt, pd, options.features, p);
+        for (handles[0..n], cands[0..n], props[0..n]) |pd, *cand, *p| cand.* = candidate(rt, pd, options.features, p, software);
         const i = choose(cands[0..n], options.index) catch |e| {
             std.log.err("vulkan: no device chosen ({s}) among {d}", .{ @errorName(e), n });
             for (cands[0..n], props[0..n], 0..) |cand, *p, k| {

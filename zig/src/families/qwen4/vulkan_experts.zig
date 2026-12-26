@@ -13,8 +13,8 @@ const intermediate = 512;
 const scratch_bytes = [_]usize{ hidden, hidden / 128 * 4, intermediate * 4, intermediate * 4 };
 pub const device_bytes = scratch_bytes[0] + scratch_bytes[1] + scratch_bytes[2] + scratch_bytes[3] + 4;
 
-const Route = extern struct { rows: u32, experts: u32, logits: u32, picks: u32, weights: u32 };
-const Mix = extern struct { rows: u32, width: u32, down: u32, weights: u32, shared: u32, gate: u32, output: u32 };
+pub const Route = extern struct { rows: u32, experts: u32, logits: u32, picks: u32, weights: u32 };
+pub const Mix = extern struct { rows: u32, width: u32, down: u32, weights: u32, shared: u32, gate: u32, output: u32 };
 const Act = extern struct { count: u32, gate: u32, up: u32, output: u32 };
 
 pub const Shaders = struct {
@@ -56,7 +56,7 @@ pub const Experts = struct {
         return .{ .a = a, .b = b, .source = source, .packed_ops = pack, .route = route, .mix = mix, .act = act, .scratch = scratch };
     }
 
-    fn pipeline(d: *const vk.Device, code: []align(4) const u8, size: u32, spec: vk.dispatch.Layout) !vk.dispatch.Pipeline {
+    pub fn pipeline(d: *const vk.Device, code: []align(4) const u8, size: u32, spec: vk.dispatch.Layout) !vk.dispatch.Pipeline {
         const local = try vk.dispatch.localSize(code);
         if (local[0] != size or local[1] != 1 or local[2] != 1) return error.BadWorkgroup;
         return vk.dispatch.Pipeline.init(d, code, spec);

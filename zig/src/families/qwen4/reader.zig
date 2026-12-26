@@ -109,6 +109,47 @@ pub const Reader = struct {
         var buf: [320]u8 = undefined;
         return r.get(try std.fmt.bufPrint(&buf, "{s}.{s}", .{ stem, suffix }));
     }
+    pub fn affine4Expert(r: *Reader, c: *const cfg.Config, layer: usize, proj: usize, p: *cfg.Problem) ![3]st.Tensor {
+        const affine = @import("mlx_affine4.zig");
+        if (!c.mlxAffine4() or layer >= c.layers or proj >= affine.projections.len) return p.reject("MLX affine4 expert");
+        var buf: [256]u8 = undefined;
+        const name = try affine.stem(&buf, r.namespace.prefix(), layer, proj);
+        try affine.headers(r.header, name, &affine.dims(c, proj), p);
+        return .{ try r.part(name, "weight"), try r.part(name, "scales"), try r.part(name, "biases") };
+    }
+
+    /// Read only one packed row, including its scale and bias; per-head PLE uses global logical row IDs.
+    pub fn affine4Row(r: *Reader, c: *const cfg.Config, table: []const u8, id: usize, out: []u16) !void {
+        const affine = @import("mlx_affine4.zig");
+        var stem_buf: [256]u8 = undefined;
+        var key_buf: [320]u8 = undefined;
+        var stem = table;
+        var row = id;
+        if (std.mem.endsWith(u8, table, ".ngram_embedding")) {
+            const heads = (c.ngram - 1) * c.ngram_heads;
+            for (0..heads) |head| {
+                stem = try std.fmt.bufPrint(&stem_buf, "{s}.{d}", .{ table, head });
+                const key = try std.fmt.bufPrint(&key_buf, "{s}.weight", .{stem});
+                const entry = r.header.get(key) orelse return error.MissingTensor;
+                if (row < entry.shape[0]) break;
+                row -= entry.shape[0];
+            } else return error.TokenOutOfRange;
+        }
+        if (out.len == 0 or out.len > 8192 or out.len % 64 != 0) return error.Qwen4LookupShape;
+        var packed_bytes: [4096]u8 = undefined;
+        var metadata: [2][256]u8 = undefined;
+        const lengths = .{ out.len / 2, out.len / 32, out.len / 32 };
+        const bytes = .{ packed_bytes[0..lengths[0]], metadata[0][0..lengths[1]], metadata[1][0..lengths[2]] };
+        inline for (affine.parts, 0..) |part_name, i| {
+            const key = try std.fmt.bufPrint(&key_buf, "{s}.{s}", .{ stem, part_name });
+            const e = r.header.get(key) orelse return error.MissingTensor;
+            if (e.rank != 2 or e.shape[1] * e.dtype.size() != lengths[i]) return error.Qwen4LookupShape;
+            if (row >= e.shape[0]) return error.TokenOutOfRange;
+            try r.checkpoint.readAt(key, row * lengths[i], bytes[i]);
+        }
+        try affine.decodeRow(bytes[0], bytes[1], bytes[2], out);
+    }
+
     pub fn exl3Parts(r: *Reader, stem: []const u8, n: usize, k: usize, codebook: exl3.Codebook, p: *cfg.Problem) !struct { parts: exl3_load.Parts, halves: u16, codebook: exl3.Codebook } {
         const spec = try exl3.matrixSpec(r.header, stem, n, k, codebook, p);
         return .{
@@ -141,6 +182,7 @@ pub const Reader = struct {
                 if (!std.math.isFinite(value)) return p.reject(name);
             }
         }
+        if (r.stats.packed_ple == .mlx_heads) return; // the exporter derives these constants from config
         var ordinal: usize = 0;
         for (0..c.layers) |layer| if (c.ple[layer]) {
             var b: [256]u8 = undefined;
@@ -199,7 +241,7 @@ fn diagnoseShortMtp(a: std.mem.Allocator, io: std.Io, dir: []const u8, p: *cfg.P
 
 pub fn normPolicy(ns: weights.Namespace, c: *const cfg.Config, p: *cfg.Problem) !void {
     // The supplied HF model defines gamma. A converted MLX namespace does not establish its exporter's norm rule.
-    if (ns == .mlx and !c.norm_explicit) return p.reject("norm_weight_mode");
+    if (ns == .mlx and !c.norm_explicit and !c.mlxAffine4()) return p.reject("norm_weight_mode");
 }
 fn integer(t: st.Tensor, i: usize) i64 {
     return std.mem.readInt(i64, t.bytes[i * 8 ..][0..8], .little);

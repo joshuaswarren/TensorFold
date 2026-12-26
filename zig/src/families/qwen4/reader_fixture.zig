@@ -15,13 +15,14 @@ const Sink = struct {
         try s.list.append(s.a, .{ .name = try std.fmt.allocPrint(s.a, "{s}.{s}", .{ stem, tail }), .shape = shape, .dtype = dtype, .bytes = bytes });
     }
     fn packedMatrix(s: *@This(), name: []const u8, w: weights.Want) !void {
-        const n = w.shape.dims[0];
+        const n = if (w.stored_name != null) w.stored_rows else w.shape.dims[0];
         const k = w.shape.dims[1];
         const f = w.recipe.format;
         const mlx = f == .mlx4 or f == .mlx8;
         const bytes = try s.a.alloc(u8, n * k / (if (f == .mlx4 or f == .nvfp4) @as(usize, 2) else 1));
         @memset(bytes, if (f == .mlx4) 0x11 else if (f == .mlx8) 1 else if (f == .fp8) 0x38 else 0x22);
         var shape = w.shape;
+        shape.dims[0] = n;
         shape.dims[1] = if (mlx) k / (if (f == .mlx4) @as(usize, 8) else 4) else if (f == .nvfp4) k / 2 else k;
         try s.item(name, "weight", shape, if (mlx) "U32" else if (f == .fp8) "F8_E4M3" else "U8", bytes);
         if (mlx) {
@@ -47,11 +48,12 @@ const Sink = struct {
         }
     }
     pub fn take(s: *@This(), name: []const u8, w: weights.Want) !void {
+        if (w.stored_name != null and w.row_start != 0) return;
         var count: usize = 1;
         for (w.shape.dims[0..w.shape.rank]) |n| count *= n;
         const integers = w.role == .integer_vector;
         const fp8_table = w.role == .fp8_table;
-        const matrix = w.role == .matrix or w.role == .embedding;
+        const matrix = w.role == .matrix or w.role == .embedding or w.role == .mlx_table;
         if (matrix and w.recipe.format != .bf16) return s.packedMatrix(name, w);
         const f32_vector = s.f32_vectors and !matrix and !integers;
         const bytes = try s.a.alloc(u8, count * (if (integers) @as(usize, 8) else if (fp8_table) @as(usize, 1) else if (f32_vector) @as(usize, 4) else 2));
