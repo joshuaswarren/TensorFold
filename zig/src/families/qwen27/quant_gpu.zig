@@ -57,7 +57,7 @@ pub const Kernels = struct {
     pair_half_twins: std.AutoHashMapUnmanaged([2]usize, bool) = .empty,
     /// Per [n, k, chunks]: whether tf_sq_glu's fused silu·mul staging keeps `mlp` + the scalar twin's bits.
     glu_twins: std.AutoHashMapUnmanaged([3]usize, bool) = .empty,
-    /// Per [n, k, chunks, shift, has_r]: whether tf_sq_nrm's staged norm_xs row keeps normShift + the scalar twin's bits.
+    /// Per [n, k, chunks, shift, has_r]: whether tf_sq_nrm's staged row keeps normShift + the scalar twin's bits.
     nrm_twins: std.AutoHashMapUnmanaged([5]usize, bool) = .empty,
     /// The last norm's output, its tf_sq_fits words and tf_sq_prep_h output, while no later norm writes over it.
     fits: ?Fits = null,

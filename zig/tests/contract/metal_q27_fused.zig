@@ -168,9 +168,9 @@ pub const Probe = struct {
         for (p.combined, h, r) |*v, hv, rv| v.* = if (has_r) ref.combine(hv, rv) else hv;
         const eps: f32 = 1e-6;
         for (0..f.shape.rows) |row| {
-            const at = row * k;
-            const inv = ref.inverse(p.combined[at..][0..k], eps);
-            for (f.x[at..][0..k], p.slack[at..][0..k], p.combined[at..][0..k], wt) |*x, *slack, v, w| {
+            const start = row * k;
+            const inv = ref.inverse(p.combined[start..][0..k], eps);
+            for (f.x[start..][0..k], p.slack[start..][0..k], p.combined[start..][0..k], wt) |*x, *slack, v, w| {
                 const got = ref.norm(v, w, inv, p.v.shift, k);
                 x.* = got.x;
                 slack.* = got.slack;
