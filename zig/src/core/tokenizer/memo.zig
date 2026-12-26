@@ -41,13 +41,12 @@ pub const Memo = struct {
 
     /// Appends `text`'s kept ids to `ids` and returns true, or returns false when none are kept.
     pub fn append(m: *Memo, text: []const u8, first: bool, a: Allocator, ids: *std.ArrayList(u32)) !bool {
+        const k = key(text, first);
         m.lock();
         defer m.unlock();
-        const k = key(text, first);
-        const e = m.map.get(k) orelse return false;
-        if (e.first != first or !std.mem.eql(u8, e.text, text)) return false;
+        const e = m.find(k, text, first) orelse return false;
         try ids.appendSlice(a, e.ids);
-        m.touch(k);
+        m.touch(k, e);
         m.hits +|= 1;
         return true;
     }
@@ -58,53 +57,53 @@ pub const Memo = struct {
         if (size > m.cap) return;
         const k = key(text, first);
         m.lock();
-        const present = m.same(k, text, first);
-        if (present) m.touch(k);
+        if (m.find(k, text, first)) |e| {
+            m.touch(k, e);
+            m.unlock();
+            return;
+        }
         m.unlock();
-        if (present) return;
         const copy = m.gpa.dupe(u8, text) catch return;
         const e: Entry = .{ .text = copy, .first = first, .ids = m.gpa.dupe(u32, ids) catch return m.gpa.free(copy) };
         m.lock();
         defer m.unlock();
-        if (m.same(k, text, first)) {
-            m.touch(k);
+        if (m.find(k, text, first)) |kept| {
+            m.touch(k, kept);
             return free(m.gpa, e);
         }
         m.map.ensureUnusedCapacity(m.gpa, 1) catch return free(m.gpa, e);
         if (m.map.contains(k)) m.remove(k);
         while (size > m.cap - m.held) m.remove(m.oldest.?);
         m.map.putAssumeCapacity(k, e);
-        m.linkNewest(k);
+        m.linkNewest(k, m.map.getPtr(k).?);
         m.held += size;
     }
 
-    fn same(m: *const Memo, k: u64, text: []const u8, first: bool) bool {
-        const e = m.map.get(k) orelse return false;
-        return e.first == first and std.mem.eql(u8, e.text, text);
+    fn find(m: *Memo, k: u64, text: []const u8, first: bool) ?*Entry {
+        const e = m.map.getPtr(k) orelse return null;
+        return if (e.first == first and std.mem.eql(u8, e.text, text)) e else null;
     }
 
-    fn unlink(m: *Memo, k: u64) void {
-        const e = m.map.get(k).?;
+    fn unlink(m: *Memo, e: *const Entry) void {
         if (e.previous) |p| m.map.getPtr(p).?.next = e.next else m.oldest = e.next;
         if (e.next) |n| m.map.getPtr(n).?.previous = e.previous else m.newest = e.previous;
     }
 
-    fn linkNewest(m: *Memo, k: u64) void {
-        const e = m.map.getPtr(k).?;
+    fn linkNewest(m: *Memo, k: u64, e: *Entry) void {
         e.previous = m.newest;
         e.next = null;
         if (m.newest) |n| m.map.getPtr(n).?.next = k else m.oldest = k;
         m.newest = k;
     }
 
-    fn touch(m: *Memo, k: u64) void {
+    fn touch(m: *Memo, k: u64, e: *Entry) void {
         if (m.newest == k) return;
-        m.unlink(k);
-        m.linkNewest(k);
+        m.unlink(e);
+        m.linkNewest(k, e);
     }
 
     fn remove(m: *Memo, k: u64) void {
-        m.unlink(k);
+        m.unlink(m.map.getPtr(k).?);
         const e = m.map.fetchRemove(k).?.value;
         m.held -= bytes(e.text.len, e.ids.len).?;
         free(m.gpa, e);
@@ -145,6 +144,25 @@ test "a kept segment comes back only for the same text and first flag, and the o
     m.put("0123456789012345678901234567890123456789", false, &.{ 3, 4, 5 }); // 52 bytes and an overhead: "abcd" goes
     try std.testing.expect(!try m.append("abcd", false, gpa, &ids));
     try std.testing.expectEqual(52 + overhead, m.held);
+}
+
+test "reads and duplicate saves refresh recency without replacing the kept ids" {
+    const gpa = std.testing.allocator;
+    const m = try Memo.create(gpa, 3 * bytes(1, 1).?);
+    defer m.destroy();
+    var ids: std.ArrayList(u32) = .empty;
+    defer ids.deinit(gpa);
+
+    m.put("a", false, &.{1});
+    m.put("b", false, &.{2});
+    m.put("c", false, &.{3});
+    try std.testing.expect(try m.append("a", false, gpa, &ids));
+    m.put("b", false, &.{9});
+    m.put("d", false, &.{4});
+    try std.testing.expect(!try m.append("c", false, gpa, &ids));
+    try std.testing.expect(try m.append("b", false, gpa, &ids));
+    try std.testing.expect(try m.append("d", false, gpa, &ids));
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2, 4 }, ids.items);
 }
 
 test "each kept segment counts its entry against the cap, so short segments cannot outgrow it" {
