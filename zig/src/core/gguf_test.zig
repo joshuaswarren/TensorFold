@@ -399,6 +399,20 @@ test "GGUF: bounded nested arrays and invalid element kinds or string lengths" {
     b.finish(32, 0);
     try refused(&b, error.TensorShapeOverflow);
 }
+test "GGUF: preflight preserves the first range error before allocating" {
+    const outside = std.math.maxInt(usize) & ~@as(usize, 63);
+    for ([_]bool{ true, false }) |outside_first| {
+        var b = Fixture.init(2, 1);
+        b.kv("general.alignment", .{ .uint32 = 64 });
+        b.tensor("a", &.{32}, .f32, if (outside_first) outside else 32);
+        b.tensor("b", &.{32}, .f32, if (outside_first) 32 else outside);
+        b.finish(64, 256);
+        var failing = t.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
+        const expected = if (outside_first) error.TensorOutsideFile else error.UnalignedTensorOffset;
+        try t.expectError(expected, g.Document.parse(failing.allocator(), b.slice(), .{}));
+    }
+}
+
 test "GGUF: mapped file owns bytes until close and rejects short files" {
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();

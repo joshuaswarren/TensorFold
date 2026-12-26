@@ -76,10 +76,20 @@ fn validate(bytes: []const u8, limits: Limits, unsupported: ?*UnsupportedTensor)
     for (0..h.metadata) |_| try alignEntry(try entry(&c), &h);
     c.ceiling = bytes.len;
     const tensor_start = c.pos;
-    for (0..h.tensors) |_| _ = try Tensor.read(&c);
+    var offset_bits: usize = 0;
+    var max_end: usize = 0;
+    for (0..h.tensors) |_| {
+        const t = try Tensor.read(&c);
+        offset_bits |= t.offset;
+        max_end = @max(max_end, t.offset +| t.len);
+    }
     try dataStart(&c, &h);
-    c.pos = tensor_start;
-    for (0..h.tensors) |_| try range(try Tensor.read(&c), h, bytes.len);
+    // Power-of-two alignment and the largest endpoint prove every range once the data start is known.
+    if (offset_bits & (h.alignment - 1) != 0 or max_end > bytes.len - h.data) {
+        // Replay only on failure so the first bad tensor still determines the error.
+        c.pos = tensor_start;
+        for (0..h.tensors) |_| try range(try Tensor.read(&c), h, bytes.len);
+    }
     return h;
 }
 pub const Document = struct {
