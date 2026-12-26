@@ -20,13 +20,39 @@ fn kin(lane: usize, byte: usize) usize {
 pub fn packCodes(out: []u8, codes: []const u8, n: usize, k: usize) void {
     const npad = padded(n);
     std.debug.assert(out.len == npad * k and codes.len == n * k and k % group == 0);
-    var i: usize = 0;
-    for (0..npad / 64) |t| for (0..k / group) |g| for (0..8) |a| for (0..32) |lane| for (0..2) |h| for (0..8) |b| {
-        const row = t * 64 + a * 8 + lane / 4;
-        const col = g * group + h * 32 + kin(lane, b);
-        out[i] = if (row < n) codes[row * k + col] else 0;
-        i += 1;
+    // One lane quad consumes one row: four adjacent byte pairs from each k32 half per lane.
+    const pairs = comptime indices: {
+        var perm: [32]i32 = undefined;
+        for (&perm, 0..) |*index, i| {
+            const pair: i32 = @intCast(kin(i / 8, 2 * (i % 4)) / 2);
+            index.* = if ((i / 4) % 2 == 0) pair else ~pair;
+        }
+        break :indices perm;
     };
+    const tile_bytes = 64 * group;
+    const groups = k / group;
+    for (0..npad / 64) |t| {
+        const row0 = t * 64;
+        const live: usize = @min(64, n -| row0);
+        const tiles = out[row0 * k ..][0 .. 64 * k];
+        const src_rows = codes[@min(row0, n) * k ..][0 .. live * k];
+        var g: usize = 0;
+        while (g < groups) : (g += 4) {
+            const count: usize = @min(4, groups - g);
+            for (0..live) |r| {
+                const src = src_rows[r * k + g * group ..].ptr;
+                const dst = tiles[g * tile_bytes + r * group ..].ptr;
+                for (0..count) |j| {
+                    const fragment = src + j * group;
+                    const lo: @Vector(16, u16) = @as(*align(1) const [16]u16, @ptrCast(fragment)).*;
+                    const hi: @Vector(16, u16) = @as(*align(1) const [16]u16, @ptrCast(fragment + 32)).*;
+                    const pair_out: *align(1) [32]u16 = @ptrCast(dst + j * tile_bytes);
+                    pair_out.* = @shuffle(u16, lo, hi, pairs);
+                }
+            }
+        }
+        for (0..groups) |group_index| @memset(tiles[group_index * tile_bytes ..][0..tile_bytes][live * group ..], 0);
+    }
 }
 
 /// Block scales [ceil(n/128), ceil(k/128)] as kernel tiles [npad/64][k/64][64] of fp32, rows past n one (from_rows).
@@ -52,26 +78,33 @@ pub fn weight(codes: u64, scales: u64, n: usize, k: usize) qmmf.Weight {
     return .{ .mode = .fp8g, .codes = codes, .scales = scales, .n = @intCast(n), .k = @intCast(k), .npad = @intCast(padded(n)) };
 }
 
-test "the code repack is a permutation that puts each byte where fragment_index says" {
+test "code repack matches every scalar fragment byte, including padding and unaligned buffers" {
     const gpa = std.testing.allocator;
-    const n = 130;
-    const k = 128;
-    const codes = try gpa.alloc(u8, n * k);
-    defer gpa.free(codes);
-    for (codes, 0..) |*c, i| c.* = @truncate(i * 7 + 1);
-    const out = try gpa.alloc(u8, padded(n) * k);
-    defer gpa.free(out);
-    packCodes(out, codes, n, k);
-    const idx = ((((0 * 2 + 1) * 8 + 3) * 32 + 9) * 2 + 1) * 8 + 5; // (t 0, g 1, a 3, lane 9, h 1, byte 5): row 26
-    try std.testing.expectEqual(codes[26 * k + 64 + 32 + kin(9, 5)], out[idx]);
-    var zeros: usize = 0;
-    for (out) |b| zeros += @intFromBool(b == 0);
-    try std.testing.expect(zeros >= (padded(n) - n) * k);
-    var seen: [32]bool = @splat(false); // kin covers a k32 step once over a lane quad's 4 x 8 bytes
-    for (0..4) |lane| for (0..8) |b| {
-        try std.testing.expect(!seen[kin(lane, b)]);
-        seen[kin(lane, b)] = true;
-    };
+    var rng = std.Random.DefaultPrng.init(0xd7cc54d0);
+    for ([_]usize{ 0, 1, 63, 64, 65, 128, 130 }) |n| {
+        for ([_]usize{ 64, 192 }) |k| {
+            const input = try gpa.alloc(u8, n * k + 1);
+            defer gpa.free(input);
+            const codes = input[1..];
+            rng.random().bytes(codes);
+            const storage = try gpa.alloc(u8, padded(n) * k + 2);
+            defer gpa.free(storage);
+            @memset(storage, 0xff);
+            const out = storage[1 .. storage.len - 1];
+            packCodes(out, codes, n, k);
+            for (out, 0..) |got, i| {
+                const t = i / (64 * k);
+                const g = (i / (64 * group)) % (k / group);
+                const a = (i / (32 * 2 * 8)) % 8;
+                const lane = (i / (2 * 8)) % 32;
+                const row = t * 64 + a * 8 + lane / 4;
+                const col = g * group + (i / 8) % 2 * 32 + kin(lane, i % 8);
+                try std.testing.expectEqual(if (row < n) codes[row * k + col] else 0, got);
+            }
+            try std.testing.expectEqual(@as(u8, 0xff), storage[0]);
+            try std.testing.expectEqual(@as(u8, 0xff), storage[storage.len - 1]);
+        }
+    }
 }
 
 test "scale tiles: each 64-input group takes its 128 x 128 block's scale, padded rows one" {
