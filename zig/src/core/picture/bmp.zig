@@ -32,18 +32,79 @@ pub fn decodeWithLimits(a: Allocator, bytes: []const u8, limits: picture.Limits)
     const row = ((@as(usize, w) * bpp + 31) / 32) * 4;
     const need = std.math.mul(usize, row, h) catch return error.Invalid;
     if (pixel_off > bytes.len or need > bytes.len - pixel_off) return error.Invalid;
-    const out = try a.alloc(u8, @as(usize, w) * h * 3);
-    const bypp: usize = bpp / 8;
+    const rgb_row = @as(usize, w) * 3;
+    const out = try a.alloc(u8, rgb_row * h);
     for (0..h) |y| {
         const sy = if (top_down) y else h - 1 - y;
         const src = bytes[pixel_off + sy * row ..][0..row];
-        for (0..w) |x| {
-            const p = src[x * bypp ..][0..bypp];
-            const o = (y * w + x) * 3;
-            out[o + 0] = p[2];
-            out[o + 1] = p[1];
-            out[o + 2] = p[0];
-        }
+        const dst = out[y * rgb_row ..][0..rgb_row];
+        if (bpp == 32) rgbRow(4, dst, src) else rgbRow(3, dst, src);
     }
     return .{ .width = w, .height = h, .channels = 3, .data = out, .orientation = 1 };
+}
+
+fn rgbRow(comptime stride: usize, dst: []u8, src: []const u8) void {
+    const width = dst.len / 3;
+    var x: usize = 0;
+    if (stride == 4) {
+        const Bytes = @Vector(16, u8);
+        const Mask = @Vector(16, i32);
+        while (x + 16 <= width) : (x += 16) {
+            const block = src[x * 4 ..][0..64];
+            const a: Bytes = block[0..16].*;
+            const b: Bytes = block[16..32].*;
+            const c: Bytes = block[32..48].*;
+            const d: Bytes = block[48..64].*;
+            const rgb = dst[x * 3 ..][0..48];
+            // Each store packs 16 RGB bytes; negative lanes select bytes from the second input.
+            rgb[0..16].* = @shuffle(u8, a, b, Mask{ 2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, -3, -2, -1, -7 });
+            rgb[16..32].* = @shuffle(u8, b, c, Mask{ 5, 4, 10, 9, 8, 14, 13, 12, -3, -2, -1, -7, -6, -5, -11, -10 });
+            rgb[32..48].* = @shuffle(u8, c, d, Mask{ 8, 14, 13, 12, -3, -2, -1, -7, -6, -5, -11, -10, -9, -15, -14, -13 });
+        }
+    }
+    while (x < width) : (x += 1) {
+        const p = src[x * stride ..][0..3];
+        dst[x * 3 ..][0..3].* = .{ p[2], p[1], p[0] };
+    }
+}
+
+test "BMP row conversion preserves RGB across block tails, padding and row order" {
+    const a = std.testing.allocator;
+    const height = 3;
+    const pixel_off = 55;
+    var bytes: [pixel_off + 33 * height * 4]u8 = undefined;
+    for ([_]usize{ 3, 4 }) |stride| {
+        for (1..34) |width| {
+            const row = std.mem.alignForward(usize, width * stride, 4);
+            const image = bytes[0 .. pixel_off + row * height];
+            @memset(image, 0);
+            @memset(image[pixel_off..], 0xee);
+            image[0..2].* = "BM".*;
+            std.mem.writeInt(u32, image[10..14], pixel_off, .little);
+            std.mem.writeInt(u32, image[14..18], 40, .little);
+            std.mem.writeInt(u32, image[18..22], @intCast(width), .little);
+            std.mem.writeInt(u16, image[26..28], 1, .little);
+            std.mem.writeInt(u16, image[28..30], @intCast(stride * 8), .little);
+            for (0..height) |y| {
+                for (0..width) |x| {
+                    const n: u8 = @intCast(y * width + x);
+                    image[pixel_off + y * row + x * stride ..][0..3].* = .{ n, n + 60, n + 120 };
+                }
+            }
+            for ([_]i32{ height, -height }) |signed_height| {
+                std.mem.writeInt(i32, image[22..26], signed_height, .little);
+                const result = try decodeWithLimits(a, image, .{});
+                defer a.free(result.data);
+                try std.testing.expectEqual(width * height * 3, result.data.len);
+                for (0..height) |y| {
+                    const sy = if (signed_height < 0) y else height - 1 - y;
+                    for (0..width) |x| {
+                        const n: u8 = @intCast(sy * width + x);
+                        try std.testing.expectEqualSlices(u8, &.{ n + 120, n + 60, n }, result.data[(y * width + x) * 3 ..][0..3]);
+                    }
+                }
+                try std.testing.expectError(error.Invalid, decodeWithLimits(a, image[0 .. image.len - 1], .{}));
+            }
+        }
+    }
 }
