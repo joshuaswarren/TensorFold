@@ -12,7 +12,9 @@ pub const View = struct {
 
     pub fn restore(v: View, a: Allocator, rendered: mt.Rendered) !mt.Rendered {
         const marker = v.marker orelse return rendered;
-        if (std.mem.indexOf(u8, rendered.text, marker) == null) return rendered;
+        if (marker.len == 0) return error.Template;
+        var starts: std.ArrayList(usize) = .empty;
+        defer starts.deinit(a);
         var from: usize = 0;
         while (std.mem.indexOfPos(u8, rendered.text, from, marker)) |at| {
             var plain = false;
@@ -21,27 +23,55 @@ pub const View = struct {
                 break;
             };
             if (!plain) return error.Template;
+            try starts.append(a, at);
             from = at + marker.len;
         }
+        if (starts.items.len == 0) return rendered;
+        const map: Replacement = .{ .starts = starts.items, .before = marker.len, .after = v.locator.len };
         const spans = try a.alloc(mt.Span, rendered.spans.len);
-        for (rendered.spans, spans) |p, *out| out.* = .{ try position(rendered.text, marker, v.locator.len, p[0]), try position(rendered.text, marker, v.locator.len, p[1]) };
+        errdefer a.free(spans);
+        for (rendered.spans, spans) |p, *out| out.* = .{ try map.position(p[0]), try map.position(p[1]) };
         const segments = try a.alloc(mt.Segment, rendered.segments.len);
-        for (rendered.segments, segments) |p, *out| out.* = .{ .end = try position(rendered.text, marker, v.locator.len, p.end), .allow_special = p.allow_special };
-        return .{ .text = try std.mem.replaceOwned(u8, a, rendered.text, marker, v.locator), .spans = spans, .segments = segments };
+        errdefer a.free(segments);
+        for (rendered.segments, segments) |p, *out| out.* = .{ .end = try map.position(p.end), .allow_special = p.allow_special };
+        return .{ .text = try map.copy(a, rendered.text, v.locator), .spans = spans, .segments = segments };
     }
 };
 
-fn position(text: []const u8, marker: []const u8, size: usize, pos: usize) error{Template}!usize {
-    var from: usize = 0;
-    var result = pos;
-    while (std.mem.indexOfPos(u8, text, from, marker)) |at| {
-        if (pos <= at) break;
-        if (pos < at + marker.len) return error.Template;
-        result = result - marker.len + size;
-        from = at + marker.len;
+const Replacement = struct {
+    starts: []const usize,
+    before: usize,
+    after: usize,
+
+    fn position(m: Replacement, pos: usize) error{Template}!usize {
+        var lo: usize = 0;
+        var hi = m.starts.len;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            if (m.starts[mid] < pos) lo = mid + 1 else hi = mid;
+        }
+        if (lo != 0 and pos - m.starts[lo - 1] < m.before) return error.Template;
+        return pos - lo * m.before + lo * m.after;
     }
-    return result;
-}
+
+    fn copy(m: Replacement, a: Allocator, text: []const u8, literal: []const u8) ![]u8 {
+        const inserted = std.math.mul(usize, m.starts.len, m.after) catch return error.OutOfMemory;
+        const len = std.math.add(usize, text.len - m.starts.len * m.before, inserted) catch return error.OutOfMemory;
+        const out = try a.alloc(u8, len);
+        var from: usize = 0;
+        var written: usize = 0;
+        for (m.starts) |at| {
+            const plain = text[from..at];
+            @memcpy(out[written..][0..plain.len], plain);
+            written += plain.len;
+            @memcpy(out[written..][0..literal.len], literal);
+            written += literal.len;
+            from = at + m.before;
+        }
+        @memcpy(out[written..], text[from..]);
+        return out;
+    }
+};
 
 fn contains(v: Value, needle: []const u8) bool {
     return switch (v) {
@@ -96,4 +126,30 @@ pub fn prepare(a: Allocator, messages: Value, locator: []const u8, text: mt.Text
     out.messages = .{ .array = list };
     out.marker = marker;
     return out;
+}
+
+test "audio literal restore keeps adjacent marker edges and outside spans distinct" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const view: View = .{ .messages = .null, .locator = "<a>", .marker = "_mark_" };
+    const rendered: mt.Rendered = .{
+        .text = "A_mark__mark_Z",
+        .spans = &.{ .{ 1, 7 }, .{ 7, 13 } },
+        .segments = &.{ .{ .end = 1, .allow_special = true }, .{ .end = 7, .allow_special = false }, .{ .end = 13, .allow_special = false }, .{ .end = 14, .allow_special = true } },
+    };
+    const actual = try view.restore(a, rendered);
+    try t.expectEqualStrings("A<a><a>Z", actual.text);
+    try t.expectEqualSlices(mt.Span, &.{ .{ 1, 4 }, .{ 4, 7 } }, actual.spans);
+    for (actual.segments, [_]usize{ 1, 4, 7, 8 }, rendered.segments) |s, end, original| {
+        try t.expectEqual(end, s.end);
+        try t.expectEqual(original.allow_special, s.allow_special);
+    }
+    var split = rendered;
+    split.spans = &.{ .{ 1, 5 }, .{ 5, 13 } };
+    try t.expectError(error.Template, view.restore(a, split));
+    split = rendered;
+    split.segments = &.{.{ .end = 8, .allow_special = false }};
+    try t.expectError(error.Template, view.restore(a, split));
 }
