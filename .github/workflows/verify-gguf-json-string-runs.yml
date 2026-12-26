@@ -1,0 +1,65 @@
+name: GGUF tokenizer JSON export CPU verification
+on:
+  push:
+    branches: [verify/gguf-json-string-runs]
+permissions:
+  contents: read
+jobs:
+  tokenizer-json:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: 04499fde93f50c87e0d29b1a3d09e29805f2f9ec
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.17.0
+          use-cache: false
+      - name: Build both JSON export benchmark drivers
+        shell: bash
+        run: |
+          base=9887b4c71e14698ecba0562ba392cb2b84085994
+          driver=2658d88200c7bd26cfee9e92b15b1b90514d0b71
+          git rev-parse "$base" HEAD
+          zig version
+          lscpu | grep -E '^Model name:|^Architecture:'
+          git cat-file -e "$driver^{commit}" || git fetch --no-tags origin "$driver"
+          git worktree add --quiet --detach "$RUNNER_TEMP/base" "$base"
+          entry=zig/src/core/gguf_tokenizer_json_bench.zig
+          cp "$entry" "$RUNNER_TEMP/base/$entry"
+          git show "$driver:tools/zig/bench_gguf_metadata.py" > "$RUNNER_TEMP/bench_gguf_metadata.py"
+          (cd "$RUNNER_TEMP/base" && zig build-exe -O ReleaseFast -lc "$entry" -femit-bin="$RUNNER_TEMP/base-check")
+          zig build-exe -O ReleaseFast -lc "$entry" -femit-bin="$RUNNER_TEMP/head-check"
+          git diff --check "$base" HEAD
+      - name: ABBA timing with byte-identical tokenizer JSON
+        shell: bash
+        run: |
+          python3 - "$RUNNER_TEMP/bench_gguf_metadata.py" "$RUNNER_TEMP/base-check" "$RUNNER_TEMP/head-check" --iterations 18 <<'PY'
+          import runpy
+          import sys
+          main = runpy.run_path(sys.argv.pop(1))["main"]
+          qwen = main.__globals__["FIXTURES"][0]
+          llama = ("bartowski/Llama-3.2-1B-Instruct-GGUF", "067b946cf014b7c697f3654f621d577a3e3afd1c", "Llama-3.2-1B-Instruct-Q4_K_M.gguf")
+          main.__globals__["FIXTURES"] = (qwen, llama)
+          main()
+          PY
+      - name: GGUF regressions and formatting
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          zig test -lc zig/src/core/gguf.zig
+          zig test -O ReleaseFast -lc zig/src/core/gguf.zig
+          zig fmt --check build.zig zig
+      - name: Lean comparison
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          base="$RUNNER_TEMP/base"
+          rm "$base/zig/src/core/gguf_tokenizer_json_bench.zig"
+          (cd "$base" && python3 tools/zig/lean_check.py > "$RUNNER_TEMP/lean-base.txt") || test "$?" -eq 1
+          python3 tools/zig/lean_check.py > "$RUNNER_TEMP/lean-head.txt" || test "$?" -eq 1
+          tail -n 1 "$RUNNER_TEMP/lean-base.txt" "$RUNNER_TEMP/lean-head.txt"
+          python3 tools/zig/lean_new.py "$RUNNER_TEMP/lean-base.txt" "$RUNNER_TEMP/lean-head.txt"
