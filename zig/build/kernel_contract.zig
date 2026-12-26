@@ -128,6 +128,13 @@ pub fn hostTests(b: *std.Build, family: *std.Build.Step) void {
         },
     });
     family_host.addImport("tensorfold", family_host);
+    _ = @import("qwen27.zig").engineModules(
+        b,
+        b.graph.host,
+        family_host.import_table.get("metal").?,
+        family_host.import_table.get("kernel_sources").?,
+        family_host,
+    );
     const family_run = b.addRunArtifact(b.addTest(.{ .root_module = family_host, .filters = &.{"Metal family contract:"} }));
     b.step("test-metal-family-contract-host", "Production llama catalogue and Qwen27 fixture lifetime without devices").dependOn(&family_run.step);
     b.step("test-llama-fit-host", "Llama's Metal fit against its live load budget, stream plan and shard bytes, no device").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = family_host, .filters = &.{"llama fit:"} })).step);

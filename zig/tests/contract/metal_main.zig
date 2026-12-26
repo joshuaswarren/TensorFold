@@ -30,8 +30,7 @@ const llama_k = @import("metal_llama_all.zig");
 const g = contract.gates;
 pub const tf_metal4 = true;
 const opts = @import("metal_opts.zig");
-const Reg = affine_k.Reg;
-const common = [_]Reg{
+const common = [_]affine_k.Reg{
     .{ .v = .{ .kind = .row, .bits = 4, .group = 64 }, .name = "metal row projection q4 g64" },
     .{ .v = .{ .kind = .row, .bits = 6, .group = 32 }, .name = "metal row projection q6 g32" },
     .{ .v = .{ .kind = .row, .bits = 8, .group = 64 }, .name = "metal row projection q8 g64" },
@@ -54,8 +53,7 @@ fn wanted(o: opts.Opts, name: []const u8) bool {
 }
 pub fn main(init: std.process.Init) !u8 {
     const a = std.heap.page_allocator;
-    const args = try init.minimal.args.toSlice(init.arena.allocator());
-    const o = opts.parse(args) catch return 2;
+    const o = opts.parse(try init.minimal.args.toSlice(init.arena.allocator())) catch return 2;
     if (o.rotary_long) std.debug.print("MODE rotary-long: FP64 references through position 1048639; pooling ends at the allocation limit\n", .{});
     const pool = mtl.objc.Pool.push();
     defer pool.pop();
@@ -113,7 +111,9 @@ pub fn main(init: std.process.Init) !u8 {
         tap_made += 1;
         try kernels.append(a, tap_probes[tap_made - 1].kernel());
     };
-    try @import("metal_q27.zig").collectMixed(a, device, queue, o.only, &kernels);
+    var q27 = @import("metal_q27.zig").Suite.init(a, device, queue, &kernels);
+    defer q27.deinit();
+    try q27.collectMixed(o.only);
     for (gemma.all_entries) |v| {
         if (!wanted(o, v.name)) continue;
         if (!@import("metal_support.zig").gemma(tensor, v.kind, v.name)) continue;
@@ -134,7 +134,7 @@ pub fn main(init: std.process.Init) !u8 {
     var mixed = gemma_mixed.Probe.init(a, device, queue);
     defer mixed.deinit();
     if (wanted(o, mixed.kernel().spec.name) and @import("metal_support.zig").tensor(tensor, mixed.kernel().spec.name)) try kernels.append(a, mixed.kernel());
-    try @import("metal_q27.zig").collectStack(a, device, queue, o.only, &kernels);
+    try q27.collectStack(o.only);
     var rows_list: std.ArrayList(*rows_k.Row) = .empty;
     var proj_list: std.ArrayList(*affine_k.Proj) = .empty;
     defer for (rows_list.items) |r| r.deinit();
@@ -274,7 +274,7 @@ pub fn main(init: std.process.Init) !u8 {
     var inkling2_suites: @import("metal_inkling2_main.zig").Suites = undefined;
     try inkling2_suites.init(a, device, queue, &kernels, o.only);
     defer inkling2_suites.deinit();
-    for ([_][]const Reg{ &common, if (tensor) &@import("metal_lane_variants.zig").m5 else &.{} }) |list| for (list) |v| {
+    for ([_][]const affine_k.Reg{ &common, if (tensor) &@import("metal_lane_variants.zig").m5 else &.{} }) |list| for (list) |v| {
         if (!wanted(o, v.name)) continue;
         const p = try a.create(affine_k.Proj);
         p.* = try affine_k.Proj.init(a, device, queue, v.v, v.name);

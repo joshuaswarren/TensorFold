@@ -3,7 +3,21 @@ const std = @import("std");
 const mtl = @import("metal");
 const c = @import("contract").spec;
 pub const llama = @import("src/families/llama/llama.zig");
-pub const qwen27 = @import("src/families/qwen27/qwen27.zig");
+pub const qwen27 = struct {
+    pub const attention = @import("src/families/qwen27/attention.zig");
+    pub const attention_plan = @import("src/families/qwen27/attention_plan.zig");
+    pub const glue = @import("src/families/qwen27/glue.zig");
+    pub const projection = @import("src/families/qwen27/projection.zig");
+    pub const quant_gpu = @import("src/families/qwen27/quant_gpu.zig");
+    pub const runtime_sources = @import("qwen_runtime_sources");
+    pub const simd_attention = @import("src/families/qwen27/simd_attention.zig");
+};
+pub const lfm2_moe = @import("src/families/lfm2_moe/lfm2_moe.zig");
+pub const lfm3 = @import("src/families/lfm3/lfm3.zig");
+pub const frags = @import("src/core/frags.zig");
+pub const tree_slots = @import("src/core/tree_slots.zig");
+pub const gpu_profile = @import("src/core/gpu_profile.zig");
+pub const dflash_projection = @import("src/core/dflash_projection.zig");
 pub const row_projection = @import("src/core/row_projection.zig");
 pub const affine_mm = @import("src/core/affine_mm.zig");
 pub const lane_projection = @import("src/core/lane_projection.zig");
@@ -68,6 +82,31 @@ test "Metal family contract: QKV control edits only the bias sign and refuses mi
     try std.testing.expectError(error.ControlEditMissing, controls.apply(a, "", mutation));
     try std.testing.expectError(error.ControlEditMissing, controls.apply(a, edited, mutation));
     try std.testing.expectEqual(c.Gate.shapes, mutation.gate().?);
+}
+
+test "Metal family contract: Qwen27 registered contexts and pipelines outlive both collectors" {
+    const a = std.testing.allocator;
+    var kernels: std.ArrayList(@import("contract").gates.Kernel) = .empty;
+    defer kernels.deinit(a);
+    mtl.reset();
+    {
+        var suite = @import("tests/contract/metal_q27.zig").Suite.init(a, .{}, .{}, &kernels);
+        defer suite.deinit();
+
+        try suite.collectMixed("metal q27 qk norm rope");
+        try std.testing.expectEqual(@as(usize, 1), kernels.items.len);
+        try std.testing.expectEqual(@as(usize, 3), mtl.pipes);
+        try std.testing.expectEqual(@as(*anyopaque, suite.qk.probes.items[0]), kernels.items[0].ctx);
+
+        try suite.collectStack("tree round picks");
+        try std.testing.expectEqual(@as(usize, 4), kernels.items.len);
+        try std.testing.expectEqual(@as(usize, 12), mtl.pipes);
+        for (suite.picks.probes.items, kernels.items[1..]) |*probe, kernel| {
+            try std.testing.expectEqual(@as(*anyopaque, probe), kernel.ctx);
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 0), mtl.pipes);
+    try std.testing.expectEqual(@as(usize, 0), mtl.libraries);
 }
 
 test "Metal family contract: Qwen27 suite frees allocated precision fixtures once" {

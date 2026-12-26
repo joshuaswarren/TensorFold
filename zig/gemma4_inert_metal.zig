@@ -1,6 +1,7 @@
 //! Inert Metal allocations and release identities; no device, Objective-C calls or shader execution.
 const std = @import("std");
 pub const ResourceOptions = @import("src/metal/types.zig").ResourceOptions;
+pub const ResourceUsage = @import("src/metal/types.zig").ResourceUsage;
 pub const Size = @import("src/metal/types.zig").Size;
 var data: [16][4194304]u8 align(256) = undefined;
 pub var made: usize = 0;
@@ -24,6 +25,9 @@ pub const Buffer = struct {
     pub fn length(b: @This()) usize {
         return b.bytes;
     }
+    pub fn gpuAddress(b: @This()) u64 {
+        return @intFromPtr(b.contents());
+    }
     pub fn slice(b: @This(), comptime T: type, n: usize) []T {
         return @as([*]T, @ptrCast(@alignCast(b.contents())))[0..n];
     }
@@ -40,6 +44,12 @@ pub const Device = struct {
     }
     pub fn tensorUnits(_: @This()) bool {
         return true;
+    }
+    pub fn generation(_: @This()) u32 {
+        return 10;
+    }
+    pub fn name(_: @This()) [*:0]const u8 {
+        return "Apple M5";
     }
     pub fn queue(_: @This()) !Queue {
         queues += 1;
@@ -65,6 +75,8 @@ pub const Library = struct {
     }
 };
 pub const Pipeline = struct {
+    id: usize = 0,
+
     pub fn init(_: Device, _: Library, _: []const u8, _: bool) !@This() {
         pipes += 1;
         return .{};
@@ -106,11 +118,17 @@ pub const ComputeEncoder = struct {
     pub fn setPipeline(_: @This(), _: Pipeline) void {}
     pub fn setBuffer(_: @This(), _: Buffer, _: usize, _: usize) void {}
     pub fn setValue(_: @This(), _: anytype, _: usize) void {}
+    pub fn setBytes(_: @This(), _: []const u8, _: usize) void {}
+    pub fn useResource(_: @This(), _: Buffer, _: usize) void {}
     pub fn dispatchGroups(_: @This(), _: Size, _: Size) void {}
     pub fn dispatchThreads(_: @This(), _: Size, _: Size) void {}
+    pub fn dispatchIndirect(_: @This(), _: Buffer, _: usize, _: Size) void {}
     pub fn end(_: @This()) void {}
 };
 pub const objc = struct {
+    pub fn msg(comptime T: type, _: usize, _: []const u8, _: anytype) T {
+        unreachable;
+    }
     pub const Pool = struct {
         pub fn push() @This() {
             return .{};
