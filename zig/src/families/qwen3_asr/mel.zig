@@ -60,6 +60,40 @@ fn padded(x: []const f32, i: isize) f64 {
     return x[@intCast(j)];
 }
 
+fn framePower(comptime lanes: usize, x: []const f32, start: usize, window: []const f64, twiddle: []const [2]f64) [lanes][bins]f64 {
+    const F = @Vector(lanes, f64);
+    var frames: [cfg.n_fft]F = undefined;
+    for (&frames, window, 0..) |*samples, w, i| {
+        var v: F = undefined;
+        inline for (0..lanes) |lane| v[lane] = padded(x, @intCast((start + lane) * cfg.hop + i));
+        samples.* = v * @as(F, @splat(w));
+    }
+    var power: [lanes][bins]f64 = undefined;
+    for (0..bins) |b| {
+        var re: F = @splat(0);
+        var im: F = @splat(0);
+        // Lanes are independent frames; each sum keeps the scalar sample order.
+        for (frames, 0..) |v, i| {
+            const w = twiddle[(b * i) % cfg.n_fft];
+            re += v * @as(F, @splat(w[0]));
+            im += v * @as(F, @splat(w[1]));
+        }
+        const p = re * re + im * im;
+        inline for (0..lanes) |lane| power[lane][b] = p[lane];
+    }
+    return power;
+}
+
+fn logFrame(power: []const f64, fb: []const f64, logs: []f64, mels: usize, n_frames: usize, t: usize, top: *f64) void {
+    for (0..mels) |m| {
+        var s: f64 = 0;
+        for (power, 0..) |p, b| s += fb[b * mels + m] * p;
+        const l = std.math.log10(@max(s, 1e-10));
+        logs[m * n_frames + t] = l;
+        top.* = @max(top.*, l);
+    }
+}
+
 /// Log-mel features of `x`: log10 power floored at the clip's peak - 8, then (l + 4) / 4; no padding to 30 s.
 pub fn features(gpa: std.mem.Allocator, x: []const f32, mels: usize) !Features {
     if (x.len <= cfg.n_fft / 2) return error.AudioTooShort;
@@ -78,32 +112,46 @@ pub fn features(gpa: std.mem.Allocator, x: []const f32, mels: usize) !Features {
     }
     const logs = try gpa.alloc(f64, mels * n_frames);
     defer gpa.free(logs);
-    var frame: [cfg.n_fft]f64 = undefined;
-    var power: [bins]f64 = undefined;
     var top: f64 = -std.math.inf(f64);
-    for (0..n_frames) |t| {
-        for (&frame, 0..) |*v, i| v.* = padded(x, @intCast(t * cfg.hop + i)) * window[i];
-        for (&power, 0..) |*p, b| {
-            var re: f64 = 0;
-            var im: f64 = 0;
-            for (frame, 0..) |v, i| {
-                const w = twiddle[(b * i) % cfg.n_fft];
-                re += v * w[0];
-                im += v * w[1];
-            }
-            p.* = re * re + im * im;
-        }
-        for (0..mels) |m| {
-            var s: f64 = 0;
-            for (power, 0..) |p, b| s += fb[b * mels + m] * p;
-            const l = std.math.log10(@max(s, 1e-10));
-            logs[m * n_frames + t] = l;
-            top = @max(top, l);
-        }
+    const lanes = 4;
+    var t: usize = 0;
+    while (t + lanes <= n_frames) : (t += lanes) {
+        const power = framePower(lanes, x, t, window, twiddle);
+        for (&power, t..) |*p, frame| logFrame(p, fb, logs, mels, n_frames, frame, &top);
+    }
+    while (t < n_frames) : (t += 1) {
+        const power = framePower(1, x, t, window, twiddle);
+        logFrame(&power[0], fb, logs, mels, n_frames, t, &top);
     }
     const out = try gpa.alloc(f32, mels * n_frames);
     for (out, logs) |*o, l| o.* = @floatCast((@max(l, top - 8.0) + 4.0) / 4.0);
     return .{ .data = out, .mels = mels, .frames = n_frames };
+}
+
+test "frame power lanes match the sample-order DFT bit for bit" {
+    var x: [4 * cfg.hop + 1]f32 = undefined;
+    for (&x, 0..) |*v, i| v.* = @as(f32, @floatFromInt((i * i + 13 * i) % 127)) / 63.0 - 1.0;
+    var window: [cfg.n_fft]f64 = undefined;
+    var twiddle: [cfg.n_fft][2]f64 = undefined;
+    for (&window, &twiddle, 0..) |*w, *tw, i| {
+        const angle = 2.0 * std.math.pi * @as(f64, @floatFromInt(i)) / cfg.n_fft;
+        w.* = 0.5 - 0.5 * @cos(angle);
+        tw.* = .{ @cos(-angle), @sin(-angle) };
+    }
+    const powers = framePower(4, &x, 0, &window, &twiddle);
+    for (&powers, 0..) |*pow, t| {
+        for (pow, 0..) |p, b| {
+            var re: f64 = 0;
+            var im: f64 = 0;
+            for (window, 0..) |w, i| {
+                const sample = padded(&x, @intCast(t * cfg.hop + i)) * w;
+                const tw = twiddle[(b * i) % cfg.n_fft];
+                re += sample * tw[0];
+                im += sample * tw[1];
+            }
+            try std.testing.expectEqual(@as(u64, @bitCast(re * re + im * im)), @as(u64, @bitCast(p)));
+        }
+    }
 }
 
 test "filters: slaney triangles, each mel's area-normalized peak" {
