@@ -168,15 +168,7 @@ pub fn kept(gpa: Allocator, scaled: []const f64, s: Sampling) !usize {
         const probs = try gpa.alloc(f64, scaled.len);
         defer gpa.free(probs);
         for (probs, scaled) |*p, x| p.* = exp(x - scaled[0]);
-        const total = pairwiseSum(probs);
-        var cum: f64 = 0.0;
-        var below: usize = 0;
-        for (probs) |*p| {
-            p.* /= total;
-            cum += p.*;
-            if (cum < s.top_p) below += 1;
-        }
-        keep = @min(keep, below + 1);
+        keep = nucleusCount(probs, pairwiseSum(probs), s.top_p);
     }
     if (s.min_p > 0.0) {
         const floor = scaled[0] + s.minLog();
@@ -187,6 +179,23 @@ pub fn kept(gpa: Allocator, scaled: []const f64, s: Sampling) !usize {
         keep = n;
     }
     return keep;
+}
+
+/// Divide two probabilities at a time, but add them in the original scalar order.
+fn nucleusCount(probs: []const f64, total: f64, cutoff: f64) usize {
+    const divisor: @Vector(2, f64) = @splat(total);
+    var cum: f64 = 0;
+    var i: usize = 0;
+    while (probs.len - i >= 2) : (i += 2) {
+        const pair: @Vector(2, f64) = probs[i..][0..2].*;
+        const p = pair / divisor;
+        inline for (0..2) |lane| {
+            cum += p[lane];
+            // Nonnegative terms cannot put the sum back below the cutoff, including after a NaN.
+            if (!(cum < cutoff)) return i + lane + 1;
+        }
+    }
+    return probs.len; // A sole remaining candidate is kept regardless of whether it crosses.
 }
 
 const Lead = struct { value: f64, id: u64, score: f64 };
@@ -238,6 +247,35 @@ fn beneath(bounds: [skip_gaps.len]f64, d: f64, u: f64, x: f64, lead: f64) bool {
         if (d >= g) return u < b;
     }
     return false;
+}
+
+test "top-p prefix matches the full scalar scan at exact and adjacent cutoffs" {
+    const half_bits: u64 = @bitCast(@as(f64, 0.5));
+    const cuts = [_]f64{ 0.01, @bitCast(half_bits - 1), 0.5, @bitCast(half_bits + 1), 0.95, 0.9999999999999999 };
+    const rows = [_][]const f64{
+        &.{},
+        &.{1},
+        &.{ 1, 1 },
+        &.{ 1, 1, 1, 1, 1 },
+        &.{ 4, 3, 2, 1, 0, 0, 0 },
+        &.{ 64, 16, 8, 4, 2, 1, 0.1, 0.01, 0.001, 0 },
+        &.{ 1, 1e-16, 1e-16, 1e-16, 0 },
+        &.{ 0, 0, 0 },
+        &.{ 1, 0, std.math.nan(f64) },
+        &.{ std.math.inf(f64), 1, 0 },
+    };
+    for (rows) |row| {
+        const total = pairwiseSum(row);
+        for (cuts) |cut| {
+            var cum: f64 = 0;
+            var below: usize = 0;
+            for (row) |p| {
+                cum += p / total;
+                if (cum < cut) below += 1;
+            }
+            try std.testing.expectEqual(@min(row.len, below + 1), nucleusCount(row, total, cut));
+        }
+    }
 }
 
 test "seeds keep 63 bits and uniforms fall in (0, 1]" {
