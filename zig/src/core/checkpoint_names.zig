@@ -29,18 +29,54 @@ pub fn shardName(name: []const u8) bool {
 }
 
 pub fn weightMap(root: std.json.Value) error{BadIndex}!std.json.ObjectMap {
-    if (root != .object) return error.BadIndex;
-    const map = root.object.get("weight_map") orelse return error.BadIndex;
-    if (map != .object) return error.BadIndex;
-    for (map.object.values()) |value| {
-        if (value != .string or !shardName(value.string)) return error.BadIndex;
-    }
-    return map.object;
+    return checkedMap(root, false);
 }
 
 /// The weight map with each shard directly in the model folder, as writes need: shard_edit.linked sees only those.
 pub fn plainWeightMap(root: std.json.Value) error{BadIndex}!std.json.ObjectMap {
-    const map = try weightMap(root);
-    for (map.values()) |value| if (!plainName(value.string)) return error.BadIndex;
-    return map;
+    return checkedMap(root, true);
+}
+
+fn checkedMap(root: std.json.Value, comptime plain: bool) error{BadIndex}!std.json.ObjectMap {
+    if (root != .object) return error.BadIndex;
+    const map = root.object.get("weight_map") orelse return error.BadIndex;
+    if (map != .object) return error.BadIndex;
+    var previous: ?[]const u8 = null;
+    for (map.object.values()) |value| {
+        if (value != .string) return error.BadIndex;
+        if (previous) |name| if (std.mem.eql(u8, name, value.string)) continue;
+        if (!(if (plain) plainName(value.string) else shardName(value.string))) return error.BadIndex;
+        previous = value.string;
+    }
+    return map.object;
+}
+
+test "check every new shard name and keep the plain map policy" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const grouped = try std.json.parseFromSliceLeaky(std.json.Value, a,
+        \\{"weight_map":{"a":"x.safetensors","b":"x.safetensors","c":"y.safetensors","d":"x.safetensors"}}
+    , .{ .allocate = .alloc_always });
+    for ([_]std.json.ObjectMap{ try weightMap(grouped), try plainWeightMap(grouped) }) |map| {
+        try t.expectEqual(@as(usize, 4), map.count());
+        try t.expectEqualStrings("y.safetensors", map.get("c").?.string);
+    }
+    const nested = try std.json.parseFromSliceLeaky(std.json.Value, a,
+        \\{"weight_map":{"a":"x.safetensors","b":"nested/x.safetensors","c":"nested/x.safetensors"}}
+    , .{});
+    try t.expectEqual(@as(usize, 3), (try weightMap(nested)).count());
+    try t.expectError(error.BadIndex, plainWeightMap(nested));
+
+    for ([_][]const u8{
+        \\{"weight_map":{"a":"x.safetensors","b":"x.safetensors","c":"x.safetensors."}}
+        ,
+        \\{"weight_map":{"a":"x.safetensors","b":"x.safetensors","c":0}}
+        ,
+    }) |text| {
+        const invalid = try std.json.parseFromSliceLeaky(std.json.Value, a, text, .{});
+        try t.expectError(error.BadIndex, weightMap(invalid));
+        try t.expectError(error.BadIndex, plainWeightMap(invalid));
+    }
 }
