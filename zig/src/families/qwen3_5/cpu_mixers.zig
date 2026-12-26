@@ -23,20 +23,23 @@ pub const ConvInput = struct {
     saved: []const u16,
     qkv: []const u16,
 
-    fn at(in: ConvInput, row: usize, col: usize) f32 {
-        return f32of(if (row < c.conv_taps - 1) in.saved[row * c.conv_dim + col] else in.qkv[(row - (c.conv_taps - 1)) * c.conv_dim + col]);
+    fn row(in: ConvInput, pos: usize) *const [c.conv_dim]u16 {
+        const history = c.conv_taps - 1;
+        return if (pos < history) in.saved[pos * c.conv_dim ..][0..c.conv_dim] else in.qkv[(pos - history) * c.conv_dim ..][0..c.conv_dim];
     }
 };
 
 /// The delta rule's inputs for row `w`: the causal conv and SiLU, the L2-normed q and k, v, the decay and beta.
 pub fn gdnPre(in: ConvInput, w: usize, conv_w: []const u16, a: []const u16, b: []const u16, a_log: []const f32, dt_bias: []const u16, q: []u16, kk: []u16, v: []u16, g: []f32, beta: []u16, co: []u16) void {
+    var taps: [c.conv_taps]*const [c.conv_dim]u16 = undefined;
+    for (&taps, 0..) |*tap, i| tap.* = in.row(w + i);
     var vals: [c.linear_dim]f64 = undefined;
     for (0..3 * c.linear_heads) |head| {
         const col0 = head * c.linear_dim;
         for (&vals, 0..) |*val, j| {
             const col = col0 + j;
             var acc: f32 = 0;
-            for (0..c.conv_taps) |tap| acc = @mulAdd(f32, f32of(conv_w[col * c.conv_taps + tap]), in.at(w + tap, col), acc);
+            inline for (taps, 0..) |row, tap| acc = @mulAdd(f32, f32of(conv_w[col * c.conv_taps + tap]), f32of(row[col]), acc);
             val.* = ops.silu(acc);
         }
         if (head < 2 * c.linear_heads) {
@@ -56,10 +59,7 @@ pub fn gdnPre(in: ConvInput, w: usize, conv_w: []const u16, a: []const u16, b: [
             beta[hv] = bf16of64(ops.sigmoid(f32of(b[hv])));
         }
     }
-    for (0..c.conv_taps - 1) |r| {
-        const row = w + 1 + r;
-        for (0..c.conv_dim) |col| co[r * c.conv_dim + col] = if (row < c.conv_taps - 1) in.saved[row * c.conv_dim + col] else in.qkv[(row - (c.conv_taps - 1)) * c.conv_dim + col];
-    }
+    for (taps[1..], 0..) |row, r| @memcpy(co[r * c.conv_dim ..][0..c.conv_dim], row);
 }
 
 /// The recurrence's dot over 128: 32 lanes of four consecutive fused terms, then the pairwise reduction.
@@ -211,6 +211,39 @@ pub fn attention(q: []const u16, keys: []const u16, values: []const u16, capacit
     }
     const all = merge(chunks[0..nch]);
     for (out[0..c.head_dim], all.o) |*o, acc| o.* = bf16of64(@as(f64, acc) / @as(f64, all.l));
+}
+
+test "GDN convolution reads and saves the right rows at each history boundary" {
+    const history = c.conv_taps - 1;
+    const rows = history + 2;
+    var sequence: [(history + rows) * c.conv_dim]u16 = undefined;
+    for (&sequence, 0..) |*word, i| {
+        const row: f32 = @floatFromInt(i / c.conv_dim);
+        const col: f32 = @floatFromInt(i % 11);
+        word.* = bf16of((row - 3) * 0.25 + col * 0.03125);
+    }
+    const in: ConvInput = .{ .saved = sequence[0 .. history * c.conv_dim], .qkv = sequence[history * c.conv_dim ..] };
+    var weights: [c.conv_dim * c.conv_taps]u16 = undefined;
+    for (&weights, 0..) |*word, i| word.* = bf16of(@as(f32, @floatFromInt(i % 13)) * 0.125 - 0.5);
+    const gate: [c.linear_heads]u16 = @splat(0);
+    const decay: [c.linear_heads]f32 = @splat(0);
+    var q: [c.hidden]u16 = undefined;
+    var k_out: [c.hidden]u16 = undefined;
+    var v: [c.hidden]u16 = undefined;
+    var g: [c.linear_heads]f32 = undefined;
+    var beta: [c.linear_heads]u16 = undefined;
+    var co: [history * c.conv_dim + 1]u16 = undefined;
+    co[co.len - 1] = 0x7fc1;
+    for (0..rows) |w| {
+        gdnPre(in, w, &weights, &gate, &gate, &decay, &gate, &q, &k_out, &v, &g, &beta, co[0 .. co.len - 1]);
+        try std.testing.expectEqualSlices(u16, sequence[(w + 1) * c.conv_dim ..][0 .. history * c.conv_dim], co[0 .. co.len - 1]);
+        try std.testing.expectEqual(@as(u16, 0x7fc1), co[co.len - 1]);
+        for (v, 2 * c.hidden..) |got, col| {
+            var sum: f32 = 0;
+            for (0..c.conv_taps) |tap| sum = @mulAdd(f32, f32of(weights[col * c.conv_taps + tap]), f32of(sequence[(w + tap) * c.conv_dim + col]), sum);
+            try std.testing.expectEqual(bf16of64(ops.silu(sum)), got);
+        }
+    }
 }
 
 test "the recurrence's dot: 32 lanes of four contracted terms, reduced pairwise, against float64" {
