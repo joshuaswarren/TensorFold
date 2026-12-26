@@ -106,25 +106,21 @@ fn unescape(a: Allocator, s: []const u8) Allocator.Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
     var i: usize = 0;
-    while (i < s.len) {
-        if (s[i] != '&') {
-            try out.append(a, s[i]);
-            i += 1;
-            continue;
-        }
-        const parsed = parseRef(s, i);
-        if (parsed == null) {
+    while (std.mem.indexOfScalar(u8, s[i..], '&')) |offset| {
+        const at = i + offset;
+        try out.appendSlice(a, s[i..at]);
+        const ref = parseRef(s, at) orelse {
             try out.append(a, '&');
-            i += 1;
+            i = at + 1;
             continue;
-        }
-        const ref = parsed.?;
+        };
         switch (ref.ref) {
             .code => |cp| try appendCodepoint(&out, a, windows1252(cp)),
             .text => |text| try out.appendSlice(a, text),
         }
         i = ref.end;
     }
+    try out.appendSlice(a, s[i..]);
     return out.toOwnedSlice(a);
 }
 
@@ -180,30 +176,59 @@ fn strip(a: Allocator, s: []const u8) Allocator.Error![]u8 {
 
 /// HTML unescapes twice (so double-encoded text becomes plain) and trims the result, like basic_clean.
 pub fn basicClean(a: Allocator, s: []const u8) Allocator.Error![]u8 {
+    if (std.mem.indexOfScalar(u8, s, '&') == null) return strip(a, s);
     const once = try unescape(a, s);
     defer a.free(once);
+    if (std.mem.indexOfScalar(u8, once, '&') == null) return strip(a, once);
     const twice = try unescape(a, once);
     defer a.free(twice);
     return strip(a, twice);
+}
+
+test "basic clean skips only unescape passes without any ampersands" {
+    const a = std.testing.allocator;
+    for ([_][2][]const u8{
+        .{ "\u{2003}日本語\xff \r\n", "日本語\xff" },
+        .{ "  &lt; &gt;\t", "< >" },
+        .{ " &amp;lt; &amp;#x3a9; ", "< Ω" },
+        .{ " &amp;amp;lt; &unknown; ", "&lt; &unknown;" },
+        .{ "\u{00a0}\t", "" },
+    }) |pair| {
+        const result = try basicClean(a, pair[0]);
+        defer a.free(result);
+        try std.testing.expectEqualStrings(pair[1], result);
+    }
+}
+
+fn appendWord(out: *std.ArrayList(u8), a: Allocator, word: []const u8) Allocator.Error!void {
+    if (word.len == 0) return;
+    const sep = out.items.len != 0;
+    try out.ensureUnusedCapacity(a, word.len + @intFromBool(sep));
+    if (sep) out.appendAssumeCapacity(' ');
+    out.appendSliceAssumeCapacity(word);
 }
 
 /// Collapses every whitespace run to one ASCII space and trims both ends, like whitespace_clean.
 pub fn whitespaceClean(a: Allocator, s: []const u8) Allocator.Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
-    var pending_space = false;
+    var word_start: usize = 0;
     var i: usize = 0;
     while (i < s.len) {
-        const step = unicode.scan(s, i);
-        if (step.cp) |cp| if (isSpace(cp)) {
-            pending_space = out.items.len > 0;
+        const at = i;
+        const space = if (s[i] < 0x80) ascii: {
+            i += 1;
+            break :ascii isSpace(s[at]);
+        } else non_ascii: {
+            const step = unicode.scan(s, i);
             i += step.len;
-            continue;
+            break :non_ascii if (step.cp) |cp| isSpace(cp) else false;
         };
-        if (pending_space) try out.append(a, ' ');
-        pending_space = false;
-        try out.appendSlice(a, s[i..][0..step.len]);
-        i += step.len;
+        if (space) {
+            try appendWord(&out, a, s[word_start..at]);
+            word_start = i;
+        }
     }
+    try appendWord(&out, a, s[word_start..]);
     return out.toOwnedSlice(a);
 }
