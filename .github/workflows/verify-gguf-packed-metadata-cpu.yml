@@ -13,7 +13,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: 5d7c17d6e5ebdc7ea4a6d4cf7540efb8053dbdbe
+          ref: 2658d88200c7bd26cfee9e92b15b1b90514d0b71
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
         with:
           version: 0.17.0
