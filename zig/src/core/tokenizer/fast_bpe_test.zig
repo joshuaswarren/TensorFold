@@ -195,6 +195,42 @@ test "fast_bpe matches slow generic path across encode, encodePlain, encodeMaske
     try std.testing.expectEqualSlices(u32, want_masked, got_masked);
 }
 
+test "short BPE refreshes both neighbors and breaks overlapping ties leftmost" {
+    const a = std.testing.allocator;
+    const json = try buildO200kTokenizerJson(a);
+    defer a.free(json);
+    var tok = try parse(a, json);
+    defer tok.deinit();
+    try std.testing.expect(tok.fast != null);
+    tok.model.ignore_merges = false;
+
+    const boundary = "thethethethethethethethe";
+    const boundary_pieces: [8][]const u8 = @splat("the");
+    const cases = [_]struct { text: []const u8, pieces: []const []const u8 }{
+        .{ .text = "the", .pieces = &.{"the"} },
+        .{ .text = "hello", .pieces = &.{"hello"} },
+        .{ .text = "lll", .pieces = &.{ "ll", "l" } },
+        .{ .text = "ere", .pieces = &.{ "er", "e" } },
+        .{ .text = "xyz", .pieces = &.{ "x", "y", "z" } },
+        .{
+            .text = boundary,
+            .pieces = &boundary_pieces,
+        },
+        .{
+            .text = boundary ++ "x",
+            .pieces = &(boundary_pieces ++ [_][]const u8{"x"}),
+        },
+    };
+    for (cases) |case| {
+        const got = try tok.encodePlain(a, case.text);
+        defer a.free(got);
+        try std.testing.expectEqual(case.pieces.len, got.len);
+        for (case.pieces, got) |piece, id| {
+            try std.testing.expectEqual(tok.vocab.get(piece).?, id);
+        }
+    }
+}
+
 test "fast_bpe_parallel chunk, span and multi-segment paths match serial bit-for-bit" {
     const a = std.testing.allocator;
     const json = try buildO200kTokenizerJson(a);

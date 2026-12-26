@@ -112,33 +112,64 @@ inline fn pairMerge(model: *const models.Model, left: u32, right: u32) ?models.M
     return model.merges.get(@as(u64, left) << 32 | right);
 }
 
-fn bpeSmall(model: *const models.Model, syms: []Symbol, a: Allocator, out: *std.ArrayList(u32)) Allocator.Error!void {
-    while (true) {
-        var best_rank: u32 = std.math.maxInt(u32);
-        var best_id: u32 = 0;
-        var best_left: usize = 0;
-        var best_right: usize = 0;
-        var i: i32 = 0;
-        while (i >= 0) {
-            const li: usize = @intCast(i);
-            const ni = syms[li].next;
-            if (ni < 0) break;
-            const ri: usize = @intCast(ni);
-            if (pairMerge(model, syms[li].id, syms[ri].id)) |hit| {
-                if (hit.rank < best_rank) {
-                    best_rank = hit.rank;
-                    best_id = hit.id;
-                    best_left = li;
-                    best_right = ri;
-                }
-            }
-            i = ni;
+const SmallPairs = struct {
+    merges: [small_bpe_limit]models.Merge = undefined,
+    active: u32 = 0,
+
+    inline fn bit(pos: usize) u32 {
+        return @as(u32, 1) << @intCast(pos);
+    }
+
+    inline fn set(p: *SmallPairs, pos: usize, merge: ?models.Merge) void {
+        if (merge) |hit| {
+            p.merges[pos] = hit;
+            p.active |= bit(pos);
+        } else {
+            p.active &= ~bit(pos);
         }
-        if (best_rank == std.math.maxInt(u32)) break;
-        syms[best_left].id = best_id;
-        syms[best_left].next = syms[best_right].next;
-        syms[best_right].alive = false;
-        if (syms[best_left].next >= 0) syms[@intCast(syms[best_left].next)].prev = @intCast(best_left);
+    }
+};
+
+fn bpeSmall(model: *const models.Model, syms: []Symbol, a: Allocator, out: *std.ArrayList(u32)) Allocator.Error!void {
+    var pairs: SmallPairs = .{};
+    for (0..syms.len - 1) |pos| {
+        if (pairMerge(model, syms[pos].id, syms[pos + 1].id)) |hit| pairs.set(pos, hit);
+    }
+
+    while (pairs.active != 0) {
+        // Set bits visit original positions left to right, preserving the tie break.
+        var pending = pairs.active;
+        var left: usize = @ctz(pending);
+        var best = pairs.merges[left];
+        pending &= pending - 1;
+        while (pending != 0) : (pending &= pending - 1) {
+            const pos: usize = @ctz(pending);
+            const hit = pairs.merges[pos];
+            if (hit.rank < best.rank) {
+                best = hit;
+                left = pos;
+            }
+        }
+
+        const right: usize = @intCast(syms[left].next);
+        const next = syms[right].next;
+        const prev = syms[left].prev;
+        syms[left].id = best.id;
+        syms[left].next = next;
+
+        // Only the predecessor and the merged symbol can now have different pairs.
+        pairs.active &= ~SmallPairs.bit(right);
+        if (next >= 0) {
+            const n: usize = @intCast(next);
+            syms[n].prev = @intCast(left);
+            pairs.set(left, pairMerge(model, best.id, syms[n].id));
+        } else {
+            pairs.set(left, null);
+        }
+        if (prev >= 0) {
+            const p: usize = @intCast(prev);
+            pairs.set(p, pairMerge(model, syms[p].id, best.id));
+        }
     }
     var i: i32 = 0;
     while (i >= 0) {
