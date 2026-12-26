@@ -269,13 +269,51 @@ fn rope(cs: []u16, sn: []u16, g: usize) void {
     const half = head_dim / 2; // 48 dims an axis: 24 frequencies, each twice
     var inv: [half / 2]f32 = undefined;
     rope_freq.inverseFrequencies(10000.0, half, &inv);
-    for (0..g) |r| for (0..g) |c| for (0..head_dim) |d| {
-        const axis_pos: f32 = @floatFromInt(if (d < half) c else r);
-        const i = (d % half) / 2;
-        const angle = f32of(bf16(axis_pos * inv[i]));
-        cs[(r * g + c) * head_dim + d] = bf16(@cos(angle));
-        sn[(r * g + c) * head_dim + d] = bf16(@sin(angle));
-    };
+    for (0..g) |p| {
+        const axis_pos: f32 = @floatFromInt(p);
+        const at = p * head_dim;
+        for (inv, 0..) |freq, i| {
+            const angle = f32of(bf16(axis_pos * freq));
+            @memset(cs[at + 2 * i ..][0..2], bf16(@cos(angle)));
+            @memset(sn[at + 2 * i ..][0..2], bf16(@sin(angle)));
+        }
+    }
+    // The first row's width halves hold every coordinate's phases for both axes.
+    for (0..g) |r| {
+        const y = r * head_dim;
+        for (0..g) |c| {
+            const x = c * head_dim;
+            const at = r * g * head_dim + x;
+            if (r != 0) {
+                @memcpy(cs[at..][0..half], cs[x..][0..half]);
+                @memcpy(sn[at..][0..half], sn[x..][0..half]);
+            }
+            @memcpy(cs[at + half ..][0..half], cs[y..][0..half]);
+            @memcpy(sn[at + half ..][0..half], sn[y..][0..half]);
+        }
+    }
+}
+
+test "step5 host: shared grid RoPE matches the scalar position-major table" {
+    const half = head_dim / 2;
+    var inv: [half / 2]f32 = undefined;
+    rope_freq.inverseFrequencies(10000.0, half, &inv);
+    const a = std.testing.allocator;
+    for ([_]usize{ 0, 1, 3, small, big }) |g| {
+        const n = g * g * head_dim;
+        const cs = try a.alloc(u16, n);
+        defer a.free(cs);
+        const sn = try a.alloc(u16, n);
+        defer a.free(sn);
+        rope(cs, sn, g);
+        for (0..g) |r| for (0..g) |c| for (0..head_dim) |d| {
+            const pos: f32 = @floatFromInt(if (d < half) c else r);
+            const angle = f32of(bf16(pos * inv[d % half / 2]));
+            const at = (r * g + c) * head_dim + d;
+            try std.testing.expectEqual(bf16(@cos(angle)), cs[at]);
+            try std.testing.expectEqual(bf16(@sin(angle)), sn[at]);
+        };
+    }
 }
 
 const Tables = struct { d1: ck.Tensor, d2: ck.Tensor, pos: ck.Tensor };
