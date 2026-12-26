@@ -1,0 +1,60 @@
+name: GGUF validated metadata reuse CPU verification
+on:
+  push:
+    branches: [verify/gguf-reuse-validated-metadata]
+permissions:
+  contents: read
+jobs:
+  gguf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: 607eb4301724f6fb558ed7cd8db70e59ca852431
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.17.0
+          use-cache: false
+      - name: Build both parsers with the pinned GGUF comparison driver
+        shell: bash
+        run: |
+          base=527eaf580117ae7de4ae1e9ad5d508135d84bde8
+          driver=2658d88200c7bd26cfee9e92b15b1b90514d0b71
+          git rev-parse "$base" HEAD
+          zig version
+          lscpu | grep -E '^Model name:|^Architecture:'
+          git cat-file -e "$driver^{commit}" || git fetch --no-tags origin "$driver"
+          git worktree add --quiet --detach "$RUNNER_TEMP/base" "$base"
+          entry=zig/src/core/gguf_metadata_bench.zig
+          git show "$driver:$entry" | tee "$RUNNER_TEMP/base/$entry" > "$entry"
+          git show "$driver:tools/zig/bench_gguf_metadata.py" > "$RUNNER_TEMP/bench_gguf_metadata.py"
+          (cd "$RUNNER_TEMP/base" && zig build-exe -O ReleaseFast -lc "$entry" -femit-bin="$RUNNER_TEMP/base-check")
+          zig build-exe -O ReleaseFast -lc "$entry" -femit-bin="$RUNNER_TEMP/head-check"
+          git diff --check "$base" HEAD
+      - name: ABBA timings and identical public GGUF indexes
+        run: python3 "$RUNNER_TEMP/bench_gguf_metadata.py" "$RUNNER_TEMP/base-check" "$RUNNER_TEMP/head-check"
+      - name: GGUF regressions and formatting
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          zig test -lc zig/src/core/gguf.zig
+          zig test -O ReleaseFast -lc zig/src/core/gguf.zig
+          if ! zig fmt --check build.zig zig; then
+            for path in zig/src/core/gguf.zig zig/src/core/gguf_test.zig; do
+              zig fmt --stdin < "$path" | diff -u "$path" - || true
+            done
+            exit 1
+          fi
+      - name: Lean check on clean base and candidate
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          base="$RUNNER_TEMP/base"
+          rm "$base/zig/src/core/gguf_metadata_bench.zig" zig/src/core/gguf_metadata_bench.zig
+          (cd "$base" && python3 tools/zig/lean_check.py > "$RUNNER_TEMP/lean-base.txt") || test "$?" -eq 1
+          python3 tools/zig/lean_check.py > "$RUNNER_TEMP/lean-head.txt" || test "$?" -eq 1
+          tail -n 1 "$RUNNER_TEMP/lean-base.txt" "$RUNNER_TEMP/lean-head.txt"
+          python3 tools/zig/lean_new.py "$RUNNER_TEMP/lean-base.txt" "$RUNNER_TEMP/lean-head.txt"
