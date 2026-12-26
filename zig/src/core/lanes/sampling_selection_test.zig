@@ -44,6 +44,29 @@ test "host sampling: top-k candidates equal every full-sort prefix bit for bit" 
     try checkSelection(&.{-0.0}, &.{std.math.maxInt(u64)});
 }
 
+test "host sampling: block screening keeps floor ties and detects skipped nonfinite values" {
+    var values: [41]f64 = @splat(-8);
+    var ids: [values.len]u64 = undefined;
+    for (&ids, 0..) |*id, i| id.* = 100 + i;
+    values[0..3].* = .{ 0.0, -0.0, 0.0 };
+    values[18] = -0.0;
+    ids[18] = 1;
+    values[39] = 9.0;
+    const full = try reference.ordered(t.allocator, &values, &ids);
+    defer t.allocator.free(full);
+    const selected = (try selection.topK(t.allocator, &values, &ids, 3)).?;
+    defer t.allocator.free(selected);
+    try sameCandidates(full[0..3], selected);
+
+    const nonfinite = [_]f64{ std.math.nan(f64), -std.math.inf(f64), std.math.inf(f64) };
+    for (3..values.len) |i| {
+        const previous = values[i];
+        values[i] = nonfinite[i % nonfinite.len];
+        try t.expectEqual(@as(?[]selection.Candidate, null), try selection.topK(t.allocator, &values, &ids, 3));
+        values[i] = previous;
+    }
+}
+
 fn checkDraws(values: []const f64, ids: []const u64) !void {
     const temperatures = [_]f64{ -1, -0.0, 0.0, 1e-10, 0.7, 1, 2, std.math.inf(f64), std.math.nan(f64) };
     const filters = [_][2]f64{ .{ 0, 0 }, .{ 1, 0 }, .{ 0.95, 0 }, .{ 0.5, 0.1 }, .{ 0.01, 1 }, .{ 0.9, 2 } };

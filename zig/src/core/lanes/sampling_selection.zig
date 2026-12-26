@@ -43,6 +43,13 @@ fn sink(indices: []usize, o: Order, start: usize) void {
     }
 }
 
+inline fn retain(indices: []usize, order: Order, i: usize) void {
+    if (order.before(i, indices[0])) {
+        indices[0] = i;
+        sink(indices, order, 0);
+    }
+}
+
 /// Allocate only k candidates and k indices; null asks the caller to use the unchanged nonfinite path.
 pub fn topK(gpa: Allocator, values: []const f64, ids: []const u64, k: usize) !?[]Candidate {
     std.debug.assert(values.len == ids.len and k > 0 and k <= values.len);
@@ -58,12 +65,22 @@ pub fn topK(gpa: Allocator, values: []const f64, ids: []const u64, k: usize) !?[
         parent -= 1;
         sink(indices, o, parent);
     }
-    for (values[k..], k..) |value, i| {
+    const lanes = 4;
+    const Block = @Vector(lanes, f64);
+    const inf: Block = @splat(std.math.inf(f64));
+    const end = values.len - (values.len - k) % lanes;
+    var i = k;
+    while (i < end) : (i += lanes) {
+        const block: Block = values[i..][0..lanes].*;
+        if (!@reduce(.And, @abs(block) < inf)) return null;
+        // The heap floor can only rise; keep equal values eligible for the id and position tie breaks.
+        const floor: Block = @splat(values[indices[0]]);
+        if (!@reduce(.Or, block >= floor)) continue;
+        for (i..i + lanes) |j| retain(indices, o, j);
+    }
+    for (values[end..], end..) |value, j| {
         if (!std.math.isFinite(value)) return null;
-        if (o.before(i, indices[0])) {
-            indices[0] = i;
-            sink(indices, o, 0);
-        }
+        retain(indices, o, j);
     }
     std.mem.sort(usize, indices, o, Order.before);
     const selected = try gpa.alloc(Candidate, k);
