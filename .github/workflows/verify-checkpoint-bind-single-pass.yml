@@ -1,0 +1,60 @@
+name: Checkpoint shard binding CPU verification
+on:
+  push:
+    branches: [verify/checkpoint-bind-single-pass]
+permissions:
+  contents: read
+jobs:
+  bindings:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: 668b55424f650e5a76a29fa68997d56101153107
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.17.0
+          use-cache: false
+      - name: Build baseline and candidate benchmark drivers
+        shell: bash
+        run: |
+          base=0abfe5be0ca65299cb3215985a420c189bde6e53
+          git rev-parse "$base" HEAD
+          zig version
+          lscpu | grep -E '^Model name:|^Architecture:'
+          git worktree add --quiet --detach "$RUNNER_TEMP/base" "$base"
+          bench=zig/src/core/checkpoint_bindings_bench.zig
+          config=zig/src/core/checkpoint_config.zig
+          cp "$bench" "$RUNNER_TEMP/base/$bench"
+          (cd "$RUNNER_TEMP/base" && zig build-exe -O ReleaseFast -lc --dep checkpoint_config -Mroot="$bench" -Mcheckpoint_config="$config" -femit-bin="$RUNNER_TEMP/base-check")
+          zig build-exe -O ReleaseFast -lc --dep checkpoint_config -Mroot="$bench" -Mcheckpoint_config="$config" -femit-bin="$RUNNER_TEMP/head-check"
+          git diff --check "$base" HEAD
+      - name: ABBA timing and exact binding verdicts
+        run: python3 tools/zig/bench_checkpoint_bindings.py "$RUNNER_TEMP/base-check" "$RUNNER_TEMP/head-check"
+      - name: Focused shard binding regression and formatting
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          zig test -lc --test-filter 'shard binding' --dep checkpoint_config -Mroot=zig/src/core/checkpoint_bindings.zig -Mcheckpoint_config=zig/src/core/checkpoint_config.zig
+          if ! zig fmt --check build.zig zig; then
+            for path in zig/src/core/checkpoint_bindings*.zig; do
+              zig fmt --stdin < "$path" | diff -u "$path" - || true
+            done
+            exit 1
+          fi
+      - name: Lean check on base and candidate
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          base="$RUNNER_TEMP/base"
+          rm "$base/zig/src/core/checkpoint_bindings_bench.zig"
+          (cd "$base" && python3 tools/zig/lean_check.py > "$RUNNER_TEMP/lean-base.txt") || test "$?" -eq 1
+          python3 tools/zig/lean_check.py > "$RUNNER_TEMP/lean-head.txt" || test "$?" -eq 1
+          tail -n 1 "$RUNNER_TEMP/lean-base.txt" "$RUNNER_TEMP/lean-head.txt"
+          python3 tools/zig/lean_new.py "$RUNNER_TEMP/lean-base.txt" "$RUNNER_TEMP/lean-head.txt"
+      - name: Checkpoint I/O suites
+        if: ${{ !cancelled() }}
+        run: zig build -j2 -Dfixed-cpu test-checkpoint-io-host test-checkpoint-io-fast --summary all
