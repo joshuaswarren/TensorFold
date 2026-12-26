@@ -93,6 +93,29 @@ pub fn frameCount(p: Params, n: usize) usize {
     return n / p.hop;
 }
 
+const frame_tile = 4;
+const Frames = @Vector(frame_tile, f64);
+
+fn spectrum(comptime power_of_two: bool, power: []Frames, frame: []const Frames, tw: [2][]const f64, at: usize) void {
+    const n_fft = tw[0].len;
+    for (power, 0..) |*pw, k| {
+        var re: Frames = @splat(0);
+        var im: Frames = @splat(0);
+        var idx = (k * at) % n_fft;
+        for (frame) |v| {
+            re += v * @as(Frames, @splat(tw[0][idx]));
+            im += v * @as(Frames, @splat(tw[1][idx]));
+            idx += k;
+            if (power_of_two) {
+                idx &= n_fft - 1;
+            } else if (idx >= n_fft) {
+                idx -= n_fft;
+            }
+        }
+        pw.* = re * re + im * im;
+    }
+}
+
 /// The log-mel rows of `x`: [frames][mels] f32, centred frames, natural log(mel + guard).
 pub fn logMel(gpa: std.mem.Allocator, x: []const f32, p: Params) ![]f32 {
     if (p.n_fft == 0 or p.win_length == 0 or p.win_length > p.n_fft or p.hop == 0 or p.mels == 0) return error.BadMelParams;
@@ -112,35 +135,38 @@ pub fn logMel(gpa: std.mem.Allocator, x: []const f32, p: Params) ![]f32 {
     errdefer gpa.free(out);
     const pad = p.n_fft / 2;
     const at = (p.n_fft - p.win_length) / 2;
-    const power = try gpa.alloc(f64, bins);
+    const power = try gpa.alloc(Frames, bins);
     defer gpa.free(power);
-    const frame = try gpa.alloc(f64, p.win_length);
+    const frame = try gpa.alloc(Frames, p.win_length);
     defer gpa.free(frame);
     const n: isize = @intCast(x.len);
-    for (0..frames) |t| {
-        for (frame, 0..) |*v, w| {
-            const i = @as(isize, @intCast(t * p.hop)) - @as(isize, @intCast(pad)) + @as(isize, @intCast(at + w));
-            var y: f32 = 0;
-            if (i >= 0 and i < n) {
-                const j: usize = @intCast(i);
-                y = if (i == 0) x[j] else x[j] - p.preemph * x[j - 1];
+    const power_of_two = std.math.isPowerOfTwo(p.n_fft);
+    var t: usize = 0;
+    while (t < frames) : (t += frame_tile) {
+        const active = @min(frames - t, frame_tile);
+        for (frame, win, 0..) |*v, weight, w| {
+            var samples: [frame_tile]f64 = @splat(0);
+            for (0..active) |lane| {
+                const i = @as(isize, @intCast((t + lane) * p.hop)) - @as(isize, @intCast(pad)) + @as(isize, @intCast(at + w));
+                var y: f32 = 0;
+                if (i >= 0 and i < n) {
+                    const j: usize = @intCast(i);
+                    y = if (i == 0) x[j] else x[j] - p.preemph * x[j - 1];
+                }
+                samples[lane] = @as(f64, y) * @as(f64, weight);
             }
-            v.* = @as(f64, y) * @as(f64, win[w]);
+            v.* = samples;
         }
-        for (power, 0..) |*pw, k| {
-            var re: f64 = 0;
-            var im: f64 = 0;
-            for (frame, 0..) |v, w| {
-                const idx = (k * (w + at)) % p.n_fft;
-                re += v * tw[0][idx];
-                im += v * tw[1][idx];
-            }
-            pw.* = re * re + im * im;
+        if (power_of_two) {
+            spectrum(true, power, frame, .{ tw[0], tw[1] }, at);
+        } else {
+            spectrum(false, power, frame, .{ tw[0], tw[1] }, at);
         }
         for (0..p.mels) |m| {
-            var acc: f64 = 0;
-            for (power, 0..) |pw, k| acc += @as(f64, fb[m * bins + k]) * pw;
-            out[t * p.mels + m] = @floatCast(@log(acc + @as(f64, p.log_guard)));
+            var acc: Frames = @splat(0);
+            for (fb[m * bins ..][0..bins], power) |weight, pw| acc += @as(Frames, @splat(@as(f64, weight))) * pw;
+            const sums: [frame_tile]f64 = acc;
+            for (sums[0..active], 0..) |sum, lane| out[(t + lane) * p.mels + m] = @floatCast(@log(sum + @as(f64, p.log_guard)));
         }
     }
     return out;
@@ -174,6 +200,37 @@ pub fn features(gpa: std.mem.Allocator, x: []const f32, p: Params) !Features {
     defer gpa.free(raw);
     const data = try normalizeRows(gpa, raw, frames, frames, p.mels, p.norm_eps);
     return .{ .data = data, .frames = frames, .mels = p.mels };
+}
+
+test "nemo mel: SIMD spectrum preserves the scalar sum for each frame" {
+    const a = std.testing.allocator;
+    const frame = [_]Frames{
+        .{ 0.5, 0, -61, 12 },
+        .{ -13, 0, 12, -0.5 },
+        .{ 1, 0, 0.0625, 0.25 },
+        .{ 0.125, 0, -0.5, -2 },
+        .{ -0.25, 0, 1, 0.125 },
+    };
+    inline for (.{ 8, 9 }) |fft| {
+        const at = (fft - frame.len) / 2;
+        const tw = try twiddles(a, fft);
+        defer a.free(tw[0]);
+        defer a.free(tw[1]);
+        var power: [fft / 2 + 1]Frames = undefined;
+        spectrum(std.math.isPowerOfTwo(fft), &power, &frame, .{ tw[0], tw[1] }, at);
+        for (power, 0..) |pw, k| {
+            inline for (0..frame_tile) |lane| {
+                var re: f64 = 0;
+                var im: f64 = 0;
+                for (frame, 0..) |samples, w| {
+                    const idx = k * (w + at) % fft;
+                    re += samples[lane] * tw[0][idx];
+                    im += samples[lane] * tw[1][idx];
+                }
+                try std.testing.expectEqual(@as(u64, @bitCast(re * re + im * im)), @as(u64, @bitCast(pw[lane])));
+            }
+        }
+    }
 }
 
 test "nemo mel: periodic and symmetric Hann windows" {
