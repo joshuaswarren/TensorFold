@@ -13,6 +13,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          ref: 32a5e0b4fb936811500b583fb415b4f2f08262bb
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
         with:
           version: 0.17.0
@@ -21,7 +22,7 @@ jobs:
         shell: bash
         run: |
           base_rev=caafcb1f14c00ddf1642c5b45d04236217fb55e8
-          head_rev=37e0bc66392c450844d537ac35abcccf222ce628
+          head_rev=$(git rev-parse HEAD)
           git rev-parse "$base_rev" "$head_rev"
           zig version
           lscpu | grep -E '^Model name:|^Architecture:'
@@ -34,6 +35,7 @@ jobs:
           (cd "$base" && zig build-exe -O ReleaseFast --dep checkpoint_eos -Mroot="$cli" -Mcheckpoint_eos="$eos" -femit-bin="$RUNNER_TEMP/base-check")
           zig build-exe -O ReleaseFast --dep checkpoint_eos -Mroot="$cli" -Mcheckpoint_eos="$eos" -femit-bin="$RUNNER_TEMP/head-check"
           cp "$regression" "$base/$regression"
+          cp zig/src/core/tokenizer/bpe_scratch_test.zig "$base/zig/src/core/tokenizer/bpe_scratch_test.zig"
           if (cd "$base" && zig test -lc --test-filter 'BPE reuses bounded word scratch' --dep checkpoint_eos -Mroot="$test" -Mcheckpoint_eos="$eos") >"$RUNNER_TEMP/red.log" 2>&1; then
             cat "$RUNNER_TEMP/red.log"
             exit 1
@@ -60,9 +62,10 @@ jobs:
         run: |
           base="$RUNNER_TEMP/base"
           git -C "$base" restore zig/src/core/tokenizer/tokenizer_test.zig
+          rm "$base/zig/src/core/tokenizer/bpe_scratch_test.zig"
           (cd "$base" && python3 tools/zig/lean_check.py > "$RUNNER_TEMP/lean-base.txt") || true
           python3 tools/zig/lean_check.py > "$RUNNER_TEMP/lean-head.txt" || true
-          tail -5 "$RUNNER_TEMP/lean-base.txt" "$RUNNER_TEMP/lean-head.txt"
+          tail -n 5 "$RUNNER_TEMP/lean-base.txt" "$RUNNER_TEMP/lean-head.txt"
           python3 tools/zig/lean_new.py "$RUNNER_TEMP/lean-base.txt" "$RUNNER_TEMP/lean-head.txt"
   host:
     if: ${{ false }}
