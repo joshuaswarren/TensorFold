@@ -270,17 +270,65 @@ pub fn jsonEscape(gpa: Allocator, input: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
     try out.ensureTotalCapacity(gpa, input.len + input.len / 8);
-    for (input) |c| {
-        switch (c) {
-            '"' => try out.appendSlice(gpa, "\\\""),
-            '\\' => try out.appendSlice(gpa, "\\\\"),
-            '\n' => try out.appendSlice(gpa, "\\n"),
-            '\r' => try out.appendSlice(gpa, "\\r"),
-            '\t' => try out.appendSlice(gpa, "\\t"),
-            else => try out.append(gpa, c),
+    const Vec = @Vector(16, u8);
+    var plain: usize = 0;
+    var i: usize = 0;
+    while (input.len - i >= 16) : (i += 16) {
+        const bytes: Vec = input[i..][0..16].*;
+        const mask = @as(u16, @bitCast(bytes == @as(Vec, @splat('"')))) |
+            @as(u16, @bitCast(bytes == @as(Vec, @splat('\\')))) |
+            @as(u16, @bitCast(bytes == @as(Vec, @splat('\n')))) |
+            @as(u16, @bitCast(bytes == @as(Vec, @splat('\r')))) |
+            @as(u16, @bitCast(bytes == @as(Vec, @splat('\t'))));
+        if (mask == 0) continue;
+        try out.appendSlice(gpa, input[plain..i]);
+        try appendEscapedBlock(gpa, &out, input[i..][0..16]);
+        plain = i + 16;
+    }
+    try out.appendSlice(gpa, input[plain..i]);
+    try appendEscapedBlock(gpa, &out, input[i..]);
+    return out.toOwnedSlice(gpa);
+}
+
+const escape_suffix: [256]u8 = table: {
+    var suffix: [256]u8 = @splat(0);
+    suffix['"'] = '"';
+    suffix['\\'] = '\\';
+    suffix['\n'] = 'n';
+    suffix['\r'] = 'r';
+    suffix['\t'] = 't';
+    break :table suffix;
+};
+
+fn appendEscapedBlock(gpa: Allocator, out: *std.ArrayList(u8), block: []const u8) Allocator.Error!void {
+    var bytes: [32]u8 = undefined;
+    var len: usize = 0;
+    for (block) |c| {
+        const suffix = escape_suffix[c];
+        bytes[len] = if (suffix != 0) '\\' else c;
+        bytes[len + 1] = suffix;
+        len += 1 + @as(usize, @intFromBool(suffix != 0));
+    }
+    try out.appendSlice(gpa, bytes[0..len]);
+}
+
+test "JSON copy escape runs retain every other byte and handle all block offsets" {
+    const a = std.testing.allocator;
+    const escaped = [_][]const u8{ "\\\"", "\\\\", "\\n", "\\r", "\\t" };
+    for ("\"\\\n\r\t", escaped) |special, pair| {
+        for (0..32) |i| {
+            var input: [33]u8 = @splat(0xff);
+            input[i] = special;
+            input[i + 1] = special;
+            const result = try jsonEscape(a, &input);
+            defer a.free(result);
+            try std.testing.expectEqual(@as(usize, 35), result.len);
+            try std.testing.expectEqualSlices(u8, input[0..i], result[0..i]);
+            try std.testing.expectEqualSlices(u8, pair, result[i..][0..2]);
+            try std.testing.expectEqualSlices(u8, pair, result[i + 2 ..][0..2]);
+            try std.testing.expectEqualSlices(u8, input[i + 2 ..], result[i + 4 ..]);
         }
     }
-    return out.toOwnedSlice(gpa);
 }
 
 /// Parses a single tool-numbered line (`  12\t`, `  12→`, `12: `, or `12|`) into its line number and unnumbered body.
