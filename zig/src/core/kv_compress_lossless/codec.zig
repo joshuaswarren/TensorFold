@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const frame = @import("frame.zig");
 const exp_pack = @import("exp_pack.zig");
 const Sha256 = std.crypto.hash.sha2.Sha256;
@@ -150,8 +151,7 @@ const PlaneWriter = struct {
                 i += run;
             } else {
                 const start = i;
-                i += 1;
-                while (i - start < 128 and i < count and runLength(raw, offset, i) < 3) : (i += 1) {}
+                i = literalEnd(raw, offset, start + 1, @min(start + 128, count));
                 if (!self.put(@intCast(i - start - 1))) return false;
                 for (start..i) |j| if (!self.put(raw[2 * j + offset])) return false;
             }
@@ -166,6 +166,46 @@ fn runLength(raw: []const u8, offset: usize, start: usize) usize {
         raw[2 * (start + count) + offset] == raw[2 * start + offset]) : (count += 1)
     {}
     return count;
+}
+
+// Compare 16 possible run starts at once; mask off the other byte plane.
+fn literalEnd(raw: []const u8, offset: usize, start: usize, limit: usize) usize {
+    const V = @Vector(16, u16);
+    const mask: V = @splat(if ((builtin.cpu.arch.endian() == .little) == (offset == 0)) 0xff else 0xff00);
+    const end = @min(limit, raw.len / 2 -| 2);
+    var i = start;
+    while (i + 16 <= end) : (i += 16) {
+        const p = raw.ptr + 2 * i;
+        const a = @as(*align(1) const V, @ptrCast(p)).*;
+        const b = @as(*align(1) const V, @ptrCast(p + 2)).*;
+        const c = @as(*align(1) const V, @ptrCast(p + 4)).*;
+        if (std.simd.firstTrue(((a ^ b) | (a ^ c)) & mask == @as(V, @splat(0)))) |lane| return i + lane;
+    }
+    while (i < end) : (i += 1) {
+        const j = 2 * i + offset;
+        if (raw[j] == raw[j + 2] and raw[j] == raw[j + 4]) return i;
+    }
+    return limit;
+}
+
+test "literal scanning finds the same first three-byte repeat in either plane" {
+    var raw: [2 * 144 + 1]u8 = undefined;
+    const page = raw[1..];
+    for (0..2) |offset| {
+        for (0..144) |at| {
+            for (0..144) |i| {
+                page[2 * i + offset] = @truncate(i);
+                page[2 * i + (1 - offset)] = 0;
+            }
+            for (at..@min(at + 8, 144)) |i| page[2 * i + offset] = @truncate(at);
+            for ([_]usize{ 0, 1, 15, 16, 127, 128, 143 }) |start| {
+                const limit = @min(start + 127, 144);
+                var expected = start;
+                while (expected < limit and runLength(page, offset, expected) < 3) : (expected += 1) {}
+                try std.testing.expectEqual(expected, literalEnd(page, offset, start, limit));
+            }
+        }
+    }
 }
 
 // PackBits: 0..127 means 1..128 literals, 129..255 means 128..2 repeats; 128 is forbidden.
