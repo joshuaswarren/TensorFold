@@ -22,7 +22,9 @@ pub fn close(a: Allocator, text: []const u8) Allocator.Error!?Value {
     var count: usize = 0;
     const start = std.mem.indexOfNone(u8, text, " \t\r\n") orelse return null;
     if (text[start] != '{') return null;
-    for (text[start..], start..) |ch, i| {
+    var i = start;
+    while (i < text.len) : (i += 1) {
+        const ch = text[i];
         if (in_string) {
             if (escape) {
                 escape = false;
@@ -32,6 +34,16 @@ pub fn close(a: Allocator, text: []const u8) Allocator.Error!?Value {
             } else if (ch == '"') {
                 in_string = false;
                 if (!key_string) mark(&ring, &count, i + 1, stack[0..depth], false);
+                continue;
+            } else {
+                const end = plainEnd(text, i + 1);
+                if (!key_string) {
+                    // No earlier cut in this run can survive the ring's last `kept` points.
+                    const tail = @min(end - i, kept);
+                    count += end - i - tail;
+                    for (end - tail..end) |at| mark(&ring, &count, at + 1, stack[0..depth], true);
+                }
+                i = end - 1;
                 continue;
             }
             if (!key_string) mark(&ring, &count, i + 1, stack[0..depth], true); // a cut escape or UTF-8 fails to parse
@@ -65,20 +77,39 @@ pub fn close(a: Allocator, text: []const u8) Allocator.Error!?Value {
             else => {},
         }
     }
-    var tried: usize = 0;
-    while (tried < @min(count, kept)) : (tried += 1) {
+    // Retries never lengthen the prefix, so the previous suffix never needs restoring.
+    const longest = ring[(count - 1) % kept].len;
+    const buf = try a.alloc(u8, longest + max_depth + 1);
+    errdefer a.free(buf);
+    @memcpy(buf[0..longest], text[0..longest]);
+    for (0..@min(count, kept)) |tried| {
         const p = &ring[(count - 1 - tried) % kept];
-        var buf: std.ArrayList(u8) = .empty;
-        try buf.appendSlice(a, text[0..p.len]);
-        if (p.string) try buf.append(a, '"');
-        var j = p.n;
-        while (j > 0) : (j -= 1) try buf.append(a, p.closers[j - 1]);
-        switch (try json.parseText(a, buf.items)) {
-            .ok => |v| if (v == .object) return v,
+        var end = p.len;
+        if (p.string) {
+            buf[end] = '"';
+            end += 1;
+        }
+        for (0..p.n) |j| buf[end + j] = p.closers[p.n - 1 - j];
+        switch (try json.parseText(a, buf[0 .. end + p.n])) {
+            .ok => |v| if (v == .object) return v, // its strings may borrow buf
             .err => {},
         }
     }
+    a.free(buf);
     return null;
+}
+
+fn plainEnd(text: []const u8, from: usize) usize {
+    const Bytes = @Vector(16, u8);
+    var i = from;
+    while (text.len - i >= @sizeOf(Bytes)) : (i += @sizeOf(Bytes)) {
+        const bytes: Bytes = text[i..][0..@sizeOf(Bytes)].*;
+        const quote = bytes == @as(Bytes, @splat('"'));
+        const slash = bytes == @as(Bytes, @splat('\\'));
+        const hits = @select(bool, quote, quote, slash);
+        if (std.simd.firstTrue(hits)) |at| return i + at;
+    }
+    return std.mem.findAnyPos(u8, text, i, "\"\\") orelse text.len;
 }
 
 fn mark(ring: *[kept]Point, count: *usize, len: usize, open: []const u8, string: bool) void {
@@ -109,4 +140,16 @@ test "cut arguments close inside the cut string value, or after the last whole m
     try expectClosed("{}", "{");
     try expectClosed(null, "");
     try expectClosed(null, "[1, 2");
+}
+
+test "cut arguments keep the newest candidates across long runs and escape boundaries" {
+    const key = "long_parameter_key_without_escapes";
+    const text = "one ordinary run longer than sixteen bytes";
+    const prefix = "{\"" ++ key ++ "\":[{\"text\":\"";
+    const tail = "\"}]}";
+    try expectClosed(prefix ++ text ++ tail, prefix ++ text);
+    try expectClosed(prefix ++ text ++ tail, prefix ++ text ++ "\xe2\x98");
+    try expectClosed(prefix ++ text ++ "\\n" ++ text ++ tail, prefix ++ text ++ "\\n" ++ text ++ "\\u00");
+    try expectClosed(prefix ++ text ++ "\\\"" ++ text ++ tail, prefix ++ text ++ "\\\"" ++ text ++ tail);
+    try expectClosed("{\"a\":1}", "{\"a\":1,\"" ++ key);
 }
