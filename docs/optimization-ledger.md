@@ -52,6 +52,13 @@ OUT=2/8 and the legacy OUT=1 remain selectable. Linux host parsing and planted-c
 recording checks, Metal bit-equality, served token identity and tokens/s are not yet measured, so this is not a `done`
 speed result. The #5656 fused-projection caller is not migrated and has no new speed or byte-equality evidence here.
 
+The CUDA launch-geometry census ([#4951]) lives in `tools/launch_geometry_audit.py` and
+[launch-geometry-audit](launch-geometry-audit.md): every `launch.launch` site's grid source pinned to `file:line`
+and re-verified on each run. 48 sites scale with the queried SM count and occupancy, 683 scale with the workload,
+and all 52 literal grids are intentional (single-CTA plans, kernel-contract constants, tests). The flag surface is
+the 40 device-property decision gates: ten exact-SM-count envelopes (82-SM mobile, 170-SM desktop, 20-SM Thor) where
+an unlisted card silently takes the fallback tile — re-measure those first when a lab lane takes new silicon.
+
 ## The table
 
 Each cell is one of these:
