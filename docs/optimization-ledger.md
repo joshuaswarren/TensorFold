@@ -38,6 +38,13 @@ Operator byte equality and timing were measured on Thor. Served token identity a
 
 Qwen4 CUDA ranks all 256 expert logits per row in parallel, then normalizes the eight selected logits in order.
 
+The MoE grouped expert-launch census ([#3622]) lives in `tools/moe_grouped_audit.py` and
+[moe-grouped-audit](moe-grouped-audit.md): every family x backend dispatch site pinned to
+`file:line`, re-verified on each run. Nearly all live paths launch grouped; the open
+per-token cells are ling/metal (`n x top_k x 4` commit+wait round-trips per layer) and
+qwen4/vulkan (per-slot host loop of ~7 dispatches per pair); ling/cpu is a host reference
+path. Fix one cell per pull request.
+
 Qwen4 CUDA can fuse the two hyper-connection projection stages for 1–16 rows with `TF_QWEN4_FAST_PROJ=1`.
 
 Qwen4 CUDA EXL3 can batch selected expert pairs in groups of 16 during prefill. [#7520](https://github.com/ashhart/TensorFold/pull/7520)
@@ -985,3 +992,4 @@ below; these are estimates for planning a port, not results.
 [#7431]: https://github.com/ashhart/TensorFold/issues/7431
 [#8043]: https://github.com/ashhart/TensorFold/pull/8043
 [#10581]: https://github.com/ashhart/TensorFold/pull/10581
+[#3622]: https://github.com/ashhart/TensorFold/issues/3622
