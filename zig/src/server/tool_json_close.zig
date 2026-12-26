@@ -27,18 +27,23 @@ pub const Closer = struct {
         }
         if (!c.json.?) return if (c.spans) c.data(text, final) else c.plain(text);
         while (c.at < text.len) : (c.at += 1) {
-            const ch = text[c.at];
             if (c.in_string) {
                 if (c.escaped) {
                     c.escaped = false;
-                } else if (ch == '\\') {
-                    c.escaped = true;
-                } else if (ch == '"') {
-                    c.in_string = false;
+                    continue;
                 }
-            } else if (ch == '"') {
+                c.at += stringRun(text[c.at..]);
+                if (c.at == text.len) return null;
+                if (text[c.at] == '"') {
+                    c.in_string = false;
+                } else if (c.at + 1 < text.len) {
+                    c.at += 1;
+                } else {
+                    c.escaped = true;
+                }
+            } else if (text[c.at] == '"') {
                 c.in_string = true;
-            } else if (ch == '<') {
+            } else if (text[c.at] == '<') {
                 const rest = text[c.at..];
                 // a closer cut by the feed's end is looked at again with the next feed, not stepped over
                 if (rest.len < c.tag.len) {
@@ -97,6 +102,24 @@ pub const Closer = struct {
     }
 };
 
+fn stringRun(text: []const u8) usize {
+    const Bytes = @Vector(16, u8);
+    const quotes: Bytes = @splat('"');
+    const slashes: Bytes = @splat('\\');
+    var i: usize = 0;
+    while (text.len - i >= 16) : (i += 16) {
+        const bytes: Bytes = text[i..][0..16].*;
+        const marked = @select(bool, bytes == quotes, @as(@Vector(16, bool), @splat(true)), bytes == slashes);
+        const bits: u16 = @bitCast(marked);
+        if (bits != 0) {
+            const little = @import("builtin").cpu.arch.endian() == .little;
+            return i + if (little) @ctz(bits) else @clz(bits);
+        }
+    }
+    while (i < text.len and text[i] != '"' and text[i] != '\\') : (i += 1) {}
+    return i;
+}
+
 /// The data span `rest` opens, by its opener's index in ``spans``.
 pub fn opener(rest: []const u8) ?usize {
     for (spans, 0..) |s, k| if (std.ascii.startsWithIgnoreCase(rest, s[0])) return k;
@@ -136,5 +159,26 @@ test "the closer: found whole or fed a byte at a time, JSON-led or not, never in
             if (got != null) break;
         }
         try t.expectEqual(case.want, got);
+    }
+}
+
+test "quoted scan preserves escapes and the real closer across every feed split" {
+    const prefix = "{\"x\":\"";
+    const embedded = "\\\"</tool_call>\\\\";
+    const suffix = "\"}</TOOL_CALL>";
+    const t = std.testing;
+    for (16..48) |run| {
+        var buf: [96]u8 = @splat('a');
+        @memcpy(buf[0..prefix.len], prefix);
+        const at = prefix.len + run;
+        @memcpy(buf[at..][0..embedded.len], embedded);
+        const end = at + embedded.len;
+        @memcpy(buf[end..][0..suffix.len], suffix);
+        const text = buf[0 .. end + suffix.len];
+        for (0..text.len) |split| {
+            var c: Closer = .{ .at = 0 };
+            try t.expectEqual(@as(?usize, null), c.next(text[0..split], false));
+            try t.expectEqual(@as(?usize, end + 2), c.next(text, true));
+        }
     }
 }
