@@ -180,6 +180,31 @@ test "GGUF tokenizer: ByteLevel BPE merges, special splitting, encodePlain and H
     try t.expect(std.mem.indexOf(u8, hf_json, "<|im_end|>") != null);
 }
 
+test "GGUF tokenizer: repeated pieces and merges retain the first ID and rank" {
+    const a = t.allocator;
+    var b = try Builder.init(a, 0, 3);
+    defer b.deinit();
+    try b.kvString("tokenizer.ggml.model", "gpt2");
+    const pieces = [_][]const u8{ "h", "e", "he", "eh", "he" };
+    try b.kvArrayHeader("tokenizer.ggml.tokens", .string, pieces.len);
+    for (pieces) |piece| try b.string(piece);
+    const merges = [_][]const u8{ "h e", "e h", "h e" };
+    try b.kvArrayHeader("tokenizer.ggml.merges", .string, merges.len);
+    for (merges) |line| try b.string(line);
+    try b.alignData(32);
+
+    var doc = try g.Document.parse(a, b.buf.items, .{});
+    defer doc.deinit();
+    var tok = try tc.Tokenizer.fromDocument(a, &doc);
+    defer tok.deinit();
+    try t.expectEqual(@as(?u32, 2), tok.tokenId("he"));
+    try t.expectEqualStrings("he", tok.pieces[4]);
+    try t.expectEqual(@as(usize, 4), tok.vocab.count());
+    try t.expectEqual(@as(usize, 2), tok.merges.count());
+    try t.expectEqual(tc.MergeVal{ .rank = 0, .id = 2 }, tok.merges.get(1).?);
+    try t.expectEqual(tc.MergeVal{ .rank = 1, .id = 3 }, tok.merges.get(@as(u64, 1) << 32).?);
+}
+
 test "GGUF tokenizer: SentencePiece score-ranked BPE merges, tie-breaking and <0xXX> byte fallback" {
     const gpa = t.allocator;
     const bytes = try buildSpmScoreTokGguf(gpa);

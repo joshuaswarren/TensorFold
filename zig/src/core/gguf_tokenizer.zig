@@ -180,7 +180,8 @@ pub const Tokenizer = struct {
         while (try tok_it.next()) |val| : (idx += 1) {
             const copy = try a.dupe(u8, val.string);
             pieces[idx] = copy;
-            if (!vocab.contains(copy)) vocab.putAssumeCapacity(copy, idx);
+            const slot = vocab.getOrPutAssumeCapacity(copy);
+            if (!slot.found_existing) slot.value_ptr.* = idx;
             hasher.update(std.mem.asBytes(&idx));
             hasher.update(copy);
             hasher.update(&.{0});
@@ -255,7 +256,8 @@ pub const Tokenizer = struct {
                 } else try std.mem.concat(a, u8, &.{ left_s, right_s });
                 const merged_id = vocab.get(joined) orelse continue;
                 const key = (@as(u64, left_id) << 32) | right_id;
-                if (!merges.contains(key)) merges.putAssumeCapacity(key, .{ .rank = rank, .id = merged_id });
+                const slot = merges.getOrPutAssumeCapacity(key);
+                if (!slot.found_existing) slot.value_ptr.* = .{ .rank = rank, .id = merged_id };
             }
         }
 
