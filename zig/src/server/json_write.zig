@@ -84,7 +84,7 @@ pub fn writeString(w: *Writer, s: []const u8, o: Options) Writer.Error!void {
             try w.writeAll(e);
             i += 1;
         } else if (c < 0x80) {
-            try w.print("\\u{x:0>4}", .{c});
+            try writeHexEscape(w, c);
             i += 1;
         } else {
             // a sequence cut short at the string's end is U+FFFD and consumes only the bytes that are there
@@ -93,12 +93,18 @@ pub fn writeString(w: *Writer, s: []const u8, o: Options) Writer.Error!void {
             const code = if (n < full) 0xfffd else decodeWtf8(s[i .. i + n]);
             if (code >= 0x10000) {
                 const v = code - 0x10000;
-                try w.print("\\u{x:0>4}\\u{x:0>4}", .{ 0xd800 + (v >> 10), 0xdc00 + (v & 0x3ff) });
-            } else try w.print("\\u{x:0>4}", .{code});
+                try writeHexEscape(w, @intCast(0xd800 + (v >> 10)));
+                try writeHexEscape(w, @intCast(0xdc00 + (v & 0x3ff)));
+            } else try writeHexEscape(w, @intCast(code));
             i += n;
         }
     }
     try w.writeByte('"');
+}
+
+fn writeHexEscape(w: *Writer, code: u16) Writer.Error!void {
+    const hex = "0123456789abcdef";
+    try w.writeAll(&.{ '\\', 'u', hex[code >> 12], hex[(code >> 8) & 15], hex[(code >> 4) & 15], hex[code & 15] });
 }
 
 fn decodeWtf8(b: []const u8) u21 {
