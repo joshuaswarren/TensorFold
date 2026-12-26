@@ -141,29 +141,26 @@ pub fn dequantQ5_KBlock(src: *const [176]u8, dst: *[256]f32) void {
 }
 
 pub fn dequantQ6_KBlock(src: *const [210]u8, dst: *[256]f32) void {
-    const ql = src[0..128];
-    const qh = src[128..192];
-    const sc = src[192..208];
+    const Bytes = @Vector(8, u8);
+    const Ints = @Vector(8, i32);
+    const Floats = @Vector(8, f32);
     const d = readF16AsF32(src[208..210]);
     for (0..2) |half| {
-        const n = half * 128;
-        const ql_p = ql[half * 64 ..][0..64];
-        const qh_p = qh[half * 32 ..][0..32];
-        const sc_p = sc[half * 8 ..][0..8];
-        for (0..32) |l| {
-            const is = l / 16;
-            const q1: i32 = @as(i32, @intCast((ql_p[l] & 0x0F) | (((qh_p[l] >> 0) & 3) << 4))) - 32;
-            const q2: i32 = @as(i32, @intCast((ql_p[l + 32] & 0x0F) | (((qh_p[l] >> 2) & 3) << 4))) - 32;
-            const q3: i32 = @as(i32, @intCast((ql_p[l] >> 4) | (((qh_p[l] >> 4) & 3) << 4))) - 32;
-            const q4: i32 = @as(i32, @intCast((ql_p[l + 32] >> 4) | (((qh_p[l] >> 6) & 3) << 4))) - 32;
-            const s0: i8 = @bitCast(sc_p[is + 0]);
-            const s2: i8 = @bitCast(sc_p[is + 2]);
-            const s4: i8 = @bitCast(sc_p[is + 4]);
-            const s6: i8 = @bitCast(sc_p[is + 6]);
-            dst[n + l + 0] = d * @as(f32, @floatFromInt(s0)) * @as(f32, @floatFromInt(q1));
-            dst[n + l + 32] = d * @as(f32, @floatFromInt(s2)) * @as(f32, @floatFromInt(q2));
-            dst[n + l + 64] = d * @as(f32, @floatFromInt(s4)) * @as(f32, @floatFromInt(q3));
-            dst[n + l + 96] = d * @as(f32, @floatFromInt(s6)) * @as(f32, @floatFromInt(q4));
+        for (0..2) |group| {
+            inline for (0..4) |plane| {
+                const s: i8 = @bitCast(src[192 + half * 8 + plane * 2 + group]);
+                const scale: Floats = @splat(d * @as(f32, @floatFromInt(s)));
+                inline for (0..2) |lane| {
+                    const at = group * 16 + lane * 8;
+                    const lo: Bytes = src[half * 64 + (plane % 2) * 32 + at ..][0..8].*;
+                    const hi: Bytes = src[128 + half * 32 + at ..][0..8].*;
+                    const packed_lo = (lo >> @splat((plane / 2) * 4)) & @as(Bytes, @splat(15));
+                    const packed_hi = ((hi >> @splat(plane * 2)) & @as(Bytes, @splat(3))) << @splat(4);
+                    const codes = @as(Ints, @intCast(packed_lo | packed_hi)) - @as(Ints, @splat(32));
+                    const values: Floats = scale * @as(Floats, @floatFromInt(codes));
+                    dst[half * 128 + plane * 32 + at ..][0..8].* = values;
+                }
+            }
         }
     }
 }

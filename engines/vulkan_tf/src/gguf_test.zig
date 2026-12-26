@@ -332,10 +332,10 @@ test "GGML exact block dequantizers" {
             const e1 = 0.25 * @as(f32, @floatFromInt(@as(i8, @bitCast(sc_p[is + 2])))) * @as(f32, @floatFromInt(q2));
             const e2 = 0.25 * @as(f32, @floatFromInt(@as(i8, @bitCast(sc_p[is + 4])))) * @as(f32, @floatFromInt(q3));
             const e3 = 0.25 * @as(f32, @floatFromInt(@as(i8, @bitCast(sc_p[is + 6])))) * @as(f32, @floatFromInt(q4));
-            try std.testing.expectApproxEqAbs(e0, out256[half * 128 + l + 0], 1e-5);
-            try std.testing.expectApproxEqAbs(e1, out256[half * 128 + l + 32], 1e-5);
-            try std.testing.expectApproxEqAbs(e2, out256[half * 128 + l + 64], 1e-5);
-            try std.testing.expectApproxEqAbs(e3, out256[half * 128 + l + 96], 1e-5);
+            try std.testing.expectEqual(@as(u32, @bitCast(e0)), @as(u32, @bitCast(out256[half * 128 + l])));
+            try std.testing.expectEqual(@as(u32, @bitCast(e1)), @as(u32, @bitCast(out256[half * 128 + l + 32])));
+            try std.testing.expectEqual(@as(u32, @bitCast(e2)), @as(u32, @bitCast(out256[half * 128 + l + 64])));
+            try std.testing.expectEqual(@as(u32, @bitCast(e3)), @as(u32, @bitCast(out256[half * 128 + l + 96])));
         }
     }
 }
