@@ -2,7 +2,23 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const kv = @import("kv_compress_lossless");
-const Crc32 = std.hash.Crc32;
+const crc_tables = crcTables();
+
+fn crcTables() [8][256]u32 {
+    @setEvalBranchQuota(20_000);
+    var tables: [8][256]u32 = undefined;
+    for (&tables[0], 0..) |*entry, byte| {
+        var crc: u32 = @intCast(byte);
+        for (0..8) |_| crc = (crc >> 1) ^ (0xedb8_8320 & (0 -% (crc & 1)));
+        entry.* = crc;
+    }
+    for (1..tables.len) |lane| {
+        for (&tables[lane], tables[lane - 1]) |*entry, crc| {
+            entry.* = (crc >> 8) ^ tables[0][@as(u8, @truncate(crc))];
+        }
+    }
+    return tables;
+}
 
 pub const magic: [4]u8 = "TFKC".*;
 pub const version: u16 = 1;
@@ -114,8 +130,23 @@ pub fn enabledFromEnv(default: bool) bool {
     return @import("sys").environment.read(bool, "TF_KV_COMPRESS_LOSSLESS", default) catch default;
 }
 
+fn updateCrc32(initial: u32, bytes: []const u8) u32 {
+    var crc = initial;
+    var i: usize = 0;
+    const bulk = bytes.len - bytes.len % 8;
+    while (i < bulk) : (i += 8) {
+        const word = std.mem.readInt(u64, bytes[i..][0..8], .little) ^ crc;
+        crc = 0;
+        inline for (0..8) |lane| {
+            crc ^= crc_tables[7 - lane][@as(u8, @truncate(word >> (8 * lane)))];
+        }
+    }
+    for (bytes[i..]) |byte| crc = (crc >> 8) ^ crc_tables[0][@as(u8, @truncate(crc)) ^ byte];
+    return crc;
+}
+
 pub fn crc32(bytes: []const u8) u32 {
-    return Crc32.hash(bytes);
+    return ~updateCrc32(~@as(u32, 0), bytes);
 }
 
 pub fn isCompressedFrame(bytes: []const u8) bool {
@@ -123,10 +154,7 @@ pub fn isCompressedFrame(bytes: []const u8) bool {
 }
 
 fn frameCrc32(header_prefix: *const [24]u8, body: []const u8) u32 {
-    var h = Crc32.init();
-    h.update(header_prefix);
-    h.update(body);
-    return h.final();
+    return ~updateCrc32(updateCrc32(~@as(u32, 0), header_prefix), body);
 }
 
 pub fn chunkTagFor(index: u32, raw_len: u64) u64 {

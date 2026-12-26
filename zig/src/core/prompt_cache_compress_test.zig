@@ -9,6 +9,18 @@ const image = rows.image;
 const rmTree = @import("prompt_imprint_test.zig").rmTree;
 const t = std.testing;
 
+test "prompt_cache_compress: snapshot CRC matches IEEE across word boundaries" {
+    var bytes: [128]u8 = undefined;
+    var rng: std.Random.DefaultPrng = .init(0x54464b43);
+    rng.random().bytes(&bytes);
+    for (0..8) |offset| {
+        for (offset..bytes.len + 1) |end| {
+            const payload = bytes[offset..end];
+            try std.testing.expectEqual(std.hash.Crc32.hash(payload), comp.crc32(payload));
+        }
+    }
+}
+
 const Rng = struct {
     state: u64,
     fn next(self: *Rng) u64 {
