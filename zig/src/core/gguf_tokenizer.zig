@@ -146,6 +146,7 @@ pub const Tokenizer = struct {
     special_starts: [256]bool = @splat(false),
     byte_ids: [256]?u32 = @splat(null),
     max_digit_run: usize = 0,
+    max_piece_bytes: usize,
     digest: [32]u8 = @splat(0),
 
     /// Loads vocabulary, scores/merges, specials and metadata directly from a GGUF document.
@@ -177,9 +178,11 @@ pub const Tokenizer = struct {
 
         var tok_it = tokens_arr.iterator();
         var idx: u32 = 0;
+        var max_piece_bytes: usize = 0;
         while (try tok_it.next()) |val| : (idx += 1) {
             const copy = try a.dupe(u8, val.string);
             pieces[idx] = copy;
+            max_piece_bytes = @max(max_piece_bytes, copy.len);
             if (!vocab.contains(copy)) vocab.putAssumeCapacity(copy, idx);
             hasher.update(std.mem.asBytes(&idx));
             hasher.update(copy);
@@ -297,6 +300,7 @@ pub const Tokenizer = struct {
             .special_starts = special_starts,
             .byte_ids = byte_ids,
             .max_digit_run = max_digit_run,
+            .max_piece_bytes = max_piece_bytes,
             .digest = hasher.finalResult(),
         };
     }

@@ -214,8 +214,9 @@ fn encodeUnigram(self: *const tok.Tokenizer, a: Allocator, text: []const u8, out
         if (!std.math.isFinite(best_score[i])) continue;
         const clen = @min(std.unicode.utf8ByteSequenceLength(buf[i]) catch 1, n - i);
         var matched = false;
+        const limit = i + @min(n - i, self.max_piece_bytes);
         var j = i + clen;
-        while (j <= n) {
+        while (j <= limit) {
             if (self.vocab.get(buf[i..j])) |id| {
                 if (self.token_types[id] != 3) {
                     const cand = best_score[i] + @as(f64, self.scores[id]);

@@ -219,3 +219,29 @@ test "GGUF tokenizer: SentencePiece score-ranked BPE merges, tie-breaking and <0
     defer gpa.free(utf8_out);
     try t.expectEqualStrings(utf8_in, utf8_out);
 }
+
+test "GGUF tokenizer: Unigram keeps longest multibyte pieces, ties and byte fallbacks" {
+    const a = t.allocator;
+    const pieces = [_][]const u8{ "<unk>", "a", "aa", "é", "éa", "<0xFF>", "aaa" };
+    const types = [_]i32{ 2, 1, 1, 1, 1, 6, 3 };
+    const scores = [_]f32{ -100, -1, -2, -1, -1, -100, 0 };
+    var b = try Builder.init(a, 0, 6);
+    defer b.deinit();
+    try b.kvString("tokenizer.ggml.model", "t5");
+    try b.kvBool("tokenizer.ggml.add_space_prefix", false);
+    try b.kvU32("tokenizer.ggml.unk_token_id", 0);
+    try b.kvArrayHeader("tokenizer.ggml.tokens", .string, pieces.len);
+    for (pieces) |piece| try b.string(piece);
+    try b.kvArrayHeader("tokenizer.ggml.token_type", .int32, types.len);
+    for (types) |ty| try b.int(i32, ty);
+    try b.kvArrayHeader("tokenizer.ggml.scores", .float32, scores.len);
+    for (scores) |score| try b.int(u32, @bitCast(score));
+    try b.alignData(32);
+    var doc = try g.Document.parse(a, b.buf.items, .{});
+    defer doc.deinit();
+    var tok = try tc.Tokenizer.fromDocument(a, &doc);
+    defer tok.deinit();
+    const ids = try tok.encodePlain(a, "aaaéa\xff?");
+    defer a.free(ids);
+    try t.expectEqualSlices(u32, &.{ 1, 2, 4, 5, 0 }, ids);
+}
