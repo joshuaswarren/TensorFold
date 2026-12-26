@@ -14,20 +14,33 @@ test "head subset switch and threshold" {
     try std.testing.expectEqual(31, capacity(true, 31, default_limit));
 }
 
+const mask_block_words = 8;
+
+inline fn appendWord(word: u32, base: usize, ids: []u32, count: *usize) bool {
+    var legal = word;
+    while (legal != 0) : (legal &= legal - 1) {
+        if (count.* == ids.len) return false;
+        ids[count.*] = @intCast(base + @ctz(legal));
+        count.* += 1;
+    }
+    return true;
+}
+
 /// Returns zero for a dead or over-limit row. The destination capacity is the threshold.
 pub fn collect(bits: []const u32, vocab: usize, ids: []u32) usize {
     var count: usize = 0;
-    for (bits, 0..) |word, i| {
-        const base = i * 32;
-        if (base >= vocab) break;
-        const tail = @min(vocab - base, 32);
-        const mask = @as(u32, std.math.maxInt(u32)) >> @as(u5, @intCast(32 - tail));
-        var legal = word & mask;
-        while (legal != 0) : (legal &= legal - 1) {
-            if (count == ids.len) return 0;
-            ids[count] = @intCast(base + @ctz(legal));
-            count += 1;
-        }
+    const full_words = @min(bits.len, vocab / 32);
+    var i: usize = 0;
+    while (full_words - i >= mask_block_words) : (i += mask_block_words) {
+        const words = bits[i..][0..mask_block_words];
+        const block: @Vector(mask_block_words, u32) = words.*;
+        if (@reduce(.Or, block) == 0) continue;
+        for (words, i..) |word, w| if (!appendWord(word, w * 32, ids, &count)) return 0;
+    }
+    for (bits[i..full_words], i..) |word, w| if (!appendWord(word, w * 32, ids, &count)) return 0;
+    if (full_words < bits.len and vocab % 32 != 0) {
+        const mask = (@as(u32, 1) << @as(u5, @truncate(vocab))) - 1;
+        if (!appendWord(bits[full_words] & mask, full_words * 32, ids, &count)) return 0;
     }
     return if (count == vocab) 0 else count;
 }
@@ -71,4 +84,41 @@ test "legal head rows produce the same logits and mask bytes" {
     var ids: [default_limit]u32 = undefined;
     try std.testing.expectEqual(0, collect(&.{0}, vocab, &ids));
     try std.testing.expectEqual(0, collect(&(@as([33]u32, @splat(0xffffffff))), vocab, &ids));
+}
+
+test "block skipping preserves the ordered ID plan and fallback across mask boundaries" {
+    const reference = struct {
+        fn collect(bits: []const u32, vocab: usize, ids: []u32) usize {
+            var count: usize = 0;
+            for (0..@min(vocab, bits.len * 32)) |id| {
+                if (bits[id / 32] & (@as(u32, 1) << @as(u5, @truncate(id))) != 0) {
+                    if (count == ids.len) return 0;
+                    ids[count] = @intCast(id);
+                    count += 1;
+                }
+            }
+            return if (count == vocab) 0 else count;
+        }
+    }.collect;
+
+    const candidates = [_]usize{ 0, 31, 32, 255, 256, 511, 512, 769, 1281 };
+    var sparse: [43]u32 = @splat(0);
+    for (candidates) |id| sparse[id / 32] |= @as(u32, 1) << @as(u5, @truncate(id));
+    const empty: [sparse.len]u32 = @splat(0);
+    const dense: [sparse.len]u32 = @splat(0xffff_ffff);
+    for ([_][]const u32{ &empty, &sparse, &dense }) |bits| {
+        for ([_]usize{ 0, 1, 8, 9, 16, 41, 43 }) |words| {
+            for ([_]usize{ 0, 31, 32, 33, 255, 256, 257, 512, 513, 1282 }) |vocab| {
+                for ([_]usize{ 0, 1, 3, 9, 512 }) |limit| {
+                    var expected: [512]u32 = @splat(0xdead_beef);
+                    var actual = expected;
+                    try std.testing.expectEqual(
+                        reference(bits[0..words], vocab, expected[0..limit]),
+                        collect(bits[0..words], vocab, actual[0..limit]),
+                    );
+                    try std.testing.expectEqualSlices(u32, &expected, &actual);
+                }
+            }
+        }
+    }
 }
