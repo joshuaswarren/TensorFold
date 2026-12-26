@@ -136,6 +136,24 @@ test "numeric members, undefined tools and documents" {
     try expect("{{ messages.0.role }}|{{ tools }}|{{ documents }}|{{ tools is defined }}", "{\"messages\":[{\"role\":\"user\"}]}", .{ .text = "user|None|None|True", .raised = null });
 }
 
+test "loop frames reset local slots between iterations" {
+    try expect(
+        "{% set x = 9 %}{% for i in [1, 2] %}{{ x }}{% if i == 1 %}{% set x = i %}{% endif %}{{ x }}{% endfor %}",
+        shared,
+        .{ .text = "9199", .raised = null },
+    );
+}
+
+test "macros escaping nested captures keep the defining iteration" {
+    try expect(
+        "{% set ns = namespace(saved=[]) %}{% for m in messages %}{% set ignored %}" ++
+            "{% macro saved() %}{{ m.role }}{% endmacro %}{% set ns.saved = ns.saved + [saved] %}" ++
+            "{% endset %}{% endfor %}{% for stored in ns.saved %}{{ stored() }}|{% endfor %}",
+        shared,
+        .{ .text = "user|assistant|user|", .raised = null },
+    );
+}
+
 test "syntax and unknown filters fail at compile time" {
     try expect("{{ x | nofilter }}", shared, .{ .text = null, .raised = null });
     try expect("{% if %}", shared, .{ .text = null, .raised = null });

@@ -97,15 +97,20 @@ fn slotOf(c: *Ctx, act: *Activation, frame: *const ast.Frame, slot: u32) Error!*
     return c.rt.fail("internal error: a name's frame is not active", .{});
 }
 
-/// Enters a frame: parameters stay missing for the caller, other names load as scope.zig decided.
-fn enter(c: *Ctx, parent: ?*Activation, frame: *const ast.Frame) Error!*Activation {
-    const act = try c.rt.a.create(Activation);
-    act.* = .{ .frame = frame, .parent = parent, .slots = try c.rt.a.alloc(Value, frame.names.items.len) };
+/// Parameters stay missing for the caller; other names reload from the defining scope.
+fn initSlots(c: *Ctx, act: *Activation) Error!void {
+    const frame = act.frame;
     for (act.slots, frame.inits.items, frame.names.items) |*slot, init, name| slot.* = switch (init) {
         .param, .undefined => .missing,
         .resolve => try c.resolve(name),
-        .alias => |al| (try slotOf(c, parent.?, al.frame, al.slot)).*,
+        .alias => |al| (try slotOf(c, act.parent.?, al.frame, al.slot)).*,
     };
+}
+
+fn enter(c: *Ctx, parent: ?*Activation, frame: *const ast.Frame) Error!*Activation {
+    const act = try c.rt.a.create(Activation);
+    act.* = .{ .frame = frame, .parent = parent, .slots = try c.rt.a.alloc(Value, frame.names.items.len) };
+    try initSlots(c, act);
     return act;
 }
 
@@ -208,10 +213,15 @@ fn execFor(c: *Ctx, act: *Activation, f: *const ast.For) Error!void {
     }
     const loop = try c.rt.a.create(v.Loop);
     loop.* = .{ .items = items };
+    var reusable: ?*Activation = null;
     var completed = false;
     for (items, 0..) |item, i| {
         loop.index0 = i;
-        const body = try enter(c, act, f.body_frame);
+        const body = if (reusable) |b| blk: {
+            try initSlots(c, b);
+            break :blk b;
+        } else try enter(c, act, f.body_frame);
+        if (!f.body_frame.captured) reusable = body;
         if (f.uses_loop) body.slots[f.loop_name.slot] = .{ .loop = loop };
         try assign(c, body, f.target, item);
         const at = c.out.text.items.len;

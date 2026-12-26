@@ -100,6 +100,8 @@ pub const Init = union(enum) { param, resolve, alias: struct { frame: *const Fra
 /// A Jinja2 frame: its variable slots and how each is set on entry.
 pub const Frame = struct {
     parent: ?*const Frame,
+    /// This frame can be reached from a macro's closure, including through child frames.
+    captured: bool = false,
     names: std.ArrayList([]const u8) = .empty,
     inits: std.ArrayList(Init) = .empty,
 };

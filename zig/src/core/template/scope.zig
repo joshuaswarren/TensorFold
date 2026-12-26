@@ -177,6 +177,8 @@ pub const Analyzer = struct {
             },
             .macro => |m| {
                 try z.bind(s, m.name);
+                var owner: ?*const Symbols = s;
+                while (owner) |frame| : (owner = frame.parent) frame.frame.captured = true;
                 for (m.params) |p| for ([_][]const u8{ "caller", "varargs", "kwargs" }) |special| if (std.mem.eql(u8, p.id, special)) return z.fail("macro parameter '{s}' is not supported", .{special});
                 for ([_][]const u8{ "caller", "varargs", "kwargs" }) |special| if (loadsName(m.body, special)) return z.fail("macros using '{s}' are not supported", .{special});
                 var c = try z.child(s);
