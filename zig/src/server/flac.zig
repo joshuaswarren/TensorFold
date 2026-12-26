@@ -108,6 +108,19 @@ fn fold(r: i64) u64 {
     return if (r >= 0) @intCast(2 * r) else @intCast(-2 * r - 1);
 }
 
+fn riceParameter(residuals: []const u32) u5 {
+    var lo: u5 = 0;
+    var hi: u5 = 14;
+    while (lo < hi) {
+        const k = lo + (hi - lo) / 2;
+        var saved: u64 = 0;
+        // k + 1 saves ceil((u >> k) / 2) unary bits per residual and costs one extra remainder bit.
+        for (residuals) |u| saved += ((u >> k) + 1) / 2;
+        if (saved > residuals.len) lo = k + 1 else hi = k;
+    }
+    return lo;
+}
+
 /// One channel's subframe: constant, the cheapest fixed order (0-4) and Rice parameter, or verbatim.
 fn subframe(w: *Bits, s: []const i16) Allocator.Error!void {
     if (std.mem.allEqual(i16, s, s[0])) {
@@ -115,14 +128,16 @@ fn subframe(w: *Bits, s: []const i16) Allocator.Error!void {
         return w.put(@as(u16, @bitCast(s[0])), 16);
     }
     var best: struct { bits: u64, order: usize = 0, k: u6 = 0, fixed: bool = false } = .{ .bits = 8 + 16 * @as(u64, s.len) };
-    for (0..@min(4, s.len - 1) + 1) |order| for (0..15) |k| {
-        var bits: u64 = 8 + 16 * order + 2 + 4 + 4;
-        for (order..s.len) |i| {
-            bits += (fold(s[i] - predict(s, order, i)) >> @intCast(k)) + 1 + k;
-            if (bits >= best.bits) break;
-        }
-        if (bits < best.bits) best = .{ .bits = bits, .order = order, .k = @intCast(k), .fixed = true };
-    };
+    var scratch: [block_size]u32 = undefined;
+    for (0..@min(4, s.len - 1) + 1) |order| {
+        const residuals = scratch[0 .. s.len - order];
+        // Even the fourth difference of i16 samples fits in 20 bits after folding.
+        for (residuals, order..) |*u, i| u.* = @intCast(fold(s[i] - predict(s, order, i)));
+        const k = riceParameter(residuals);
+        var bits: u64 = 8 + 16 * order + 2 + 4 + 4 + residuals.len * (1 + @as(u64, k));
+        for (residuals) |u| bits += u >> k;
+        if (bits < best.bits) best = .{ .bits = bits, .order = order, .k = k, .fixed = true };
+    }
     if (!best.fixed) {
         try w.put(0b10, 8);
         for (s) |x| try w.put(@as(u16, @bitCast(x)), 16);
@@ -184,6 +199,31 @@ pub fn encode(a: Allocator, take: []const f32, rate: u32, channels: u8) Allocato
         at += n;
     }
     return out.toOwnedSlice(a);
+}
+
+test "Rice search chooses the first minimum of all legal parameters" {
+    const cases: []const []const u32 = &.{ &.{0}, &.{1}, &.{2}, &.{ 0, 1, 2, 3 }, &.{ 0, 0, 1048560 }, &.{1048560} };
+    for (cases) |residuals| try expectRiceMinimum(residuals);
+    var storage: [block_size]u32 = undefined;
+    var prng = std.Random.DefaultPrng.init(3141);
+    for (0..20) |bits| {
+        for (&storage) |*v| v.* = prng.random().int(u32) & ((@as(u32, 1) << @intCast(bits)) - 1);
+        for ([_]usize{ 1, 17, block_size }) |n| try expectRiceMinimum(storage[0..n]);
+    }
+}
+
+fn expectRiceMinimum(residuals: []const u32) !void {
+    var want: u5 = 0;
+    var best: u64 = std.math.maxInt(u64);
+    for (0..15) |k| {
+        var cost: u64 = 0;
+        for (residuals) |u| cost += (u >> @as(u5, @intCast(k))) + 1 + k;
+        if (cost < best) {
+            best = cost;
+            want = @intCast(k);
+        }
+    }
+    try std.testing.expectEqual(want, riceParameter(residuals));
 }
 
 test {
