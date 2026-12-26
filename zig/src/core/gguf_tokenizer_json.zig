@@ -45,6 +45,104 @@ fn writeJsonString(a: Allocator, out: *std.ArrayList(u8), s: []const u8) Allocat
     out.appendAssumeCapacity('"');
 }
 
+// Short pieces are common merge operands. Index them directly without a string hash or probe.
+const VocabPieces = struct {
+    short: [(256 + 65536) / 64]u64 = @splat(0),
+    long: std.StringHashMapUnmanaged(void) = .empty,
+
+    fn shortIndex(piece: []const u8) ?usize {
+        return switch (piece.len) {
+            1 => piece[0],
+            2 => 256 + @as(usize, piece[0]) * 256 + piece[1],
+            else => null,
+        };
+    }
+
+    fn insert(pieces: *VocabPieces, piece: []const u8) bool {
+        if (shortIndex(piece)) |i| {
+            const mask = @as(u64, 1) << @as(u6, @truncate(i));
+            const word = &pieces.short[i / 64];
+            const fresh = word.* & mask == 0;
+            word.* |= mask;
+            return fresh;
+        }
+        return !pieces.long.getOrPutAssumeCapacity(piece).found_existing;
+    }
+
+    fn contains(pieces: *const VocabPieces, piece: []const u8) bool {
+        if (shortIndex(piece)) |i| {
+            const mask = @as(u64, 1) << @as(u6, @truncate(i));
+            return pieces.short[i / 64] & mask != 0;
+        }
+        return pieces.long.contains(piece);
+    }
+};
+
+test "short BPE membership is exact across lengths and byte extremes" {
+    const a = std.testing.allocator;
+    var pieces: VocabPieces = .{};
+    defer pieces.long.deinit(a);
+    try pieces.long.ensureTotalCapacity(a, 2);
+    try std.testing.expect(pieces.insert(""));
+    try std.testing.expect(pieces.insert("\x00"));
+    try std.testing.expect(pieces.insert("\x00\xff"));
+    try std.testing.expect(pieces.insert("\xff\xff"));
+    try std.testing.expect(pieces.insert("abc"));
+    try std.testing.expect(!pieces.insert("\x00\xff"));
+    try std.testing.expect(!pieces.insert("abc"));
+    try std.testing.expect(pieces.contains("\xff\xff"));
+    try std.testing.expect(pieces.contains("abc"));
+    try std.testing.expect(!pieces.contains("\xff"));
+    try std.testing.expect(!pieces.contains("\x00\x00"));
+}
+
+fn writeVocabEntry(a: Allocator, out: *std.ArrayList(u8), piece: []const u8, id: u32, comma: bool) Allocator.Error!void {
+    // Format the colon and decimal id backwards so the entire suffix can be copied at once.
+    var buf: [11]u8 = undefined;
+    var pos = buf.len;
+    var n = id;
+    while (n >= 100) : (n /= 100) {
+        pos -= 2;
+        buf[pos..][0..2].* = std.fmt.digits2(@intCast(n % 100));
+    }
+    if (n >= 10) {
+        pos -= 2;
+        buf[pos..][0..2].* = std.fmt.digits2(@intCast(n));
+    } else {
+        pos -= 1;
+        buf[pos] = '0' + @as(u8, @intCast(n));
+    }
+    pos -= 1;
+    buf[pos] = ':';
+    const suffix = buf[pos..];
+
+    for (piece) |c| {
+        if (c >= 0x20 and c != '"' and c != '\\') continue;
+        if (comma) try out.append(a, ',');
+        try writeJsonString(a, out, piece);
+        return out.appendSlice(a, suffix);
+    }
+
+    try out.ensureUnusedCapacity(a, @intFromBool(comma) + @as(usize, 2) + piece.len + suffix.len);
+    if (comma) out.appendAssumeCapacity(',');
+    out.appendAssumeCapacity('"');
+    out.appendSliceAssumeCapacity(piece);
+    out.appendAssumeCapacity('"');
+    out.appendSliceAssumeCapacity(suffix);
+}
+
+test "BPE vocabulary entries keep exact decimal and string bytes" {
+    const a = std.testing.allocator;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(a);
+    try writeVocabEntry(a, &out, "", 0, false);
+    try writeVocabEntry(a, &out, "Ġ", 9, true);
+    try writeVocabEntry(a, &out, "\"\\\x01", 10, true);
+    try writeVocabEntry(a, &out, "x", 100, true);
+    try writeVocabEntry(a, &out, "end", std.math.maxInt(u32), true);
+    try std.testing.expectEqualStrings("\"\":0,\"Ġ\":9,\"\\\"\\\\\\u0001\":10,\"x\":100,\"end\":4294967295", out.items);
+}
+
 test "JSON string spans retain non-ASCII bytes and the existing escape spelling" {
     const a = std.testing.allocator;
     var out: std.ArrayList(u8) = .empty;
@@ -140,18 +238,14 @@ pub fn toHfTokenizerJson(a: Allocator, doc: *const g.Document) !?[]u8 {
     try out.appendSlice(a, ",\"vocab\":{");
     var tok_it = tokens_arr.iterator();
     var id: u32 = 0;
-    var seen: std.StringHashMapUnmanaged(void) = .empty;
-    defer seen.deinit(a);
-    try seen.ensureTotalCapacity(a, meta.vocab_size);
+    var seen: VocabPieces = .{};
+    defer seen.long.deinit(a);
+    try seen.long.ensureTotalCapacity(a, meta.vocab_size);
     var first = true;
     while (try tok_it.next()) |tv| : (id += 1) {
-        if (seen.contains(tv.string)) continue;
-        seen.putAssumeCapacity(tv.string, {});
-        if (!first) try out.append(a, ',');
+        if (!seen.insert(tv.string)) continue;
+        try writeVocabEntry(a, &out, tv.string, id, !first);
         first = false;
-        try writeJsonString(a, &out, tv.string);
-        var ib: [24]u8 = undefined;
-        try out.appendSlice(a, std.fmt.bufPrint(&ib, ":{d}", .{id}) catch unreachable);
     }
     try out.appendSlice(a, "},\"merges\":[");
     if (view.merges) |m_arr| {
