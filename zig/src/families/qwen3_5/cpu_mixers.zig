@@ -7,6 +7,8 @@ const f32of = k.f32of;
 const bf16of = k.bf16of;
 const bf16of64 = ops.bf16of64;
 const V8 = @Vector(8, f32);
+const U8x16 = @Vector(8, u16);
+const U8x32 = @Vector(8, u32);
 
 /// The lanes' pairwise reduction, `v[i] = v[i + w] + v[i]` for w = 1, 2, 4, ...: the fixed order of every sum here.
 fn reduce(v: []f32) f32 {
@@ -195,14 +197,26 @@ pub fn attention(q: []const u16, keys: []const u16, values: []const u16, capacit
                 const mn = @max(sp.m, bm);
                 const a = expf(sp.m - mn);
                 sp.l *= a;
-                for (&sp.o) |*o| o.* *= a;
-                for (0..4) |j| {
-                    const pos = base + j * 4;
-                    if (pos >= k1) break;
+                const count = @min(4, (k1 - base + 3) / 4);
+                var weights: [4]V8 = undefined;
+                for (0..count) |j| {
                     const b = expf(sc[j] - mn);
                     sp.l += b;
-                    const vr = head_values[pos * c.head_dim ..][0..c.head_dim];
-                    for (&sp.o, vr) |*o, val| o.* = @mulAdd(f32, b, f32of(val), o.*);
+                    weights[j] = @splat(b);
+                }
+                const src = head_values[base * c.head_dim ..];
+                for (0..c.head_dim / 8) |block| {
+                    const off = block * 8;
+                    const dst = sp.o[off..][0..8];
+                    const prev: V8 = dst.*;
+                    var acc = prev * @as(V8, @splat(a));
+                    // Each lane keeps the original key order and fused updates.
+                    for (0..count) |j| {
+                        const bits: U8x16 = src[j * 4 * c.head_dim + off ..][0..8].*;
+                        const val: V8 = @bitCast(@as(U8x32, bits) << @splat(16));
+                        acc = @mulAdd(V8, weights[j], val, acc);
+                    }
+                    dst.* = acc;
                 }
                 sp.m = mn;
             }
