@@ -1,7 +1,7 @@
 name: Tokenizer CPU verification
 on:
   push:
-    branches: [verify/tokenizer-bpe-cpu]
+    branches: [verify/tokenizer-bpe-cpu-v2]
 permissions:
   contents: read
 jobs:
@@ -20,11 +20,13 @@ jobs:
       - name: Compare unmodified base to candidate
         shell: bash
         run: |
-          git rev-parse HEAD~2 HEAD~1
+          base_rev=caafcb1f14c00ddf1642c5b45d04236217fb55e8
+          head_rev=$(git rev-parse HEAD~2)
+          git rev-parse "$base_rev" "$head_rev"
           zig version
           lscpu | grep -E '^Model name:|^Architecture:'
           base="$RUNNER_TEMP/base"
-          git worktree add --quiet --detach "$base" HEAD~2
+          git worktree add --quiet --detach "$base" "$base_rev"
           cli=zig/src/core/tokenizer/check.zig
           eos=zig/src/core/tokenizer/eos.zig
           test=zig/src/core/tokenizer/tokenizer.zig
@@ -40,7 +42,7 @@ jobs:
           grep -q 'BPE reuses bounded word scratch without retaining symbols or merge candidates.*FAIL (OutOfMemory)' "$RUNNER_TEMP/red.log"
           zig test -lc --dep checkpoint_eos -Mroot="$test" -Mcheckpoint_eos="$eos"
           zig fmt --check build.zig zig
-          git diff --check HEAD~2 HEAD~1
+          git diff --check "$base_rev" "$head_rev"
       - name: Benchmark cold tokenizer memo
         shell: bash
         run: |
