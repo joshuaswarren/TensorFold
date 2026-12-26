@@ -3,6 +3,10 @@ const std = @import("std");
 const cuts = @import("prompt_cuts.zig");
 const Rules = @import("prompt_rules.zig").Rules;
 
+noinline fn hasStart(starts: []const u32, at: u32) bool {
+    return std.mem.findScalar(u32, starts, at) != null;
+}
+
 /// What the schedule rules read of a query: its key's length, the prompt's, and the request's own chunk starts.
 pub fn Schedule(comptime Query: type) type {
     return struct {
@@ -20,7 +24,9 @@ pub fn Schedule(comptime Query: type) type {
 
         /// Whether a pass may cut and resume at `at`: a page edge on the request's chunk schedule.
         pub fn usable(r: Rules, q: Query, at: u32) bool {
-            return at > 0 and at % r.page == 0 and startAt(r, q, at) == at;
+            if (at == 0 or at % r.page != 0) return false;
+            if (r.planned and q.starts.len != 0) return hasStart(q.starts, at);
+            return startAt(r, q, at) == at;
         }
 
         /// The mark a wanted position `w` gives: its chunk start on a page edge, or none when that is no start.
@@ -57,6 +63,22 @@ test "a planned store cuts on its grid, or on a request's own starts in place of
     const pages: Rules = .{ .page = 4 };
     try testing.expectEqual(@as(?u32, 20), S.markAt(pages, own, 23)); // unplanned: starts do not bind
     try testing.expectEqual(@as(?u32, null), S.markAt(pages, none, 3));
+}
+
+test "resume-start membership agrees with the floor on unordered starts and on the grid" {
+    var starts: [73]u32 = undefined;
+    for (&starts, 0..) |*start, i| start.* = @intCast(i * 39 % 241);
+    starts[0] = 0;
+    starts[71] = 12;
+    starts[72] = 12;
+    const r: Rules = .{ .page = 4, .planned = true, .grid = 8 };
+    for ([_][]const u32{ &starts, &.{} }) |own| {
+        const q: Q = .{ .key = &.{}, .prompt_len = 0, .starts = own };
+        for (0..247) |pos| {
+            const at: u32 = @intCast(pos);
+            try testing.expectEqual(at > 0 and at % r.page == 0 and S.startAt(r, q, at) == at, S.usable(r, q, at));
+        }
+    }
 }
 
 test "a key of another length than the prompt is not keyed" {
