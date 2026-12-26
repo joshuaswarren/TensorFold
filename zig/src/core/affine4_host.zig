@@ -11,9 +11,23 @@ pub const bf16of = bf16_round.bits;
 
 /// Row-major values from codes, scales and biases: scale * q + bias in f32 (the rows' width a multiple of 64).
 pub fn dequantize(words: []const u32, scales: []const u16, biases: []const u16, out: []f32) void {
-    for (out, 0..) |*o, i| {
+    const Vec = @Vector(8, f32);
+    const full = out.len / group;
+    for (0..full) |g| {
+        const scale: Vec = @splat(f32of(scales[g]));
+        const bias: Vec = @splat(f32of(biases[g]));
+        for (words[g * (group / 8) ..][0 .. group / 8], 0..) |word, i| {
+            const bytes: @Vector(4, u8) = @bitCast(std.mem.nativeToLittle(u32, word));
+            const low = bytes & @as(@Vector(4, u8), @splat(15));
+            const high = bytes >> @as(@Vector(4, u3), @splat(4));
+            const codes = @shuffle(u8, low, high, [8]i32{ 0, -1, 1, -2, 2, -3, 3, -4 });
+            const q: @Vector(8, i32) = @intCast(codes);
+            out[g * group + i * 8 ..][0..8].* = scale * @as(Vec, @floatFromInt(q)) + bias;
+        }
+    }
+    for (out[full * group ..], full * group..) |*o, i| {
         const q: u32 = (words[i / 8] >> @intCast(4 * (i % 8))) & 0xf;
-        o.* = f32of(scales[i / group]) * @as(f32, @floatFromInt(q)) + f32of(biases[i / group]);
+        o.* = f32of(scales[full]) * @as(f32, @floatFromInt(q)) + f32of(biases[full]);
     }
 }
 
@@ -78,6 +92,27 @@ test "dequantized codes land within half a step, a flat group exactly on its bia
     try std.testing.expectEqual(@as(u16, 0x3f80), bf16of(@bitCast(@as(u32, 0x3f808000))));
     try std.testing.expectEqual(@as(u16, 0x3f82), bf16of(@bitCast(@as(u32, 0x3f818000))));
     try std.testing.expect(std.math.isNan(f32of(bf16of(std.math.nan(f32)))));
+}
+
+test "dequantize matches scalar nibble order, BF16 arithmetic, and partial groups" {
+    const pattern = [_]u32{ 0x76543210, 0xfedcba98, 0x0f1e2d3c, 0x44556677 };
+    var words: [48]u32 = undefined;
+    for (&words, 0..) |*word, i| word.* = pattern[i % pattern.len];
+    const scales = [_]u16{ 0xbf81, 0x0001, 0x8000, 0x7f80, 0x7fc1, 0x5881 };
+    const biases = [_]u16{ 0x3f83, 0x8001, 0x8000, 0x3fc0, 0x7f80, 0xcc01 };
+    var out: [scales.len * group]f32 = undefined;
+    for ([_]usize{ 0, 7, group, group + 3, out.len - 1, out.len }) |len| {
+        dequantize(&words, &scales, &biases, out[0..len]);
+        for (out[0..len], 0..) |value, i| {
+            const code = (words[i / 8] >> @intCast(4 * (i % 8))) & 15;
+            const expected = f32of(scales[i / group]) * @as(f32, @floatFromInt(code)) + f32of(biases[i / group]);
+            if (std.math.isNan(expected)) {
+                try std.testing.expect(std.math.isNan(value));
+            } else {
+                try std.testing.expectEqual(@as(u32, @bitCast(expected)), @as(u32, @bitCast(value)));
+            }
+        }
+    }
 }
 
 test "affine4_host bf16of: the old spelling's bits on every zero, subnormal, infinity, NaN and tie" {
