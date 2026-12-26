@@ -1,0 +1,92 @@
+name: GGUF CPU attention verification
+on:
+  push:
+    branches: [verify/gguf-cpu-attention-lanes]
+permissions:
+  contents: read
+env:
+  BASE: 8940a5756e10211f59e94b104d6dcbbda04adddc
+  HEAD: e97675f049b7da9033521ed18190f515e7c5bbee
+  ROWS: 5f5366ac3c5ee0167f1f3b386b6b85c6f8ff8314
+  MODEL_REV: 09816acd5d99df7be770d85ea30822623dab342c
+jobs:
+  measure:
+    name: measure (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-24.04 }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: e97675f049b7da9033521ed18190f515e7c5bbee
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.17.0
+          use-cache: false
+      - name: Build both revisions, and both with the row-batch projection of PR 12022
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$HEAD"
+          lscpu | grep -E '^Model name:|^Architecture:'
+          core=zig/src/core
+          git show "$GITHUB_SHA:.github/long-prompt-pack.json" > "$RUNNER_TEMP/long-prompt-pack.json"
+          git worktree add --quiet --detach "$RUNNER_TEMP/base" "$BASE"
+          for arm in base head; do
+            dir="$PWD"; [ "$arm" = base ] && dir="$RUNNER_TEMP/base"
+            cp -r "$dir/zig" "$RUNNER_TEMP/bench-$arm"
+            cp "$core/gguf_forward_bench.zig" "$RUNNER_TEMP/bench-$arm/src/core/"
+            (cd "$RUNNER_TEMP/bench-$arm" && zig build-exe -O ReleaseFast -lc -mcpu=baseline src/core/gguf_forward_bench.zig -femit-bin="$RUNNER_TEMP/tok-$arm")
+            git show "$ROWS:$core/gguf_dequant.zig" > "$RUNNER_TEMP/bench-$arm/src/core/gguf_dequant.zig"
+            (cd "$RUNNER_TEMP/bench-$arm" && zig build-exe -O ReleaseFast -lc -mcpu=baseline src/core/gguf_forward_bench.zig -femit-bin="$RUNNER_TEMP/rows-$arm")
+            (cd "$dir" && zig build native-cpu -Dcpu=baseline)
+          done
+          for quant in Q8_0 Q4_K_M; do
+            file="SmolLM2-135M-Instruct-$quant.gguf"
+            curl -sSfL --retry 3 -o "$RUNNER_TEMP/$file" "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/$MODEL_REV/$file"
+          done
+      - name: Focused tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          for mode in Debug ReleaseSafe ReleaseFast; do zig test -O "$mode" -lc zig/src/core/gguf_attention.zig; done
+          zig fmt --check build.zig zig
+      - name: Token time by context length, four ABBA blocks
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          for pair in tok rows; do for quant in Q8_0 Q4_K_M; do for block in 1 2 3 4; do for arm in base head head base; do
+            "$RUNNER_TEMP/$pair-$arm" "$RUNNER_TEMP/SmolLM2-135M-Instruct-$quant.gguf" 4 0 512 1024 2048 4000 | sed "s/^/$pair $quant $block $arm /"
+          done; done; done; done | tee "$RUNNER_TEMP/tokens.txt"
+      - name: Served receipts, the challenge pack and a long prompt
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          file="SmolLM2-135M-Instruct-Q8_0.gguf"
+          for name in challenge long-prompt; do
+            pack=tools/receipt_prompts.json
+            [ "$name" = long-prompt ] && pack="$RUNNER_TEMP/long-prompt-pack.json"
+            python3 tools/perf_receipt.py run \
+              --base-bin "$RUNNER_TEMP/base/zig-out/native-cpu/bin/tensorfold-native" \
+              --head-bin "$PWD/zig-out/native-cpu/bin/tensorfold-native" \
+              --base-sha "$BASE" --head-sha "$HEAD" --pairs 2 --pack "$pack" \
+              --model "$RUNNER_TEMP/$file" \
+              --checkpoint-id "bartowski/SmolLM2-135M-Instruct-GGUF@$MODEL_REV:Q8_0" \
+              --chip "${{ matrix.name }}-cpu" \
+              --claim "CPU decode of the Q8_0 GGUF is faster than main with identical tokens." \
+              --out "$RUNNER_TEMP/receipt-$name.json" || echo "run $name failed"
+            python3 tools/perf_receipt.py verify "$RUNNER_TEMP/receipt-$name.json" --pack "$pack" --expect-base "$BASE" --expect-head "$HEAD" || echo "verify $name failed"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: gguf-cpu-attention-${{ matrix.name }}
+          path: |
+            ${{ runner.temp }}/tokens.txt
+            ${{ runner.temp }}/receipt-*.json
