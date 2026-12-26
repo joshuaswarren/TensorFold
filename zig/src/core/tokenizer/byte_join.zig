@@ -23,6 +23,25 @@ fn byteLevel(d: *const steps.Decoder) bool {
 /// Appends token `id`'s bytes; an id the vocabulary lacks adds none, as ``decode`` skips it.
 pub fn append(t: *const Tokenizer, out: *std.ArrayList(u8), a: Allocator, id: u32) Allocator.Error!void {
     const token = t.id_to_token.get(id) orelse return;
+    if (token.len == 0) return;
+    // Printable ASCII maps to itself; an unmapped ASCII byte leaves the whole token unchanged.
+    if (token[0] < 0x80) {
+        for (token[1..]) |b| {
+            if (b >= 0x80) return steps.appendBytes(out, a, token);
+        }
+        return out.appendSlice(a, token);
+    }
+    // U+0100 through U+0120 are the byte alphabet's control bytes and space.
+    if (token[0] == 0xc4 and token.len >= 2 and token[1] -% 0x80 <= ' ') {
+        const rest = token[2..];
+        for (rest) |b| {
+            if (b < '!' or b > '~') return steps.appendBytes(out, a, token);
+        }
+        try out.ensureUnusedCapacity(a, rest.len + 1);
+        out.appendAssumeCapacity(token[1] - 0x80);
+        out.appendSliceAssumeCapacity(rest);
+        return;
+    }
     return steps.appendBytes(out, a, token);
 }
 
@@ -72,6 +91,31 @@ test "byte-level decode is its tokens' bytes joined, whatever the tokens" {
             try unicode.appendLossy(&joined, a, bytes.items);
             try std.testing.expectEqualStrings(try t.decode(a, ids[0..n], false), joined.items);
         }
+    }
+}
+
+test "streaming byte join preserves mapped prefixes and the whole-token fallback" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tails = [_][]const u8{ "Go!", "Go now", "Go\x7f", "café", "你好" };
+    const ascii = [_][]const u8{ "a b", "raw\x00text", "DEL\x7f", "<|stop|>" };
+    var more: [33 * tails.len + ascii.len][]const u8 = undefined;
+    for (0..33) |b| {
+        const lead = [2]u8{ 0xc4, @intCast(0x80 + b) };
+        for (tails, 0..) |tail, i| more[b * tails.len + i] = try std.mem.concat(a, u8, &.{ &lead, tail });
+    }
+    @memcpy(more[33 * tails.len ..], &ascii);
+    var t = try tokenizer.parse(std.testing.allocator, try sample(a, &more, "{\"type\":\"ByteLevel\"}"));
+    defer t.deinit();
+    for (more, 256..) |token, id| {
+        var want: std.ArrayList(u8) = .empty;
+        var got: std.ArrayList(u8) = .empty;
+        try want.appendSlice(a, "prior:");
+        try got.appendSlice(a, "prior:");
+        try steps.appendBytes(&want, a, token);
+        try append(&t, &got, a, @intCast(id));
+        try std.testing.expectEqualStrings(want.items, got.items);
     }
 }
 
