@@ -44,6 +44,33 @@ inline fn bf16ToF32(bits: u16) f32 {
     return @bitCast(@as(u32, bits) << 16);
 }
 
+fn normalize(items: []Cand, top_p: f32) usize {
+    var sum: f32 = 0.0;
+    for (items) |c| sum += c.prob;
+    if (!(sum > 0.0) or !std.math.isFinite(sum)) return 0;
+    const inv_sum = 1.0 / sum;
+    if (!(top_p < 1.0 and top_p > 0.0)) {
+        for (items) |*c| c.prob *= inv_sum;
+        return items.len;
+    }
+
+    // The ordered prefix sum is also the denominator for renormalization.
+    var cum: f32 = 0.0;
+    var keep = items.len;
+    for (items, 1..) |*c, n| {
+        c.prob *= inv_sum;
+        cum += c.prob;
+        if (cum >= top_p) {
+            keep = n;
+            break;
+        }
+    }
+    if (!(cum > 0.0) or !std.math.isFinite(cum)) return 0;
+    const renorm = 1.0 / cum;
+    for (items[0..keep]) |*c| c.prob *= renorm;
+    return keep;
+}
+
 /// Normalized sparse probability distribution after temperature, top_k, min_p, and top_p filtering.
 /// Used for both standard sampling and exact Leviathan/Chen speculative rejection sampling.
 pub const SparseDist = struct {
@@ -91,35 +118,9 @@ pub const SparseDist = struct {
         }
         dist.cands.items.len = keep_len;
 
-        var sum: f32 = 0.0;
-        for (dist.cands.items) |c| sum += c.prob;
-        if (!(sum > 0.0) or !std.math.isFinite(sum)) {
-            dist.cands.items.len = 1;
-            dist.cands.items[0].prob = 1.0;
-            return dist;
-        }
-        const inv_sum = 1.0 / sum;
-        for (dist.cands.items) |*c| c.prob *= inv_sum;
-
-        if (params.top_p < 1.0 and params.top_p > 0.0) {
-            var cum: f32 = 0.0;
-            var nuc_len: usize = 0;
-            for (dist.cands.items) |c| {
-                cum += c.prob;
-                nuc_len += 1;
-                if (cum >= params.top_p) break;
-            }
-            dist.cands.items.len = @max(1, nuc_len);
-            sum = 0.0;
-            for (dist.cands.items) |c| sum += c.prob;
-            if (!(sum > 0.0) or !std.math.isFinite(sum)) {
-                dist.cands.items.len = 1;
-                dist.cands.items[0].prob = 1.0;
-            } else {
-                const renorm = 1.0 / sum;
-                for (dist.cands.items) |*c| c.prob *= renorm;
-            }
-        }
+        const normalized_len = normalize(dist.cands.items, params.top_p);
+        dist.cands.items.len = @max(1, normalized_len);
+        if (normalized_len == 0) dist.cands.items[0].prob = 1.0;
         return dist;
     }
 
@@ -388,27 +389,9 @@ pub fn sampleLogitsWithPenalties(
     }
     dist.cands.items.len = keep_len;
 
-    var sum: f32 = 0.0;
-    for (dist.cands.items) |c| sum += c.prob;
-    if (!(sum > 0.0) or !std.math.isFinite(sum)) return adj_greedy;
-    const inv_sum = 1.0 / sum;
-    for (dist.cands.items) |*c| c.prob *= inv_sum;
-
-    if (params.top_p < 1.0 and params.top_p > 0.0) {
-        var cum: f32 = 0.0;
-        var nuc_len: usize = 0;
-        for (dist.cands.items) |c| {
-            cum += c.prob;
-            nuc_len += 1;
-            if (cum >= params.top_p) break;
-        }
-        dist.cands.items.len = @max(1, nuc_len);
-        sum = 0.0;
-        for (dist.cands.items) |c| sum += c.prob;
-        if (!(sum > 0.0) or !std.math.isFinite(sum)) return adj_greedy;
-        const renorm = 1.0 / sum;
-        for (dist.cands.items) |*c| c.prob *= renorm;
-    }
+    const normalized_len = normalize(dist.cands.items, params.top_p);
+    if (normalized_len == 0) return adj_greedy;
+    dist.cands.items.len = normalized_len;
     return dist.sample(rng);
 }
 
@@ -472,4 +455,16 @@ test "sampler: non-finite penalties are treated as neutral instead of poisoning 
         const tok = try sampleLogitsWithPenalties(a, &logits, 0, 4.0, p, &rng, &seen);
         try std.testing.expectEqual(@as(u32, 0), tok);
     }
+}
+
+test "sampler: nucleus includes the boundary probability and renormalizes the retained prefix" {
+    const original = [_]Cand{ .{ .id = 0, .prob = 2.0 }, .{ .id = 1, .prob = 1.0 }, .{ .id = 2, .prob = 1.0 } };
+    var weights = original;
+    try std.testing.expectEqual(@as(usize, 1), normalize(&weights, 0.5));
+    try std.testing.expectEqual(@as(f32, 1.0), weights[0].prob);
+    weights = original;
+    const above_half: f32 = @bitCast(@as(u32, 0x3f000001));
+    try std.testing.expectEqual(@as(usize, 2), normalize(&weights, above_half));
+    try std.testing.expectEqual(@as(f32, 2.0 / 3.0), weights[0].prob);
+    try std.testing.expectEqual(@as(f32, 1.0 / 3.0), weights[1].prob);
 }
