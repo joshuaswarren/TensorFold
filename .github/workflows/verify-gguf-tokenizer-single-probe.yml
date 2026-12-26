@@ -1,0 +1,60 @@
+name: GGUF tokenizer initialization CPU verification
+on:
+  push:
+    branches: [verify/gguf-tokenizer-single-probe]
+permissions:
+  contents: read
+jobs:
+  tokenizer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: 44fb05ec223ca97336702e0245861ca0169bee59
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.17.0
+          use-cache: false
+      - name: Build baseline and candidate tokenizer drivers
+        shell: bash
+        run: |
+          base=9887b4c71e14698ecba0562ba392cb2b84085994
+          driver=2658d88200c7bd26cfee9e92b15b1b90514d0b71
+          git rev-parse "$base" HEAD
+          zig version
+          lscpu | grep -E '^Model name:|^Architecture:'
+          git cat-file -e "$driver^{commit}" || git fetch --no-tags origin "$driver"
+          git worktree add --quiet --detach "$RUNNER_TEMP/base" "$base"
+          entry=zig/src/core/gguf_tokenizer_bench.zig
+          cp "$entry" "$RUNNER_TEMP/base/$entry"
+          git show "$driver:tools/zig/bench_gguf_metadata.py" > "$RUNNER_TEMP/bench_gguf_metadata.py"
+          (cd "$RUNNER_TEMP/base" && zig build-exe -O ReleaseFast -lc "$entry" -femit-bin="$RUNNER_TEMP/base-check")
+          zig build-exe -O ReleaseFast -lc "$entry" -femit-bin="$RUNNER_TEMP/head-check"
+          git diff --check "$base" HEAD
+      - name: ABBA timings and tokenizer byte parity
+        run: python3 "$RUNNER_TEMP/bench_gguf_metadata.py" "$RUNNER_TEMP/base-check" "$RUNNER_TEMP/head-check" --iterations 24
+      - name: GGUF tokenizer regressions and formatting
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          zig test -lc zig/src/core/gguf.zig
+          zig test -O ReleaseFast -lc zig/src/core/gguf.zig
+          if ! zig fmt --check build.zig zig; then
+            for path in zig/src/core/gguf_tokenizer.zig zig/src/core/gguf_tokenizer_test.zig zig/src/core/gguf_tokenizer_bench.zig; do
+              zig fmt --stdin < "$path" | diff -u "$path" - || true
+            done
+            exit 1
+          fi
+      - name: Lean comparison
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          base="$RUNNER_TEMP/base"
+          rm "$base/zig/src/core/gguf_tokenizer_bench.zig"
+          (cd "$base" && python3 tools/zig/lean_check.py > "$RUNNER_TEMP/lean-base.txt") || test "$?" -eq 1
+          python3 tools/zig/lean_check.py > "$RUNNER_TEMP/lean-head.txt" || test "$?" -eq 1
+          tail -n 1 "$RUNNER_TEMP/lean-base.txt" "$RUNNER_TEMP/lean-head.txt"
+          python3 tools/zig/lean_new.py "$RUNNER_TEMP/lean-base.txt" "$RUNNER_TEMP/lean-head.txt"
