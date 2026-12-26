@@ -1,5 +1,6 @@
 //! Hy4-flash 100-byte FP8 Engram row format (96 e4m3fn codes from fp64 + fp32 row scale, 4 KiB HY4ENGR1 header).
 const std = @import("std");
+const builtin = @import("builtin");
 const core = @import("core");
 const config = @import("config.zig");
 const engram = @import("engram.zig");
@@ -108,24 +109,85 @@ pub fn e4m3Rne(x: f32) u8 {
     return sign | @as(u8, @intCast(q));
 }
 
+const lanes = 4;
+const F32 = @Vector(lanes, f32);
+const U32 = @Vector(lanes, u32);
+
+fn roundClamped(x: F32) [lanes]u8 {
+    const bits: U32 = @bitCast(x);
+    const abs = bits & @as(U32, @splat(0x7fff_ffff));
+    const sign = (bits >> @splat(24)) & @as(U32, @splat(0x80));
+    const lsb = (abs >> @splat(20)) & @as(U32, @splat(1));
+    const normal = ((abs +% @as(U32, @splat(0x07_ffff)) +% lsb) >> @splat(20)) -% @as(U32, @splat(120 * 8));
+    // Adding 2^14 rounds subnormals to the FP8 step of 2^-9 in f32, with ties to even.
+    const biased: U32 = @bitCast(@as(F32, @bitCast(abs)) + @as(F32, @splat(0x1p14)));
+    const subnormal = biased -% @as(U32, @splat(0x4680_0000));
+    return @as(@Vector(lanes, u8), @truncate(sign | @select(u32, abs < @as(U32, @splat(0x3c80_0000)), subnormal, normal)));
+}
+
 /// Pack one 96-wide bf16 row into 96 e4m3fn codes + fp32(amax / 448) using fp64 scaling.
 pub fn packRow(bf16_bytes: *const [dim * 2]u8, out: *[row_bytes]u8) void {
-    var x64: [dim]f64 = undefined;
-    var amax: f64 = 1e-12;
-    for (0..dim) |j| {
-        const u = std.mem.readInt(u16, bf16_bytes[2 * j ..][0..2], .little);
-        const v: f64 = @as(f32, @bitCast(@as(u32, u) << 16));
-        x64[j] = v;
-        const a = @abs(v);
-        if (a > amax) amax = a;
+    const F64 = @Vector(lanes, f64);
+    var x64: [dim / lanes]F64 = undefined;
+    var amax: F64 = @splat(1e-12);
+    for (&x64, 0..) |*x, j| {
+        const raw: @Vector(lanes, u16) = @bitCast(bf16_bytes[j * lanes * 2 ..][0 .. lanes * 2].*);
+        const little = if (builtin.cpu.arch.endian() == .little) raw else @byteSwap(raw);
+        const bits = @as(U32, little) << @splat(16);
+        x.* = @floatCast(@as(F32, @bitCast(bits)));
+        const a = @abs(x.*);
+        amax = @select(f64, a > amax, a, amax);
     }
-    const s64: f64 = amax / fp8_max;
-    for (0..dim) |j| {
-        const clamped = std.math.clamp(x64[j] / s64, -fp8_max, fp8_max);
-        out[j] = e4m3Rne(@floatCast(clamped));
+    const s64 = @reduce(.Max, amax) / fp8_max;
+    const scale: F64 = @splat(s64);
+    for (x64, 0..) |x, j| {
+        const scaled: F32 = @floatCast(std.math.clamp(x / scale, @as(F64, @splat(-fp8_max)), @as(F64, @splat(fp8_max))));
+        out[j * lanes ..][0..lanes].* = roundClamped(scaled);
     }
     const s32: f32 = @floatCast(s64);
     std.mem.writeInt(u32, out[dim..][0..4], @bitCast(s32), .little);
+}
+
+test "vector E4M3 rounding agrees at every positive and negative midpoint" {
+    for (0..126) |i| {
+        const code: u32 = @intCast(i);
+        const exponent = code >> 3;
+        const frac = code & 7;
+        const step = std.math.ldexp(@as(f32, 1), @as(i32, @intCast(@max(exponent, 1))) - 10);
+        const midpoint = step * (@as(f32, @floatFromInt(if (exponent == 0) frac else frac + 8)) + 0.5);
+        const middle: u32 = @bitCast(midpoint);
+        for ([_]f32{ 1, -1 }) |sign| {
+            const vals: F32 = .{
+                sign * @as(f32, @bitCast(middle - 1)),
+                sign * midpoint,
+                sign * @as(f32, @bitCast(middle + 1)),
+                sign * @as(f32, fp8_max),
+            };
+            const codes = roundClamped(vals);
+            inline for (0..lanes) |j| try std.testing.expectEqual(e4m3Rne(vals[j]), codes[j]);
+        }
+    }
+}
+
+test "packed Engram rows match scalar fp64 scaling for all bf16 encodings" {
+    var bytes: [dim * 2]u8 = undefined;
+    var want: [row_bytes]u8 = undefined;
+    var got: [row_bytes]u8 = undefined;
+    for (0..std.math.divCeil(usize, 1 << 16, dim) catch unreachable) |row| {
+        var x: [dim]f64 = undefined;
+        var amax: f64 = 1e-12;
+        for (&x, 0..) |*v, i| {
+            const word: u16 = @truncate(row * dim + i);
+            std.mem.writeInt(u16, bytes[2 * i ..][0..2], word, .little);
+            v.* = @as(f32, @bitCast(@as(u32, word) << 16));
+            if (@abs(v.*) > amax) amax = @abs(v.*);
+        }
+        const scale = amax / fp8_max;
+        for (x, 0..) |v, i| want[i] = e4m3Rne(@floatCast(std.math.clamp(v / scale, -fp8_max, fp8_max)));
+        std.mem.writeInt(u32, want[dim..][0..4], @bitCast(@as(f32, @floatCast(scale))), .little);
+        packRow(&bytes, &got);
+        try std.testing.expectEqualSlices(u8, &want, &got);
+    }
 }
 
 /// Decode one 100-byte packed row as `code[j] * scale` in fp32.
