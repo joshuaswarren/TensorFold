@@ -1,0 +1,93 @@
+name: GGUF CPU row batches verification
+on:
+  push:
+    branches: [verify/gguf-cpu-row-batches]
+permissions:
+  contents: read
+env:
+  BASE: c661398aa54f1da50006300198bb4d74b43101cf
+  HEAD: 5f5366ac3c5ee0167f1f3b386b6b85c6f8ff8314
+  MODEL_REV: 09816acd5d99df7be770d85ea30822623dab342c
+jobs:
+  measure:
+    name: measure (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-24.04, cpu: baseline }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm, cpu: baseline }
+          - { name: macos-aarch64, os: macos-15, cpu: apple_m1 }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: 5f5366ac3c5ee0167f1f3b386b6b85c6f8ff8314
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.17.0
+          use-cache: false
+      - name: Build both revisions
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$HEAD"
+          git worktree add --quiet --detach "$RUNNER_TEMP/base" "$BASE"
+          entry=zig/src/core/gguf_project_bench.zig
+          cp "$entry" "$RUNNER_TEMP/base/$entry"
+          for tree in "$RUNNER_TEMP/base:base" "$PWD:head"; do
+            dir="${tree%:*}"; arm="${tree##*:}"
+            (cd "$dir" && zig build-exe -O ReleaseFast -lc -mcpu=${{ matrix.cpu }} "$entry" -femit-bin="$RUNNER_TEMP/bench-$arm")
+          done
+          rm "$RUNNER_TEMP/base/$entry"
+          (cd "$RUNNER_TEMP/base" && zig build native-cpu -Dcpu=${{ matrix.cpu }})
+          zig build native-cpu -Dcpu=${{ matrix.cpu }}
+          if command -v lscpu; then lscpu | grep -E '^Model name:|^Architecture:|^Flags:' | cut -c1-400; else sysctl -n machdep.cpu.brand_string; fi
+      - name: Focused tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          for mode in Debug ReleaseSafe ReleaseFast; do
+            zig test -O "$mode" -lc --test-filter "GGUF dequant" zig/src/core/gguf.zig
+          done
+          zig fmt --check build.zig zig
+      - name: Projection timing, four ABBA blocks a format
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          for shape in "q8_0 1536 576 60" "q6_k 4864 1024 12" "q5_k 4864 1024 12" "q4_k 4864 1024 12" "q3_k 4864 1024 12" "q2_k 4864 1024 12"; do
+            for block in 1 2 3 4; do
+              for arm in base head head base; do
+                printf '%s %s ' "$block" "$arm"
+                "$RUNNER_TEMP/bench-$arm" $shape
+              done
+            done
+          done | tee "$RUNNER_TEMP/projection.txt"
+      - name: Served decode receipt
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          pip3 --version || true
+          for quant in Q8_0 Q4_K_M; do
+            file="SmolLM2-135M-Instruct-$quant.gguf"
+            curl -sSfL --retry 3 -o "$RUNNER_TEMP/$file" "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/$MODEL_REV/$file"
+            python3 tools/perf_receipt.py run \
+              --base-bin "$RUNNER_TEMP/base/zig-out/native-cpu/bin/tensorfold-native" \
+              --head-bin "$PWD/zig-out/native-cpu/bin/tensorfold-native" \
+              --base-sha "$BASE" --head-sha "$HEAD" --pairs 2 \
+              --model "$RUNNER_TEMP/$file" \
+              --checkpoint-id "bartowski/SmolLM2-135M-Instruct-GGUF@$MODEL_REV:$quant" \
+              --chip "${{ matrix.name }}-cpu" \
+              --claim "Greedy and seeded CPU decode of a $quant GGUF is faster than main with identical tokens." \
+              --out "$RUNNER_TEMP/receipt-$quant.json"
+            python3 tools/perf_receipt.py verify "$RUNNER_TEMP/receipt-$quant.json" --expect-base "$BASE" --expect-head "$HEAD"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: gguf-cpu-rows-${{ matrix.name }}
+          path: |
+            ${{ runner.temp }}/projection.txt
+            ${{ runner.temp }}/receipt-*.json
