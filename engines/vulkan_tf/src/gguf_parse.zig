@@ -16,6 +16,16 @@ const HEADER_BUF_BYTES = owner.HEADER_BUF_BYTES;
 const MAX_META_ARRAY_LEN = owner.MAX_META_ARRAY_LEN;
 const MAX_META_ARRAY_DEPTH = owner.MAX_META_ARRAY_DEPTH;
 
+fn readTokenizerWords(file: *RawFile, offset: u64, bytes: []u8) Error!void {
+    try file.readAt(offset, bytes);
+    if (comptime @import("builtin").cpu.arch.endian() == .big) {
+        for (0..bytes.len / 4) |i| {
+            const word = bytes[i * 4 ..][0..4];
+            std.mem.writeInt(u32, word, std.mem.readInt(u32, word, .little), .big);
+        }
+    }
+}
+
 /// Smallest tensor-table entry: an empty name's u64 length, then u32 n_dims, u32 type and u64 offset.
 pub const min_tensor_entry_bytes: u64 = 8 + 4 + 4 + 8;
 
@@ -232,13 +242,7 @@ pub const Methods = struct {
             if (tt_loc.elem_type != .int32 and tt_loc.elem_type != .uint32) return error.InvalidMetadata;
             const expected_bytes = std.math.mul(u64, @as(u64, n_tokens), 4) catch return error.InvalidMetadata;
             if (tt_loc.byte_len != expected_bytes) return error.InvalidMetadata;
-            const raw_len = std.math.cast(usize, tt_loc.byte_len) orelse return error.OutOfMemory;
-            const raw_bytes = try a.alloc(u8, raw_len);
-            defer a.free(raw_bytes);
-            try self.file.readAt(tt_loc.offset, raw_bytes);
-            for (0..n_tokens) |i| {
-                token_types[i] = std.mem.readInt(i32, raw_bytes[i * 4 ..][0..4], .little);
-            }
+            try readTokenizerWords(&self.file, tt_loc.offset, std.mem.sliceAsBytes(token_types));
         } else {
             @memset(token_types, 1);
         }
@@ -249,12 +253,7 @@ pub const Methods = struct {
             if (s_loc.elem_type == .float32 and s_loc.count == n_tokens and s_loc.byte_len == @as(u64, n_tokens) * 4) {
                 if (n_tokens > 0) {
                     scores = try a.alloc(f32, n_tokens);
-                    const raw_bytes = try a.alloc(u8, @intCast(s_loc.byte_len));
-                    defer a.free(raw_bytes);
-                    try self.file.readAt(s_loc.offset, raw_bytes);
-                    for (0..n_tokens) |i| {
-                        scores[i] = @bitCast(std.mem.readInt(u32, raw_bytes[i * 4 ..][0..4], .little));
-                    }
+                    try readTokenizerWords(&self.file, s_loc.offset, std.mem.sliceAsBytes(scores));
                 }
             }
         }

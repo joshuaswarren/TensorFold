@@ -334,7 +334,7 @@ test "isInkling2Arch, isInkling2File, getF64, and tokenizer scores/model_type/ad
         try w.writeBytes("GGUF");
         try w.writeInt(u32, 3);
         try w.writeInt(u64, 0);
-        try w.writeInt(u64, 9);
+        try w.writeInt(u64, 10);
 
         try w.writeStr("general.architecture");
         try w.writeInt(u32, @backingInt(GgufValType.string));
@@ -372,13 +372,17 @@ test "isInkling2Arch, isInkling2File, getF64, and tokenizer scores/model_type/ad
         try w.writeStr("\xE2\x96\x81hello");
         try w.writeStr("\xE2\x96\x81world");
 
+        try w.writeStr("tokenizer.ggml.token_type");
+        try w.writeInt(u32, @backingInt(GgufValType.array));
+        try w.writeInt(u32, @backingInt(GgufValType.uint32));
+        try w.writeInt(u64, 3);
+        for ([_]u32{ 0xFFFF_FFFF, 0x1234_5678, 0x8000_0000 }) |bits| try w.writeInt(u32, bits);
+
         try w.writeStr("tokenizer.ggml.scores");
         try w.writeInt(u32, @backingInt(GgufValType.array));
         try w.writeInt(u32, @backingInt(GgufValType.float32));
         try w.writeInt(u64, 3);
-        try w.writeInt(u32, @bitCast(@as(f32, 0.0)));
-        try w.writeInt(u32, @bitCast(@as(f32, -1.25)));
-        try w.writeInt(u32, @bitCast(@as(f32, -3.5)));
+        for ([_]u32{ 0x8000_0000, 0xBFA0_0000, 0x7FC1_2345 }) |bits| try w.writeInt(u32, bits);
 
         try w.alignTo(32);
         try testWriteFile(a, path_spm, w.buf.items);
@@ -399,10 +403,8 @@ test "isInkling2Arch, isInkling2File, getF64, and tokenizer scores/model_type/ad
     defer td.deinit(a);
     try std.testing.expectEqualStrings("llama", td.model_type);
     try std.testing.expectEqual(@as(?bool, false), td.add_space_prefix);
-    try std.testing.expectEqual(@as(usize, 3), td.scores.len);
-    try std.testing.expectApproxEqAbs(@as(f32, 0.0), td.scores[0], 1e-6);
-    try std.testing.expectApproxEqAbs(@as(f32, -1.25), td.scores[1], 1e-6);
-    try std.testing.expectApproxEqAbs(@as(f32, -3.5), td.scores[2], 1e-6);
+    try std.testing.expectEqualSlices(i32, &.{ -1, 0x1234_5678, std.math.minInt(i32) }, td.token_types);
+    try std.testing.expectEqualSlices(u32, &.{ 0x8000_0000, 0xBFA0_0000, 0x7FC1_2345 }, @ptrCast(td.scores));
 
     // Verify fallback defaults when model_type, add_space_prefix, and valid scores are absent.
     const path_def = "/tmp/vulkan_tf_gguf_spm_def_test.gguf";
