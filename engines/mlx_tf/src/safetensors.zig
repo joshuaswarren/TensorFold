@@ -83,6 +83,7 @@ pub const Checkpoint = struct {
     a: std.mem.Allocator,
     tensors: std.StringHashMapUnmanaged(Tensor) = .empty,
     maps: std.ArrayList([]const u8) = .empty,
+    names: std.heap.ArenaAllocator.State = .{},
 
     /// Open either an indexed multi-shard checkpoint directory or a single model.safetensors directory.
     pub fn openDir(a: std.mem.Allocator, dir: []const u8) !Checkpoint {
@@ -144,6 +145,9 @@ pub const Checkpoint = struct {
         defer parsed.deinit();
         if (parsed.value != .object) return error.InvalidCheckpoint;
         const data = file[8 + @as(usize, @intCast(header_len)) ..];
+        var names = self.names.promote(self.a);
+        defer self.names = names.state;
+        try self.tensors.ensureUnusedCapacity(self.a, @intCast(parsed.value.object.count()));
 
         var it = parsed.value.object.iterator();
         while (it.next()) |entry| {
@@ -180,15 +184,13 @@ pub const Checkpoint = struct {
             // Any whole-byte dtype, not only the four this engine reads, must span shape x width exactly.
             try @import("safetensors_dtype.zig").checkSpan(dt_str, t.shape[0..t.rank], t.bytes.len);
 
-            if (self.tensors.getPtr(entry.key_ptr.*)) |existing| {
-                existing.* = t;
-            } else {
-                const key_copy = try self.a.dupe(u8, entry.key_ptr.*);
-                self.tensors.putNoClobber(self.a, key_copy, t) catch |err| {
-                    self.a.free(key_copy);
-                    return err;
-                };
+            const name = entry.key_ptr.*;
+            const slot = self.tensors.getOrPutAssumeCapacity(name);
+            if (!slot.found_existing) {
+                errdefer _ = self.tensors.remove(name);
+                slot.key_ptr.* = try names.allocator().dupe(u8, name);
             }
+            slot.value_ptr.* = t;
         }
     }
 
@@ -204,9 +206,8 @@ pub const Checkpoint = struct {
     }
 
     pub fn close(self: *Checkpoint) void {
-        var it = self.tensors.keyIterator();
-        while (it.next()) |k| self.a.free(k.*);
         self.tensors.deinit(self.a);
+        self.names.promote(self.a).deinit();
         for (self.maps.items) |m| unmapFile(m);
         self.maps.deinit(self.a);
     }
@@ -554,7 +555,11 @@ test "safetensors: duplicate keys, OOM, bad index, and extra offsets refuse clea
     std.mem.writeInt(u64, raw[0..8], hdr.len, .little);
     @memcpy(raw[8..][0..hdr.len], hdr);
     try tmp.dir.writeFile(io, .{ .sub_path = "a.safetensors", .data = &raw });
-    try tmp.dir.writeFile(io, .{ .sub_path = "b.safetensors", .data = &raw });
+    const escaped = "{\"\\u0077\":{\"dtype\":\"U32\",\"shape\":[2],\"data_offsets\":[0,8]}}";
+    var newer: [8 + escaped.len + 8]u8 = @splat(1);
+    std.mem.writeInt(u64, newer[0..8], escaped.len, .little);
+    @memcpy(newer[8..][0..escaped.len], escaped);
+    try tmp.dir.writeFile(io, .{ .sub_path = "b.safetensors", .data = &newer });
     const pa = try tmp.dir.realPathFileAlloc(io, "a.safetensors", a);
     defer a.free(pa);
     const pb = try tmp.dir.realPathFileAlloc(io, "b.safetensors", a);
@@ -564,7 +569,8 @@ test "safetensors: duplicate keys, OOM, bad index, and extra offsets refuse clea
     defer ck.close();
     try ck.addShard(pa);
     try ck.addShard(pb);
-    try std.testing.expectEqual(@as(usize, 8), (try ck.get("w")).bytes.len);
+    try std.testing.expectEqual(@as(usize, 1), ck.tensors.count());
+    try std.testing.expectEqualSlices(u8, newer[8 + escaped.len ..], (try ck.get("w")).bytes);
 
     var fail_idx: usize = 0;
     while (fail_idx < 24) : (fail_idx += 1) {
