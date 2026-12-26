@@ -87,13 +87,35 @@ pub fn owned(p: *const Pool, l: *const kv.Lease, id: u32) void {
     if (id % p.classes != l.owner) std.debug.panic("kv pool: page {d} of class {d} given to a lease of class {d}", .{ id, id % p.classes, l.owner });
 }
 
+fn removeRun(free: []u32, start: u32, last_offset: u32) usize {
+    const width = std.simd.suggestVectorLength(u32) orelse 4;
+    const Ids = @Vector(width, u32);
+    var out: usize = 0;
+    var i: usize = 0;
+    const bulk = free.len - free.len % width;
+    while (i < bulk) : (i += width) {
+        const block = free[i..][0..width].*;
+        const keep = @as(Ids, block) -% @as(Ids, @splat(start)) > @as(Ids, @splat(last_offset));
+        if (@reduce(.And, keep)) {
+            free[out..][0..width].* = block;
+            out += width;
+        } else if (@reduce(.Or, keep)) {
+            for (block) |id| {
+                free[out] = id;
+                out += @intFromBool(id -% start > last_offset);
+            }
+        }
+    }
+    for (free[i..]) |id| {
+        free[out] = id;
+        out += @intFromBool(id -% start > last_offset);
+    }
+    return out;
+}
+
 /// Free pages [start, start + k) held by `l`, from its promise (one class: runs are refused above it).
 pub fn claimAt(p: *Pool, l: *kv.Lease, start: u32, k: usize) void {
-    var n: usize = 0;
-    for (p.free[0..p.nfree]) |id| if (id < start or id >= start + k) {
-        p.free[n] = id;
-        n += 1;
-    };
+    const n = removeRun(p.free[0..p.nfree], start, @intCast(k - 1));
     std.debug.assert(n + k == p.nfree);
     p.nfree = n;
     p.cfree[0] = n;
@@ -103,4 +125,29 @@ pub fn claimAt(p: *Pool, l: *kv.Lease, start: u32, k: usize) void {
     l.promised -= k;
     p.promised -= k;
     p.cpromised[0] -= k;
+}
+
+test "claiming a KV run preserves subsequent allocation order on a mixed free stack" {
+    for ([_]usize{ 1, 13 }) |stride| {
+        var p = try Pool.init(std.testing.allocator, 89, 64);
+        defer p.deinit();
+        for (p.free, 0..) |*id, i| id.* = @intCast(i * stride % p.free.len);
+
+        var run: kv.Lease = .{};
+        defer p.finish(&run);
+        try p.promise(&run, 24);
+        const start = (p.claimRun(&run, 24) orelse return error.MissingRun);
+        defer p.releaseRun(start, 24);
+        try std.testing.expectEqual(@as(u32, 65), start);
+
+        var scatter: kv.Lease = .{};
+        defer p.finish(&scatter);
+        try p.promise(&scatter, 65);
+        var i: usize = 89;
+        while (i > 0) {
+            i -= 1;
+            const expected: u32 = @intCast(i * stride % 89);
+            if (expected < start) try std.testing.expectEqual(expected, try p.take(&scatter));
+        }
+    }
 }
