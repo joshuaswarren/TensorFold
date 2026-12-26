@@ -270,6 +270,41 @@ fn crafted(payload: []const u8, expected: kv.Error) !void {
     try expectRefusal(expected, wire[0 .. H + payload.len], &out);
 }
 
+test "canonical PackBits literals cannot hide a repeat across the 128-byte split" {
+    const high_len = 132;
+    var raw: [2 * high_len]u8 = @splat(0);
+    var wire: [H + 1 + 128 + 1 + 4 + 4]u8 = undefined;
+    const payload = wire[H..];
+    const Boundary = enum { pair, left, right };
+    for (std.meta.tags(Boundary)) |boundary| {
+        for (0..high_len) |i| raw[2 * i + 1] = if (i % 2 == 0) 1 else 2;
+        raw[2 * 128 + 1] = 2;
+        raw[2 * 129 + 1] = 1;
+        if (boundary == .left) raw[2 * 126 + 1] = 2;
+        if (boundary == .right) raw[2 * 129 + 1] = 2;
+        payload[0] = 127;
+        for (0..128) |i| payload[1 + i] = raw[2 * i + 1];
+        payload[129] = 3;
+        for (128..high_len) |i| payload[i + 2] = raw[2 * i + 1];
+        payload[134..138].* = .{ 129, 0, 253, 0 };
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(&raw, &digest, .{});
+        try (kv.Header{
+            .mode = .byte_plane_rle,
+            .dtype = .bf16,
+            .raw_byte_len = raw.len,
+            .payload_byte_len = payload.len,
+            .raw_sha256 = digest,
+            .metadata_tag = tag,
+        }).write(&wire);
+        var decoded: [raw.len]u8 = undefined;
+        if (boundary == .pair) {
+            _ = try kv.decodePage(&wire, .bf16, tag, &decoded);
+            try t.expectEqualSlices(u8, &raw, &decoded);
+        } else try expectRefusal(error.NonCanonicalPayload, &wire, &decoded);
+    }
+}
+
 test "malformed RLE literals repeats plane boundaries and trailing garbage are rejected" {
     try crafted(&.{128}, error.InvalidRun);
     try crafted(&.{225}, error.TruncatedPayload);

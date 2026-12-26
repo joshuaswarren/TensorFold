@@ -83,13 +83,15 @@ pub fn decodePage(encoded: []const u8, expected_dtype: frame.KvDtype, expected_m
     if (out.len < header.raw_byte_len) return error.OutputTooSmall;
     const page = out[0..header.raw_byte_len];
     const payload = encoded[frame.HEADER_BYTES..];
+    var canonical = true;
     switch (header.mode) {
         .raw_passthrough => @memcpy(page, payload),
         .byte_plane_rle => {
             var at: usize = 0;
-            try decodePlane(payload, &at, page, 1);
-            try decodePlane(payload, &at, page, 0);
+            const high = try decodePlane(payload, &at, page, 1);
+            const low = try decodePlane(payload, &at, page, 0);
             if (at != payload.len) return error.TrailingPayload;
+            canonical = high and low;
         },
         .exp_plane_pack => try exp_pack.decode(payload, header.dtype, page),
     }
@@ -98,11 +100,7 @@ pub fn decodePage(encoded: []const u8, expected_dtype: frame.KvDtype, expected_m
     if (!std.mem.eql(u8, &digest, &header.raw_sha256)) return error.ChecksumMismatch;
     switch (header.mode) {
         .raw_passthrough => {},
-        .byte_plane_rle => {
-            var verifier: PlaneWriter = .{ .target = .{ .expected = payload } };
-            if (!verifier.plane(page, 1) or !verifier.plane(page, 0) or verifier.at != payload.len)
-                return error.NonCanonicalPayload;
-        },
+        .byte_plane_rle => if (!canonical) return error.NonCanonicalPayload,
         .exp_plane_pack => {
             const p = exp_pack.plan(page, header.dtype);
             if (p.payload_len != payload.len or !exp_pack.encode(page, header.dtype, &p, .{ .expected = payload }))
@@ -120,7 +118,7 @@ pub fn overlaps(a: []const u8, b: []const u8) bool {
 }
 
 const PlaneWriter = struct {
-    target: union(enum) { output: []u8, expected: []const u8, count_only: usize },
+    target: union(enum) { output: []u8, count_only: usize },
     at: usize = 0,
 
     fn put(self: *PlaneWriter, byte: u8) bool {
@@ -128,9 +126,6 @@ const PlaneWriter = struct {
             .output => |out| {
                 if (self.at == out.len) return false;
                 out[self.at] = byte;
-            },
-            .expected => |expected| {
-                if (self.at == expected.len or expected[self.at] != byte) return false;
             },
             .count_only => |limit| {
                 if (self.at == limit) return false;
@@ -169,20 +164,85 @@ fn runLength(raw: []const u8, offset: usize, start: usize) usize {
 }
 
 // PackBits: 0..127 means 1..128 literals, 129..255 means 128..2 repeats; 128 is forbidden.
-fn decodePlane(payload: []const u8, at: *usize, page: []u8, offset: usize) Error!void {
+fn decodePlane(payload: []const u8, at: *usize, page: []u8, comptime offset: usize) Error!bool {
     const count = page.len / 2;
     var written: usize = 0;
+    var canonical = true;
+    var previous: []const u8 = &.{};
+    var prev_run: usize = 0;
     while (written < count) {
         if (at.* == payload.len) return error.TruncatedPayload;
         const token = payload[at.*];
         at.* += 1;
         if (token == 128) return error.InvalidRun;
-        const n: usize = if (token < 128) @as(usize, token) + 1 else 257 - @as(usize, token);
+        const literal = token < 128;
+        const n: usize = if (literal) @as(usize, token) + 1 else 257 - @as(usize, token);
         if (n > count - written) return error.InvalidRun;
-        const needed = if (token < 128) n else 1;
+        const needed = if (literal) n else 1;
         if (needed > payload.len - at.*) return error.TruncatedPayload;
-        for (0..n) |i| page[2 * (written + i) + offset] = payload[at.* + if (token < 128) i else 0];
+        const block = payload[at.*..][0..needed];
+        const first = block[0];
+
+        if (prev_run != 0) {
+            if (prev_run != 128 and previous[0] == first) canonical = false;
+        } else if (previous.len != 0) {
+            const same = previous[previous.len - 1] == first;
+            if (literal) {
+                if (previous.len != 128 or (same and (previous[126] == first or (n >= 2 and block[1] == first))))
+                    canonical = false;
+            } else if (same) canonical = false;
+        }
+
+        if (literal) {
+            if (canonical and containsRepeat(block)) canonical = false;
+            writePlaneBlock(page[2 * written ..][0 .. 2 * n], block, offset, false);
+        } else {
+            if (n < 3) canonical = false;
+            writePlaneBlock(page[2 * written ..][0 .. 2 * n], block, offset, true);
+        }
+        previous = block;
+        prev_run = if (literal) 0 else n;
         at.* += needed;
         written += n;
     }
+    return canonical;
+}
+
+fn writePlaneBlock(dst: []u8, src: []const u8, comptime offset: usize, comptime repeat: bool) void {
+    const lanes = 16;
+    const Half = @Vector(lanes, u8);
+    const Full = @Vector(2 * lanes, u8);
+    const mask = comptime blk: {
+        var indices: [2 * lanes]i32 = undefined;
+        for (0..lanes) |i| {
+            indices[2 * i + offset] = i;
+            indices[2 * i + 1 - offset] = ~@as(i32, 2 * i + 1 - offset);
+        }
+        break :blk indices;
+    };
+    const count = dst.len / 2;
+    var i: usize = 0;
+    while (count - i >= lanes) : (i += lanes) {
+        const values: Half = if (repeat) @splat(src[0]) else src[i..][0..lanes].*;
+        const buf = dst[2 * i ..][0 .. 2 * lanes];
+        const previous: Full = if (offset == 1) @splat(0) else buf.*;
+        buf.* = @shuffle(u8, values, previous, mask);
+    }
+    while (i < count) : (i += 1) dst[2 * i + offset] = src[if (repeat) 0 else i];
+}
+
+fn containsRepeat(block: []const u8) bool {
+    const width = 16;
+    const Vec = @Vector(width, u8);
+    var i: usize = 0;
+    while (block.len - i >= width + 2) : (i += width) {
+        const a: Vec = block[i..][0..width].*;
+        const b: Vec = block[i + 1 ..][0..width].*;
+        const c: Vec = block[i + 2 ..][0..width].*;
+        if (@as(u16, @bitCast(a == b)) & @as(u16, @bitCast(b == c)) != 0) return true;
+    }
+    while (i + 2 < block.len) : (i += 1) {
+        if (block[i] == block[i + 1] and block[i] == block[i + 2]) return true;
+    }
+    return false;
 }
