@@ -45,6 +45,13 @@ Qwen4 CUDA EXL3 can batch selected expert pairs in groups of 16 during prefill. 
 Qwen4 CUDA can save a GDN layer's three convolution taps across all rows with one launch. GB10 byte checks passed.
 Served throughput and full model exactness remain pending.
 
+The draft/verify depth-selection census ([#3621]) lives in `tools/draft_depth_audit.py` and
+[draft-depth-audit](draft-depth-audit.md): every family's drafter pinned to `file:line`,
+re-verified on each run. 13 cells already price depth from load-timed cost tables and 7
+more from the drafter's own measured chances; the gaps are 11 cells on the acceptance-only
+want-bucket, 6 priced on committed/modeled tables, one family-priced rule (glm Metal
+dflash) and nemotron_parse's fixed depth of 1. Close one cell per pull request.
+
 Four B70 ranks share selected Qwen4 FP8 sparse attention indices on long prompt chunks. [#6432](https://github.com/ashhart/TensorFold/pull/6432)
 
 Inkling 2, Spark2.5, Llama and Ricursive Metal have prepared one-row BF16 output sharing. OUT=4 is the default;
@@ -985,3 +992,4 @@ below; these are estimates for planning a port, not results.
 [#7431]: https://github.com/ashhart/TensorFold/issues/7431
 [#8043]: https://github.com/ashhart/TensorFold/pull/8043
 [#10581]: https://github.com/ashhart/TensorFold/pull/10581
+[#3621]: https://github.com/ashhart/TensorFold/issues/3621
