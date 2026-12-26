@@ -162,11 +162,17 @@ fn sumSquares(x: []const u16) f32 {
     var total: f32 = 0;
     var at: usize = 0;
     while (at < x.len) : (at += 512) {
-        var lanes: [32]f32 = @splat(0);
-        for (&lanes, 0..) |*lane, t| {
-            var ss: f32 = 0;
-            for (x[at + 16 * t ..][0..16]) |h| ss = @mulAdd(f32, f32of(h), f32of(h), ss);
-            lane.* = ss;
+        var lanes: [32]f32 = undefined;
+        for (0..4) |block| {
+            const src = x[at + 128 * block ..][0..128];
+            var ss: V8 = @splat(0);
+            inline for (0..16) |i| {
+                var bf: @Vector(8, u16) = undefined;
+                inline for (0..8) |j| bf[j] = src[16 * j + i];
+                const f: V8 = @bitCast(@as(U8, bf) << @splat(16));
+                ss = @mulAdd(V8, f, f, ss);
+            }
+            lanes[block * 8 ..][0..8].* = ss;
         }
         var width: usize = 1;
         while (width < 32) : (width *= 2) {
@@ -176,6 +182,29 @@ fn sumSquares(x: []const u16) f32 {
         total += lanes[0];
     }
     return total;
+}
+
+test "RMS squares keep the sixteen-term chains and their pairwise reduction" {
+    var x: [2048]u16 = undefined;
+    var rng = std.Random.DefaultPrng.init(39);
+    for (&x) |*h| h.* = bf16of(rng.random().float(f32) * 0.0625);
+    x[0] = bf16of(256);
+
+    var total: f32 = 0;
+    for (0..x.len / 512) |block| {
+        var lanes: [32]V8 = undefined;
+        for (&lanes, 0..) |*lane, i| {
+            var sum: f32 = 0;
+            const start = block * 512 + i * 16;
+            for (x[start..][0..16]) |h| {
+                const f = f32of(h);
+                sum = @mulAdd(f32, f, f, sum);
+            }
+            lane.* = @splat(sum);
+        }
+        total += reduceChains(&lanes)[0];
+        try std.testing.expectEqual(@as(u32, @bitCast(total)), @as(u32, @bitCast(sumSquares(x[0 .. (block + 1) * 512]))));
+    }
 }
 
 /// metal::rsqrt's portable form: 1 / sqrt(x) through float64, rounded once to fp32.
