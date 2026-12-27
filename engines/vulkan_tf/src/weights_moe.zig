@@ -29,6 +29,17 @@ const loadScaleOrBiasU16 = weights.loadScaleOrBiasU16;
 const tensorAsScaleU16Bytes = weights.tensorAsScaleU16Bytes;
 const tiedLmHeadFromEmbed = weights.tiedLmHeadFromEmbed;
 
+fn packedExperts(ref: weights.BufferRef, n_experts: usize, n: usize, k: usize) StackedExpertWeight {
+    return .{
+        .storage = .qk4,
+        .w = ref,
+        .n_experts = @intCast(n_experts),
+        .n = @intCast(n),
+        .k = @intCast(k),
+        .scale_is_bf16 = false,
+    };
+}
+
 pub fn loadStacked3DExpert(
     arena: *WeightArena,
     pctx: *PackContext,
@@ -42,42 +53,12 @@ pub fn loadStacked3DExpert(
 ) !StackedExpertWeight {
     const total_n = std.math.mul(usize, n_experts, n) catch return error.ShapeMismatch;
     if (total_n == 0 or k == 0) return error.ShapeMismatch;
-    if (pctx.allow_pack and canon_key.len > 0) {
-        if (pctx.findCachedQk4(canon_key, total_n, k)) |ref| {
-            return .{
-                .storage = .qk4,
-                .w = ref,
-                .n_experts = @intCast(n_experts),
-                .n = @intCast(n),
-                .k = @intCast(k),
-                .group_size = 64,
-                .scale_is_bf16 = false,
-            };
-        }
-    }
-
     if (s_opt != null and b_opt != null) {
         const s = s_opt.?;
         const b = b_opt.?;
         const geom = try validateAffineQuantGeometry(total_n, k, w_t.bytes.len, s, b);
-
-        if (pctx.allow_pack and geom.bits == 4 and (geom.gs == 64 or geom.gs == 128) and (k % kpack.QK4_TILE_ELEMS) == 0) {
-            const sc = try tensorAsScaleU16Bytes(arena.a, s);
-            defer if (sc.owned) |ow| arena.a.free(ow);
-            const bi = try tensorAsScaleU16Bytes(arena.a, b);
-            defer if (bi.owned) |ow| arena.a.free(ow);
-            if (sc.is_bf16 == bi.is_bf16) {
-                const ref = try pctx.packQ4BytesToQk4(arena, canon_key, w_t.bytes, sc.bytes, bi.bytes, total_n, k, geom.gs, sc.is_bf16);
-                return .{
-                    .storage = .qk4,
-                    .w = ref,
-                    .n_experts = @intCast(n_experts),
-                    .n = @intCast(n),
-                    .k = @intCast(k),
-                    .group_size = 64,
-                    .scale_is_bf16 = false,
-                };
-            }
+        if (try geom.tryPackQk4(arena, pctx, canon_key, w_t.bytes, s, b, total_n, k)) |ref| {
+            return packedExperts(ref, n_experts, n, k);
         }
 
         const sb_same_fmt = (s.dtype != .f16) == (b.dtype != .f16);
@@ -124,6 +105,17 @@ pub fn loadStacked3DExpert(
     };
 }
 
+fn checkPackParam(t: st.Tensor, geom: weights.AffineQuantLayout, is_bf16: bool) !void {
+    const count = t.checkedElemCount() catch return error.ShapeMismatch;
+    if (count != geom.need_sb or t.rank == 0 or t.shape[t.rank - 1] != geom.groups) return error.ShapeMismatch;
+    const bf16 = switch (t.dtype) {
+        .bf16, .f32 => true,
+        .f16 => false,
+        else => return error.UnsupportedDType,
+    };
+    if (bf16 != is_bf16) return error.UnsupportedDType;
+}
+
 pub fn loadPerExpertStacked(
     arena: *WeightArena,
     pctx: *PackContext,
@@ -140,19 +132,6 @@ pub fn loadPerExpertStacked(
     const canon = std.fmt.bufPrint(&kb, "layers.{d}.{s}experts.{s}", .{ li, moe_pfx, proj_name }) catch return error.NameTooLong;
     const total_n = std.math.mul(usize, n_experts, n) catch return error.ShapeMismatch;
     if (total_n == 0 or k == 0) return error.ShapeMismatch;
-    if (pctx.allow_pack) {
-        if (pctx.findCachedQk4(canon, total_n, k)) |ref| {
-            return .{
-                .storage = .qk4,
-                .w = ref,
-                .n_experts = @intCast(n_experts),
-                .n = @intCast(n),
-                .k = @intCast(k),
-                .group_size = 64,
-                .scale_is_bf16 = false,
-            };
-        }
-    }
 
     var nb: [160]u8 = undefined;
     var b1: [160]u8 = undefined;
@@ -165,21 +144,29 @@ pub fn loadPerExpertStacked(
         const b0 = e0_b.?;
         const geom = try validateAffineQuantGeometry(n, k, e0_w.bytes.len, s0, b0);
         const s_ecount = geom.need_sb;
+        const is_bf16 = s0.dtype != .f16;
+        const sb0_same_fmt = is_bf16 == (b0.dtype != .f16);
+        const pack = pctx.allow_pack and geom.canPackQk4(k) and sb0_same_fmt;
 
-        // Validate every expert layout before any allocation or fast-path upload.
+        // Check every expert before reusing the stack, without copying its weights on a hit.
         for (0..n_experts) |e| {
-            if (e == 0) continue;
             const ew = try getLayer(ckpt, &nb, prefix, li, std.fmt.bufPrint(&b1, "{s}experts.{d}.{s}.weight", .{ moe_pfx, e, proj_name }) catch return error.NameTooLong);
             if (ew.bytes.len != e0_w.bytes.len) return error.ShapeMismatch;
             const es = try getLayer(ckpt, &nb, prefix, li, std.fmt.bufPrint(&b1, "{s}experts.{d}.{s}.scales", .{ moe_pfx, e, proj_name }) catch return error.NameTooLong);
             const eb = try getLayer(ckpt, &nb, prefix, li, std.fmt.bufPrint(&b1, "{s}experts.{d}.{s}.biases", .{ moe_pfx, e, proj_name }) catch return error.NameTooLong);
-            const es_elems = es.checkedElemCount() catch return error.ShapeMismatch;
-            const eb_elems = eb.checkedElemCount() catch return error.ShapeMismatch;
-            if (es_elems < s_ecount or eb_elems < s_ecount) return error.ShapeMismatch;
+            if (pack) {
+                try checkPackParam(es, geom, is_bf16);
+                try checkPackParam(eb, geom, is_bf16);
+            } else {
+                const es_elems = es.checkedElemCount() catch return error.ShapeMismatch;
+                const eb_elems = eb.checkedElemCount() catch return error.ShapeMismatch;
+                if (es_elems < s_ecount or eb_elems < s_ecount) return error.ShapeMismatch;
+            }
         }
 
-        const is_bf16 = (s0.dtype != .f16);
-        const sb0_same_fmt = (s0.dtype != .f16) == (b0.dtype != .f16);
+        if (pack) {
+            if (pctx.findCachedQk4(canon, total_n, k)) |ref| return packedExperts(ref, n_experts, n, k);
+        }
         if (geom.bits == 4 and (geom.gs == 32 or geom.gs == 64 or geom.gs == 128) and sb0_same_fmt) {
             const w_esize = e0_w.bytes.len;
             const all_w = try arena.a.alloc(u8, std.math.mul(usize, n_experts, w_esize) catch return error.ShapeMismatch);
@@ -206,17 +193,9 @@ pub fn loadPerExpertStacked(
                 @memcpy(std.mem.sliceAsBytes(all_b[e * s_ecount ..][0..s_ecount]), bi.bytes);
             }
 
-            if (pctx.allow_pack and (geom.gs == 64 or geom.gs == 128) and (k % kpack.QK4_TILE_ELEMS) == 0) {
+            if (pack) {
                 const ref = try pctx.packQ4BytesToQk4(arena, canon, all_w, std.mem.sliceAsBytes(all_s), std.mem.sliceAsBytes(all_b), total_n, k, geom.gs, is_bf16);
-                return .{
-                    .storage = .qk4,
-                    .w = ref,
-                    .n_experts = @intCast(n_experts),
-                    .n = @intCast(n),
-                    .k = @intCast(k),
-                    .group_size = 64,
-                    .scale_is_bf16 = false,
-                };
+                return packedExperts(ref, n_experts, n, k);
             }
 
             return .{
