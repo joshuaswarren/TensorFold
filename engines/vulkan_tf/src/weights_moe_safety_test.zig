@@ -6,6 +6,158 @@ const model_init = @import("model_init.zig");
 const os = @import("os.zig");
 const st = @import("safetensors.zig");
 const weights = @import("weights.zig");
+const gpu = @import("gpu.zig");
+const pcache = @import("pack_cache.zig");
+
+fn cachedProjection(cache: *pcache.PackCache, key: []const u8) !void {
+    try cache.putEntry(key, .{
+        .ref = .{ .gpu_addr = 0x8000 },
+        .n = 2,
+        .k = 256,
+        .byte_len = @import("kernels_pack.zig").qk4ByteSize(2, 256),
+    });
+}
+
+test "mixed precision: a QK4 cache entry cannot replace BF16 attention or an 8-bit router" {
+    const a = std.testing.allocator;
+    var cache: pcache.PackCache = .{ .a = a, .ctx = undefined, .fingerprint = 0 };
+    defer cache.deinit();
+    try cachedProjection(&cache, "layers.0.self_attn.q_proj");
+    try cachedProjection(&cache, "layers.0.mlp.gate");
+    var pack: weights.PackContext = .{ .a = a, .ctx = undefined, .cache = &cache, .writer = undefined };
+    var arena: weights.WeightArena = .{ .a = a, .ctx = undefined, .slab_cap = 0 };
+    defer arena.ext_shards.deinit(a);
+    var bytes: [1568]u8 = @splat(0);
+    try arena.ext_shards.append(a, .{
+        .base = @intFromPtr(&bytes),
+        .len = bytes.len,
+        .buf = .{ .gpu_addr = 0x1000, .len = bytes.len },
+    });
+    var ckpt: st.Checkpoint = .{ .a = a };
+    defer ckpt.tensors.deinit(a);
+    try ckpt.tensors.put(a, "layers.0.self_attn.q_proj.weight", .{
+        .bytes = bytes[0..1024],
+        .dtype = .bf16,
+        .shape = .{ 2, 256, 0, 0, 0, 0 },
+        .rank = 2,
+    });
+    try ckpt.tensors.put(a, "layers.0.mlp.gate.weight", .{
+        .bytes = bytes[1024..1536],
+        .dtype = .u32,
+        .shape = .{ 2, 64, 0, 0, 0, 0 },
+        .rank = 2,
+    });
+    const scales: st.Tensor = .{ .bytes = bytes[1536..1552], .dtype = .bf16, .shape = .{ 2, 4, 0, 0, 0, 0 }, .rank = 2 };
+    var biases = scales;
+    biases.bytes = bytes[1552..];
+    try ckpt.tensors.put(a, "layers.0.mlp.gate.scales", scales);
+    try ckpt.tensors.put(a, "layers.0.mlp.gate.biases", biases);
+
+    const q = try weights.loadLinearLayer(&arena, &pack, &ckpt, "", 0, "self_attn.q_proj", 2, 256);
+    const gate = try weights.loadLinearLayer(&arena, &pack, &ckpt, "", 0, "mlp.gate", 2, 256);
+    try std.testing.expectEqual(.bf16, q.kind);
+    try std.testing.expectEqual(0x1000, q.w.gpu_addr);
+    try std.testing.expectEqual(.q8, gate.kind);
+    try std.testing.expectEqual(8, gate.bits);
+    try std.testing.expectEqual(0x1400, gate.w.gpu_addr);
+    try std.testing.expectEqual(0x1600, gate.scales.gpu_addr);
+    try std.testing.expectEqual(0x1610, gate.biases.gpu_addr);
+    try std.testing.expectEqual(0, pack.cache_hits);
+}
+
+test "mixed precision: stacked 3-bit experts use their own codes beside a cached 4-bit projection" {
+    const a = std.testing.allocator;
+    const up = "layers.0.mlp.switch_mlp.up_proj";
+    const down = "layers.0.mlp.switch_mlp.down_proj";
+    var cache: pcache.PackCache = .{ .a = a, .ctx = undefined, .fingerprint = 0 };
+    defer cache.deinit();
+    try cachedProjection(&cache, up);
+    try cachedProjection(&cache, down);
+    var pack: weights.PackContext = .{ .a = a, .ctx = undefined, .cache = &cache, .writer = undefined };
+
+    // A coherent host slab with no outstanding submissions exercises the upload without a Vulkan device.
+    var ctx: gpu.Context = undefined;
+    ctx.tick = 0;
+    ctx.waited_tick = 0;
+    ctx.uncertain_submission = false;
+    var slab: [512]u16 = @splat(0);
+    var arena: weights.WeightArena = .{
+        .a = a,
+        .ctx = &ctx,
+        .slab_cap = @sizeOf(@TypeOf(slab)),
+        .cur_slab = .{ .ptr = @ptrCast(&slab), .len = @sizeOf(@TypeOf(slab)), .coherent = true },
+    };
+    const codes: [256]u8 = @splat(0xff);
+    const ones: [8]u16 = @splat(0x3f80);
+    const sb: st.Tensor = .{ .bytes = std.mem.sliceAsBytes(&ones), .dtype = .bf16, .shape = .{ 2, 1, 4, 0, 0, 0 }, .rank = 3 };
+    const w3: st.Tensor = .{ .bytes = codes[0..192], .dtype = .u32, .shape = .{ 2, 1, 24, 0, 0, 0 }, .rank = 3 };
+    const w4: st.Tensor = .{ .bytes = &codes, .dtype = .u32, .shape = .{ 2, 1, 32, 0, 0, 0 }, .rank = 3 };
+    const low = try weights.loadStacked3DExpert(&arena, &pack, up, w3, sb, sb, 2, 1, 256);
+    try std.testing.expectEqual(.bf16, low.storage);
+    for (slab) |value| try std.testing.expectEqual(0x4100, value); // 7 * 1 + 1 in BF16.
+    const packed_down = try weights.loadStacked3DExpert(&arena, &pack, down, w4, sb, sb, 2, 1, 256);
+    try std.testing.expectEqual(.qk4, packed_down.storage);
+    try std.testing.expectEqual(0x8000, packed_down.w.gpu_addr);
+    try std.testing.expectEqual(1, pack.cache_hits);
+}
+
+test "mixed precision: check QK4 parameters without converting f32 scales on a hit" {
+    const a = std.testing.allocator;
+    var cache: pcache.PackCache = .{ .a = a, .ctx = undefined, .fingerprint = 0 };
+    defer cache.deinit();
+    try cachedProjection(&cache, "lm_head");
+    var pack: weights.PackContext = .{ .a = a, .ctx = undefined, .cache = &cache, .writer = undefined };
+    var failing = std.testing.FailingAllocator.init(a, .{ .fail_index = 0 });
+    var arena: weights.WeightArena = .{ .a = failing.allocator(), .ctx = undefined, .slab_cap = 0 };
+    const codes: [256]u8 = @splat(0);
+    const params: [8]f32 = @splat(1);
+    const w: st.Tensor = .{ .bytes = &codes, .dtype = .u32, .shape = .{ 2, 32, 0, 0, 0, 0 }, .rank = 2 };
+    const s: st.Tensor = .{ .bytes = std.mem.sliceAsBytes(&params), .dtype = .f32, .shape = .{ 2, 4, 0, 0, 0, 0 }, .rank = 2 };
+    const hit = try weights.loadLinearFromTensors(&arena, &pack, "lm_head", w, s, s, 2, 256);
+    try std.testing.expectEqual(.qk4, hit.kind);
+    try std.testing.expectEqual(0x8000, hit.w.gpu_addr);
+    try std.testing.expect(!failing.has_induced_failure);
+
+    var bad = s;
+    bad.shape = .{ 4, 2, 0, 0, 0, 0 };
+    try std.testing.expectError(error.ShapeMismatch, weights.loadLinearFromTensors(&arena, &pack, "lm_head", w, s, bad, 2, 256));
+    try std.testing.expectEqual(1, pack.cache_hits);
+}
+
+test "mixed precision: a cached expert stack still checks the second expert's layout" {
+    const a = std.testing.allocator;
+    var cache: pcache.PackCache = .{ .a = a, .ctx = undefined, .fingerprint = 0 };
+    defer cache.deinit();
+    try cachedProjection(&cache, "layers.0.mlp.experts.gate_proj");
+    var pack: weights.PackContext = .{ .a = a, .ctx = undefined, .cache = &cache, .writer = undefined };
+    var arena: weights.WeightArena = .{ .a = a, .ctx = undefined, .slab_cap = 0 };
+    var ckpt: st.Checkpoint = .{ .a = a };
+    defer ckpt.tensors.deinit(a);
+    const bytes: [128]u8 = @splat(0);
+    const w: st.Tensor = .{ .bytes = &bytes, .dtype = .u32, .shape = .{ 1, 32, 0, 0, 0, 0 }, .rank = 2 };
+    const sb: st.Tensor = .{ .bytes = bytes[0..8], .dtype = .bf16, .shape = .{ 1, 4, 0, 0, 0, 0 }, .rank = 2 };
+    inline for (.{ "layers.0.mlp.experts.0.gate_proj", "layers.0.mlp.experts.1.gate_proj" }) |key| {
+        try ckpt.tensors.put(a, key ++ ".weight", w);
+        try ckpt.tensors.put(a, key ++ ".scales", sb);
+        try ckpt.tensors.put(a, key ++ ".biases", sb);
+    }
+    const second = ckpt.tensors.getPtr("layers.0.mlp.experts.1.gate_proj.weight").?;
+    second.bytes = bytes[0..96];
+    second.shape[1] = 24;
+    try std.testing.expectError(error.ShapeMismatch, weights.loadPerExpertStacked(&arena, &pack, &ckpt, "", 0, "mlp.", "gate_proj", 2, 1, 256));
+    second.* = w;
+    const scales = ckpt.tensors.getPtr("layers.0.mlp.experts.1.gate_proj.scales").?;
+    scales.shape = .{ 2, 2, 0, 0, 0, 0 };
+    try std.testing.expectError(error.ShapeMismatch, weights.loadPerExpertStacked(&arena, &pack, &ckpt, "", 0, "mlp.", "gate_proj", 2, 1, 256));
+    scales.* = sb;
+    scales.dtype = .f16;
+    try std.testing.expectError(error.UnsupportedDType, weights.loadPerExpertStacked(&arena, &pack, &ckpt, "", 0, "mlp.", "gate_proj", 2, 1, 256));
+    try std.testing.expectEqual(0, pack.cache_hits);
+    scales.* = sb;
+    const hit = try weights.loadPerExpertStacked(&arena, &pack, &ckpt, "", 0, "mlp.", "gate_proj", 2, 1, 256);
+    try std.testing.expectEqual(.qk4, hit.storage);
+    try std.testing.expectEqual(1, pack.cache_hits);
+}
 
 test "quantized loaders refuse non-divisible k/groups and invalid geometry" {
     const a = std.testing.allocator;
