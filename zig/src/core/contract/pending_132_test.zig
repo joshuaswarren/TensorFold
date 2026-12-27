@@ -106,3 +106,20 @@ test "compiler receipts: Qwen BF16 rows keep measured 13.0 usage, 13.3's receipt
         try std.testing.expectEqualDeep(receipt133(row.launch.name).?, registry.usageFor(row, .{ .major = 13, .minor = 3 }));
     }
 }
+
+test "prompt16 FP8 small-row: nvcc 13.3 receipt keeps SM120 at the merged tile's 56 registers" {
+    const row = for (registry.all_cuda) |r| {
+        if (std.mem.eql(u8, r.launch.name, "prompt16 FP8 small-row")) break r;
+    } else return error.MissingSmallmRecord;
+    const want: [5]limits.Usage = .{
+        .{ .regs = 80, .static = 0, .bound = 128 },
+        .{ .regs = 80, .static = 0, .bound = 128 },
+        .{ .regs = 80, .static = 0, .bound = 128 },
+        .{ .regs = 56, .static = 0, .bound = 128 },
+        .{ .regs = 56, .static = 0, .bound = 128 },
+    };
+    try std.testing.expectEqualDeep(want, registry.usageFor(row, null));
+    try std.testing.expectEqualDeep(registry.none, registry.usageFor(row, .{ .major = 13, .minor = 2 }));
+    try std.testing.expectEqualDeep(want, registry.usageFor(row, .{ .major = 13, .minor = 3 }));
+    try std.testing.expectEqualDeep(registry.none, registry.usageFor(row, .{ .major = 13, .minor = 4 }));
+}
