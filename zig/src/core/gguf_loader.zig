@@ -253,7 +253,12 @@ pub const Loaded = struct {
             };
             built = i + 1;
             by_gguf.putAssumeCapacity(gguf_copy, i);
-            by_native.putAssumeCapacity(native_copy, i);
+            if (by_native.fetchPutAssumeCapacity(native_copy, i)) |previous| {
+                problem.* = try std.fmt.allocPrint(pa, "GGUF: tensors '{s}' and '{s}' both map to '{s}'", .{
+                    weights[previous.value].gguf_name, t.name, native_copy,
+                });
+                return error.Refused;
+            }
         }
 
         return .{

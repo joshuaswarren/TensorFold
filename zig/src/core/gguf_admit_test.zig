@@ -98,6 +98,7 @@ pub const DenseSpec = struct {
     norm_kind: g.TensorKind = .f32,
     tied: bool = false,
     qk_norm: bool = false,
+    post_attention_norm: bool = false,
     /// Full name of one tensor to leave out; its data range stays behind as a gap.
     omit: ?[]const u8 = null,
     rope_scaling: ?g.Value = null,
@@ -200,6 +201,8 @@ pub fn buildDenseGguf(gpa: std.mem.Allocator, spec: DenseSpec) ![]u8 {
     for (0..spec.layers) |l| {
         try addT(a, &descs, &cursor, try std.fmt.allocPrint(a, "blk.{d}.attn_norm.weight", .{l}), &.{spec.hidden}, spec.norm_kind);
         try addT(a, &descs, &cursor, try std.fmt.allocPrint(a, "blk.{d}.ffn_norm.weight", .{l}), &.{spec.hidden}, spec.norm_kind);
+        if (spec.post_attention_norm)
+            try addT(a, &descs, &cursor, try std.fmt.allocPrint(a, "blk.{d}.post_attention_norm.weight", .{l}), &.{spec.hidden}, spec.norm_kind);
         try addT(a, &descs, &cursor, try std.fmt.allocPrint(a, "blk.{d}.attn_q.weight", .{l}), &.{ spec.hidden, q_dim }, spec.weight_kind);
         try addT(a, &descs, &cursor, try std.fmt.allocPrint(a, "blk.{d}.attn_k.weight", .{l}), &.{ spec.hidden, kv_dim }, spec.weight_kind);
         try addT(a, &descs, &cursor, try std.fmt.allocPrint(a, "blk.{d}.attn_v.weight", .{l}), &.{ spec.hidden, kv_dim }, spec.weight_kind);
@@ -426,6 +429,27 @@ fn loadTrial(a: std.mem.Allocator, bytes: []const u8) !void {
     try t.expect(loaded.get("model.embed_tokens.weight") != null);
     try t.expect(loaded.get("model.layers.0.self_attn.q_proj.weight") != null);
     try t.expect(loaded.lmHead() != null);
+}
+
+test "GGUF loader: either norm alias loads alone but both cannot name the same weight" {
+    const gpa = t.allocator;
+    for ([_]?[]const u8{ "blk.0.ffn_norm.weight", "blk.0.post_attention_norm.weight", null }) |omit| {
+        const bytes = try buildDenseGguf(gpa, .{ .post_attention_norm = true, .omit = omit });
+        defer gpa.free(bytes);
+        var doc = try g.Document.parse(gpa, bytes, .{});
+        defer doc.deinit();
+        var problem: []const u8 = "";
+        defer if (problem.len != 0) gpa.free(problem);
+        const result = loader.Loaded.loadFromDocument(gpa, &doc, gpa, &problem);
+        if (omit != null) {
+            var loaded = try result;
+            defer loaded.deinit();
+            try t.expect(loaded.get("model.layers.0.post_attention_layernorm.weight") != null);
+        } else {
+            try t.expectError(error.Refused, result);
+            try t.expectEqualStrings("GGUF: tensors 'blk.0.ffn_norm.weight' and 'blk.0.post_attention_norm.weight' both map to 'model.layers.0.post_attention_layernorm.weight'", problem);
+        }
+    }
 }
 
 test "GGUF loader: canonical mapping and OOM cleanup release every allocation" {
