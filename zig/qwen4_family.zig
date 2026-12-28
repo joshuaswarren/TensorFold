@@ -6,6 +6,7 @@ pub const Problem = family.Problem;
 pub const graph = family.graph;
 pub const weights = family.weights;
 pub const reader = family.reader;
+pub const mlx_affine4 = @import("src/families/qwen4/mlx_affine4.zig");
 test {
     _ = family;
 }

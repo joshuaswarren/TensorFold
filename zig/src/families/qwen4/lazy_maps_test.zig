@@ -95,6 +95,113 @@ const Pair = struct {
     }
 };
 
+// mlx-community/Qwen4-35B-A3B-4bit, revision 8f55c0174eea7d6ee46ccaefdc1b59b219800209.
+test "Qwen4 lazy maps: MLX affine4 MoE keeps expert axes, fused HC rows and per-head PLE" {
+    if (comptime !supported) return error.SkipZigTest;
+    const t = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(a);
+    defer arena.deinit();
+    const mem = arena.allocator();
+    var problem: cfg.Problem = .{};
+    var c = try cfg.parse(a, @embedFile("fixtures/mlx-community-35b-a3b-affine4.json"), &problem);
+    defer c.deinit();
+    try t.expect(c.vision and c.ple[1] and c.experts == 256);
+    c.layers = 1;
+    c.hidden = 128;
+    c.vocab = 64;
+    c.intermediate = 64;
+    c.experts = 16;
+    c.lowrank = 64;
+    c.key_heads = 1;
+    c.value_heads = 1;
+    c.key_dim = 64;
+    c.value_dim = 64;
+    c.ple[0] = true;
+    c.ple_dim = 256;
+    c.ngram_heads = 1;
+    c.ngram_vocab = 17;
+    c.ple_eos = 0;
+
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(t.io, ".", mem);
+    const mlx = @import("mlx_affine4.zig");
+    var sink: fixture.Sink = .{ .a = mem, .c = &c, .broken = false };
+    try mlx.walk(&c, &sink, &problem);
+    const items = sink.list.items;
+    const table = "model.layers.0.ple.ple_embedding.ngram_embedding";
+    const hc = "model.layers.0.attn_hyper_connection";
+    const down = "model.layers.0.mlp.switch_mlp.down_proj";
+    for (items) |*item| {
+        if (std.mem.eql(u8, item.name, table ++ ".1.weight")) {
+            const bytes = try mem.dupe(u8, item.bytes);
+            bytes[0] = 0xf0;
+            item.bytes = bytes;
+        }
+        if (std.mem.eql(u8, item.name, table ++ ".1.scales")) {
+            const bytes = try mem.dupe(u8, item.bytes);
+            std.mem.writeInt(u16, bytes[2..4], 0x4000, .little);
+            item.bytes = bytes;
+        }
+        if (std.mem.eql(u8, item.name, hc ++ ".input_mix_weight_down.weight")) {
+            const bytes = try mem.dupe(u8, item.bytes);
+            @memset(bytes[64 * 256 ..], 0xab);
+            item.bytes = bytes;
+        }
+    }
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "model.safetensors", .data = try fixture.image(mem, items, null) });
+    for ([_]bool{ false, true }) |lazy| {
+        var loader = try mlx.open(a, t.io, dir, &c, lazy, &problem);
+        defer loader.close();
+        var row: [128]u16 = undefined;
+        try loader.lookup("model.embed_tokens", 63, &row);
+        try t.expectEqualSlices(u16, &(@as([128]u16, @splat(0x3f00))), &row);
+        try loader.lookup(table, 16, &row);
+        try t.expectEqual(0x3f00, row[127]);
+        try loader.lookup(table, 17, &row);
+        // Codes 0 and 15 with bias -0.5, then scale 2 on group 1.
+        try t.expectEqualSlices(u16, &.{ 0xbf00, 0x4168 }, row[0..2]);
+        try t.expectEqualSlices(u16, &(@as([62]u16, @splat(0x3f00))), row[2..64]);
+        try t.expectEqualSlices(u16, &(@as([64]u16, @splat(0x3fc0))), row[64..]);
+        try t.expectError(error.TokenOutOfRange, loader.lookup(table, 36, &row));
+        try t.expectError(error.Qwen4LookupShape, loader.lookup(table, 0, row[0..64]));
+        if (lazy) for (loader.checkpoint.files.items) |file| try t.expectEqual(0, file.lazy.?.views.count());
+        try t.expect((try loader.checkpoint.get("model.layers.0.mlp.gate.weight")).is(.bf16, &.{ 16, 128 }));
+        try t.expect((try loader.checkpoint.get("model.layers.0.linear_attn.conv1d.weight")).is(.bf16, &.{ 192, 4, 1 }));
+        const expert = try loader.matrix(down);
+        try t.expect(expert.weight.is(.u32, &.{ 16, 128, 8 }));
+        try t.expect(expert.biases.is(.bf16, &.{ 16, 128, 1 }));
+        try t.expectEqual(0x11, expert.weight.bytes[expert.weight.bytes.len - 1]);
+        const mix = try loader.matrix(hc ++ ".input_mix_weight_down");
+        const inject = try loader.matrix(hc ++ ".block_inject_weight");
+        try t.expectEqual(64, mix.weight.shape[0]);
+        try t.expectEqual(0x11, mix.weight.bytes[mix.weight.bytes.len - 1]);
+        try t.expectEqual(4, inject.weight.shape[0]);
+        try t.expectEqual(0xab, inject.weight.bytes[0]);
+        try t.expectEqual(4 * 8 * 2, inject.scales.bytes.len);
+    }
+    c.quant.default.group = 32;
+    try t.expectError(error.UnsupportedQwen4, mlx.open(a, t.io, dir, &c, true, &problem));
+    c.quant.default.group = 64;
+    for (items) |*item| if (std.mem.eql(u8, item.name, down ++ ".biases")) {
+        std.mem.swap(usize, &item.shape.dims[0], &item.shape.dims[1]);
+        try tmp.dir.writeFile(t.io, .{ .sub_path = "model.safetensors", .data = try fixture.image(mem, items, null) });
+        try t.expectError(error.UnsupportedQwen4, mlx.open(a, t.io, dir, &c, false, &problem));
+        try t.expectEqualStrings(down ++ ".biases", problem.name());
+        std.mem.swap(usize, &item.shape.dims[0], &item.shape.dims[1]);
+        item.dtype = "F16";
+        try tmp.dir.writeFile(t.io, .{ .sub_path = "model.safetensors", .data = try fixture.image(mem, items, null) });
+        try t.expectError(error.UnsupportedQwen4, mlx.open(a, t.io, dir, &c, false, &problem));
+        try t.expectEqualStrings(down ++ ".biases", problem.name());
+        item.name = "misnamed.biases";
+        try tmp.dir.writeFile(t.io, .{ .sub_path = "model.safetensors", .data = try fixture.image(mem, items, null) });
+        try t.expectError(error.UnsupportedQwen4, mlx.open(a, t.io, dir, &c, true, &problem));
+        try t.expectEqualStrings(down ++ ".biases", problem.name());
+        return;
+    };
+    return error.MissingTensor;
+}
+
 test "Qwen4 lazy maps: MLX4 MLX8 FP8 NVFP4 and BF16 folders place the same bytes and keep no tensor mapped" {
     if (comptime !supported) return error.SkipZigTest;
     for ([_][]const u8{

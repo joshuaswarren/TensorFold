@@ -4,7 +4,7 @@ const cfg = @import("config.zig");
 const weights = @import("weights.zig");
 const ngram = @import("hybrid_ngram");
 pub const Item = struct { name: []const u8, shape: weights.Shape, bytes: []const u8, dtype: []const u8 };
-const Sink = struct {
+pub const Sink = struct {
     a: std.mem.Allocator,
     c: *const cfg.Config,
     broken: bool,
@@ -15,14 +15,15 @@ const Sink = struct {
         try s.list.append(s.a, .{ .name = try std.fmt.allocPrint(s.a, "{s}.{s}", .{ stem, tail }), .shape = shape, .dtype = dtype, .bytes = bytes });
     }
     fn packedMatrix(s: *@This(), name: []const u8, w: weights.Want) !void {
-        const n = w.shape.dims[0];
-        const k = w.shape.dims[1];
+        const last = w.shape.rank - 1;
+        const n = if (last == 2) w.shape.dims[0] * w.shape.dims[1] else w.shape.dims[0];
+        const k = w.shape.dims[last];
         const f = w.recipe.format;
         const mlx = f == .mlx4 or f == .mlx8;
         const bytes = try s.a.alloc(u8, n * k / (if (f == .mlx4 or f == .nvfp4) @as(usize, 2) else 1));
         @memset(bytes, if (f == .mlx4) 0x11 else if (f == .mlx8) 1 else if (f == .fp8) 0x38 else 0x22);
         var shape = w.shape;
-        shape.dims[1] = if (mlx) k / (if (f == .mlx4) @as(usize, 8) else 4) else if (f == .nvfp4) k / 2 else k;
+        shape.dims[last] = if (mlx) k / (if (f == .mlx4) @as(usize, 8) else 4) else if (f == .nvfp4) k / 2 else k;
         try s.item(name, "weight", shape, if (mlx) "U32" else if (f == .fp8) "F8_E4M3" else "U8", bytes);
         if (mlx) {
             const sc = try s.a.alloc(u8, n * (k / w.recipe.group) * 2);
@@ -31,7 +32,7 @@ const Sink = struct {
                 std.mem.writeInt(u16, sc[2 * i ..][0..2], 0x3f80, .little);
                 std.mem.writeInt(u16, bi[2 * i ..][0..2], 0xbf00, .little);
             }
-            shape.dims[1] = k / w.recipe.group;
+            shape.dims[last] = k / w.recipe.group;
             try s.item(name, "scales", shape, "BF16", sc);
             try s.item(name, "biases", shape, "BF16", bi);
         } else {
