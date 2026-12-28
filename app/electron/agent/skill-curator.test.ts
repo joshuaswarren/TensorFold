@@ -62,3 +62,29 @@ assert.equal(toolResult.title, 'Skill curator')
 assert.match(toolResult.output, /Duplicate skill name/)
 assert.match(toolResult.output, /empty-command/)
 console.log('ok skill_curator is exposed as a read-only tool')
+
+{
+  const enabled = { ...skills[0], name: 'Ship', description: 'Release.', trigger: '  tag a build  ', updatedAt: now }
+  const inventory = [enabled, { ...skills[1], trigger: '  ' }, { ...skills[3], trigger: 'hidden' }]
+  const list = await executeTool('skills_list', {}, { cwd: '/repo', skills: inventory })
+  assert.equal(list.ok, true)
+  assert.equal(list.output, '- Ship: Release. — Use when: tag a build\n- release-flow: Duplicate release instructions.')
+  const { totals } = buildSkillCurationReport({ skills: inventory, now })
+  assert.equal(totals.enabledSkills, 2)
+  assert.equal(totals.skillListChars, list.output.length)
+  assert.equal(totals.skillListEstimatedTokens, Math.ceil(list.output.length / 4))
+  const curator = await executeTool('skill_curator', {}, { cwd: '/repo', skills: inventory })
+  assert.equal(curator.ok, true)
+  assert.ok(curator.output.includes(`Skill summaries: ${list.output.length} characters, about ${totals.skillListEstimatedTokens} tokens`))
+  console.log('ok skill_curator measures the rendered skills_list including triggers and separators')
+}
+
+{
+  for (const inventory of [undefined, [skills[3]]]) {
+    const empty = buildSkillCurationReport({ skills: inventory, now })
+    assert.equal(empty.totals.skillListChars, 0)
+    assert.equal(empty.totals.skillListEstimatedTokens, 0)
+    assert.match(formatSkillCurationReport(empty), /Skill summaries: 0 characters, about 0 tokens/)
+  }
+  console.log('ok missing and disabled skills cost no summary budget')
+}

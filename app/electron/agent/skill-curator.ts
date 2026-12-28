@@ -1,3 +1,5 @@
+import { estimateTextTokens } from './context-governance'
+import { listSkills, renderSkillList } from './skill-access'
 import type { Command, Skill, SkillSuggestion } from './types'
 
 export type SkillCurationSeverity = 'high' | 'medium' | 'low'
@@ -24,6 +26,8 @@ export interface SkillCurationReport {
   totals: {
     skills: number
     enabledSkills: number
+    skillListChars: number
+    skillListEstimatedTokens: number
     commands: number
     pendingSuggestions: number
   }
@@ -136,10 +140,14 @@ export function buildSkillCurationReport(input: SkillCurationInput = {}): SkillC
     })
   }
 
+  const summaries = listSkills(skills)
+  const skillList = renderSkillList(summaries)
   return {
     totals: {
       skills: skills.length,
-      enabledSkills: skills.filter((skill) => skill.enabled !== false).length,
+      enabledSkills: summaries.length,
+      skillListChars: skillList.length,
+      skillListEstimatedTokens: estimateTextTokens(skillList),
       commands: commands.length,
       pendingSuggestions: pendingSuggestions.filter((suggestion) => suggestion.status === 'pending').length,
     },
@@ -151,6 +159,7 @@ export function formatSkillCurationReport(report: SkillCurationReport): string {
   const lines = [
     'Skill curator',
     `Artifacts: ${report.totals.enabledSkills}/${report.totals.skills} skills enabled; ${report.totals.commands} commands; ${report.totals.pendingSuggestions} pending suggestions`,
+    `Skill summaries: ${report.totals.skillListChars} characters, about ${report.totals.skillListEstimatedTokens} tokens`,
   ]
   if (!report.findings.length) return [...lines, 'No skill or command curation issues found.'].join('\n')
   lines.push(`Findings: ${report.findings.length}`)

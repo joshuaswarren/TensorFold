@@ -35,6 +35,10 @@ export function listSkills(skills: Skill[] | undefined): SkillSummary[] {
     }))
 }
 
+export function renderSkillList(summaries: SkillSummary[]): string {
+  return summaries.map((s) => `- ${s.name}: ${s.description || '(no description)'}`).join('\n')
+}
+
 /** Find an enabled skill by name ($-prefix and case-insensitive); null when absent/disabled. */
 export function viewSkill(skills: Skill[] | undefined, name: string): Skill | null {
   const key = norm(name)

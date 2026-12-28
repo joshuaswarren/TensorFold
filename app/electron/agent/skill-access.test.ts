@@ -1,6 +1,6 @@
 // Run: jiti electron/agent/skill-access.test.ts
 import assert from 'node:assert/strict'
-import { listSkills, parseSkillSections, renderSkillView, skillsForContext, viewSkill } from './skill-access.ts'
+import { listSkills, parseSkillSections, renderSkillList, renderSkillView, skillsForContext, viewSkill } from './skill-access.ts'
 import type { Skill } from './types'
 
 let passed = 0
@@ -53,6 +53,18 @@ console.log('skill-access tests:')
   const summaries = listSkills([withTrigger])
   assert.match(summaries[0].description, /Ship it safely — Use when: the user asks to deploy or release/)
   ok('listSkills: the trigger rides the summary so the agent picks well before viewing')
+}
+
+{
+  const list = listSkills([
+    skill({ trigger: '  ship a build  ' }),
+    skill({ name: 'Lint', description: '', trigger: 'check code' }),
+    skill({ name: '', id: 'review', description: '', trigger: '  ' }),
+    skill({ name: 'Off', enabled: false, trigger: 'never' }),
+  ])
+  assert.equal(renderSkillList(list), '- Deploy: how to deploy — Use when: ship a build\n- Lint: Use when: check code\n- review: (no description)')
+  assert.equal(renderSkillList([]), '')
+  ok('renderSkillList: trimmed triggers, fallback names and descriptions, and row separators')
 }
 
 {

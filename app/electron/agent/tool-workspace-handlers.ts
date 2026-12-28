@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { assertMemoryContribution } from '../../shared/thread-memory-policy'
 import { computeDiff, diffStat } from './diff'
-import { listSkills, viewSkill, renderSkillView } from './skill-access'
+import { listSkills, renderSkillList, viewSkill, renderSkillView } from './skill-access'
 import { blockedReadReason, blockedWriteReason } from './command-policy'
 import { commandOutputWithRedactionNotice } from './command-output-redaction'
 import { redactSecretValues } from './secret-detection'
@@ -103,7 +103,7 @@ export async function executeWorkspaceTool(name: string, args: Record<string, an
       case 'skills_list': {
         const list = listSkills(ctx.skills)
         if (!list.length) return { ok: true, title: 'Skills', output: 'No saved skills.' }
-        return { ok: true, title: 'Skills', meta: `${list.length}`, output: list.map((s) => `- ${s.name}: ${s.description || '(no description)'}`).join('\n') }
+        return { ok: true, title: 'Skills', meta: `${list.length}`, output: renderSkillList(list) }
       }
       case 'skill_view': {
         const skill = viewSkill(ctx.skills, String(args.name ?? ''))
