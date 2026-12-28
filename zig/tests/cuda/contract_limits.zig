@@ -109,6 +109,8 @@ pub fn image(name: []const u8) error{UnknownContractImage}![]const u8 {
     if (std.mem.eql(u8, name, "muse_glimmer_dflash2")) return &mg_dflash2_image.bytes;
     if (std.mem.eql(u8, name, "h3")) return &h3_image.bytes;
     if (std.mem.eql(u8, name, "flashnext_hcn")) return kk.flashnext_hcn;
+    inline for (.{ "flashnext_gdn_qwen4", "flashnext_batch_qwen4", "flashnext_hc_qwen4", "flashnext_hcn_qwen4" }) |n|
+        if (std.mem.eql(u8, name, n)) return @field(kk, n);
     if (std.mem.eql(u8, name, "h3_image_decoder")) return &h3_image_decoder.bytes;
     if (std.mem.eql(u8, name, "h3_image_prompt")) return &h3_image_prompt.bytes;
     if (std.mem.eql(u8, name, "thor_union")) return &thor_union_image.bytes;
@@ -140,6 +142,7 @@ pub fn image(name: []const u8) error{UnknownContractImage}![]const u8 {
     inline for (.{ "hy4_route", "hy4_rows", "hy4_dfly2_glue" }) |n| if (std.mem.eql(u8, name, n)) return @field(kk, n);
     if (std.mem.eql(u8, name, "fn_int4")) return kk.fn_int4;
     inline for (.{ "fitq_load", "fitq_rot", "fitq_dec", "fitq_pre", "fitq_fuse", "fitq_moe", "fitq_mix" }) |n| if (std.mem.eql(u8, name, n)) return @field(kk, n);
+    if (std.mem.eql(u8, name, "utq")) return kk.utq;
     if (std.mem.eql(u8, name, "hy4_engram_fp8")) return kk.hy4_engram_fp8;
     inline for (.{ "hy4_mla_paged", "hy4_mla_attn_paged", "hy4_mla_c2" }) |n| if (std.mem.eql(u8, name, n)) return @field(kk, n);
     if (std.mem.eql(u8, name, "hy4_index_paged")) return kk.hy4_index_paged;

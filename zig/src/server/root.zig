@@ -14,6 +14,7 @@ pub const serve = @import("serve.zig");
 pub const ServerGpa = @import("server_gpa.zig").ServerGpa;
 pub const idle_unload = @import("idle_unload.zig");
 pub const hub = @import("hub.zig");
+pub const tfimage_loader = @import("tfimage_loader.zig");
 pub const oecp = @import("oecp.zig");
 pub const tool_specs = @import("tool_specs.zig");
 pub const Server = server.Server;
@@ -35,6 +36,7 @@ test {
     _ = @import("media_job_routes.zig");
     _ = @import("media_job_routes_test.zig");
     _ = @import("startup_receipt.zig");
+    _ = @import("boot_trace.zig");
     _ = @import("kimi_prompt_test.zig");
     _ = @import("kimi_text_test.zig");
     _ = @import("kimi_reply_test.zig");
@@ -97,6 +99,7 @@ test {
     _ = @import("responses_ws_turn.zig");
     _ = @import("responses_ws_test.zig");
     _ = @import("realtime_voice_test.zig");
+    _ = @import("tfimage_loader.zig");
     @import("std").testing.refAllDecls(@This());
     _ = @import("json");
     _ = @import("std_options.zig");
@@ -105,8 +108,15 @@ test {
     _ = @import("reply_text.zig");
     _ = @import("reply_stops.zig");
     _ = @import("reply_incremental_test.zig");
+    _ = @import("fast_sse/detok_test.zig");
+    _ = @import("fast_sse/frame_test.zig");
+    _ = @import("fast_sse/stream_test.zig");
     _ = @import("recipient_reply_test.zig");
+    _ = @import("recipient_recovery_test.zig");
     _ = @import("recipient_cut_test.zig");
+    _ = @import("recipient_grammar_test.zig");
+    _ = @import("recipient_thinking_test.zig");
+    _ = @import("recipient_logprobs_test.zig");
     _ = @import("muse_schema_test.zig");
     _ = @import("tool_parse.zig");
     _ = @import("tool_protocol_security_test.zig");
@@ -116,6 +126,7 @@ test {
     _ = @import("tool_mistral.zig");
     _ = @import("tool_lfm2_stream_test.zig");
     _ = @import("tool_minimax.zig");
+    _ = @import("tool_minimax_route_test.zig");
     _ = @import("tool_stream.zig");
     _ = @import("tool_params.zig");
     _ = @import("tool_grammar.zig");
@@ -211,6 +222,7 @@ test {
     _ = @import("clef_systemone_test.zig");
     _ = @import("memory_routes.zig");
     _ = @import("process_memory.zig");
+    _ = @import("process_energy.zig");
     _ = @import("process_resident.zig");
     _ = @import("log.zig");
     _ = @import("log_test.zig");
@@ -258,6 +270,9 @@ test {
     _ = @import("tool_json_cut_routes_test.zig");
     _ = @import("tool_glm_stream_test.zig");
     _ = @import("tool_glm_commit_test.zig");
+    _ = @import("tool_prose_closer_http_test.zig");
+    _ = @import("tool_quoted_openers_http_test.zig");
+    _ = @import("tool_quoted_openers_test.zig");
     _ = @import("tool_span_close_test.zig");
     _ = @import("tool_glm_messages_test.zig");
     _ = @import("tool_dsml_stream_test.zig");
@@ -490,6 +505,7 @@ test {
 test {
     _ = @import("request_starts_turns_test.zig");
     _ = @import("prompt_memo_test.zig");
+    _ = @import("prompt_memo_snapshot_test.zig");
     _ = @import("glm_warm_cuts_test.zig");
     _ = @import("thinking_request_test.zig");
     _ = @import("reasoning_effort_auto_test.zig");

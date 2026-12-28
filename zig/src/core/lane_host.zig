@@ -459,6 +459,7 @@ pub const LaneHost = struct {
         if (!r.promptOnly() and lone.fits(h, job)) return lone.run(h, job, began, false);
         if (h.core.fills()) {
             h.filling.append(h.gpa, job.lending()) catch return h.drop(job, "out of memory"); // its kept state lent until its first call
+            @import("lane_host_prefix.zig").bookFill(h, job); // the ledger books each admitted fill, waiter or not
             return true;
         }
         load.calling(h, job);
@@ -590,4 +591,5 @@ test {
     _ = @import("lane_host_reply_keep.zig");
     _ = @import("lane_host_auto_serve_test.zig");
     _ = @import("lane_host_packed_prefill_test.zig");
+    _ = @import("lane_host_unified_test.zig");
 }

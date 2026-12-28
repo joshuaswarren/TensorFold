@@ -447,25 +447,11 @@ pub fn prepare(srv: *Server, cx: *Cx, initial: Input, gone: anytype) Failure!Pre
     if (request.handoff != null and input.max_tokens != null and input.max_tokens.? > 1)
         return cx.refuse("kv_transfer_params.mcdma_handoff: max_tokens/max_completion_tokens must be at most 1; this request exports a prompt state");
     if (request.handoff != null) request.max_tokens = @min(request.max_tokens, 1);
-    try srv.checkFeatures(cx, f, input.tools.len > 0, reasoning, rendered.ids, input.tools, &request);
+    try srv.checkFeatures(cx, f, input.tools.len > 0, reasoning, if (input.prompt == null) rendered.ids else &.{}, input.tools, &request);
     server_mod.nameStructure(input.format, &request);
     errdefer srv.release(false, request);
-    if (reasoning) {
-        const budget_field = f.get("thinking_budget");
-        const budget: i64 = if (budget_field != null and budget_field.?.truthy()) budget_field.?.int64() orelse 0 else srv.config.thinking_budget;
-        if (budget > 0 and !srv.info.capability(.thinking_budget))
-            return cx.refuse("thinking_budget is not supported by this native engine");
-        if (srv.think_close.len > 0) request.loop_guard = srv.config.loop_guard;
-        request.loop_stop = request.loop_guard and srv.config.loop_stop;
-        if ((budget > 0 or request.loop_guard) and srv.think_close.len > 0) {
-            if (budget > 0) request.think_budget = @intCast(@min(budget, std.math.maxInt(u32)));
-            request.think_close = srv.think_close;
-            request.think_end = srv.think_close_end;
-        }
-        @import("tool_think.zig").apply(&request, srv.config.tool_think_close and srv.info.capability(.thinking_budget) and (fields_mod.flag(f, "tool_call_required") orelse false), srv.think_close, srv.think_close_end);
-        // The answer quota is separate only on engines that enforce it.
-        if (srv.info.capability(.answer_limit)) @import("thinking_reserve.zig").apply(&request, srv.config.thinking_reserve, if (window > 0) window - n else std.math.maxInt(u32), srv.think_close_end);
-    }
+    const room = if (window > 0) window - n else std.math.maxInt(u32);
+    try @import("tool_think.zig").limit(srv, cx, f, &request, input.prompt == null, reasoning, room);
     request.logprobs = input.logprobs;
     request.prompt_logprobs = input.promptRows();
     if (input.kept_probs) request.logprobs = try @import("kept_probs.zig").admit(cx, &request);
@@ -524,11 +510,16 @@ pub fn generate(srv: *Server, cx: *Cx, prepared: Prepared, sink: ?Sink, gone: an
     defer gate.release();
     if (gate.decision == .skip) request.chunks = try srv.chunks.starts(a, request.prompt);
     const bound = if (input.execution_witness and srv.witness != null) try witness_reply.admit(srv, a, &request, stops_opt.strings) else null;
-    var gen: Generation = .{ .srv = srv, .a = a, .box = &box, .id = id, .asked = input.cancel, .reply_id = input.id, .seed = if (request.sampling) |v| v.seed else null, .report_seed = input.choices > 1, .sink = sink, .thinking = prepared.reasoning or (srv.text.vtable.format != .kimi and srv.info.capability(.reasoning) and reply_text.isChannel(srv.markers)), .chat = input.prompt == null, .stops = .{ .strings = stops_opt.strings }, .ignore_eos = stops_opt.ignore_eos, .ends = input.eos orelse srv.eos, .grammar = if (request.structure) |st| (if (st.after) |t| .{ .after = t } else .on) else .none, .max_tokens = if (input.prompt_only) 0 else request.max_tokens, .tools = input.tools, .token_ids = prepared.token_ids, .return_progress = request.return_progress, .lp = if (request.logprobs != null) .{ .positions = if (sink) |s| s.tokens != null else false, .opts = @import("kept_probs.zig").opts(input.logprobs, input.kept_probs, &request) } else null, .loop_stop = request.loop_stop, .single = fields_mod.flag(input.fields, "tool_call_single") orelse false, .loop_guard = @import("tool_loop_guard.zig").threshold(input.fields) != 0, .required = fields_mod.flag(input.fields, "tool_call_required") orelse false, .recover = input.prompt == null and request.structure == null, .deadline_ns = prepared.deadline_ns, .message_starts = request.message_starts, .keep_s = request.keep_s };
+    var gen: Generation = .{ .srv = srv, .a = a, .box = &box, .id = id, .received = received, .asked = input.cancel, .reply_id = input.id, .seed = if (request.sampling) |v| v.seed else null, .report_seed = input.choices > 1, .sink = sink, .thinking = prepared.reasoning or (srv.text.vtable.format != .kimi and srv.info.capability(.reasoning) and reply_text.isChannel(srv.markers)), .chat = input.prompt == null, .stops = .{ .strings = stops_opt.strings }, .ignore_eos = stops_opt.ignore_eos, .ends = input.eos orelse srv.eos, .grammar = if (request.structure) |st| (if (st.after) |t| .{ .after = t } else .on) else .none, .max_tokens = if (input.prompt_only) 0 else request.max_tokens, .tools = input.tools, .token_ids = prepared.token_ids, .return_progress = request.return_progress, .lp = if (request.logprobs != null) .{ .positions = if (sink) |s| s.tokens != null else false, .opts = @import("kept_probs.zig").opts(input.logprobs, input.kept_probs, &request) } else null, .loop_stop = request.loop_stop, .single = fields_mod.flag(input.fields, "tool_call_single") orelse false, .loop_guard = @import("tool_loop_guard.zig").threshold(input.fields) != 0, .required = fields_mod.flag(input.fields, "tool_call_required") orelse false, .recover = input.prompt == null and request.structure == null, .deadline_ns = prepared.deadline_ns, .message_starts = request.message_starts, .keep_s = request.keep_s };
     defer if (gen.incremental) |*s| s.deinit();
     gen.call_end = @import("chat_inkling2.zig").callEnd(srv, gen.required, request.structure);
     if (srv.recipients and input.prompt == null) gen.recipient = try recipient_reply.Reading.of(a, srv.text, request.prompt, input.tools, prepared.reasoning);
+    if (gen.recipient) |*r| if (request.structure) |st| {
+        r.holds = st.holds;
+    };
+    if (gen.lp) |*l| l.recipient = gen.recipient;
     if (@import("stream_tool_bridge.zig").eligible(&gen)) gen.incremental = try @import("stream_tool_bridge.zig").Stream.init(&gen);
+    gen.visible.source = srv.text.raw;
     var stop_hook: StopHook = .{ .srv = srv, .stops = .{ .strings = stops_opt.strings } };
     if (gen.incremental != null) {
         request.stop = null;

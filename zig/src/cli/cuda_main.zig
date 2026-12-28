@@ -54,6 +54,8 @@ const usage =
     \\       tensorfold info MODEL
     \\       tensorfold pull REPO[@REVISION]
     \\       tensorfold rm REPO[@REVISION] [--yes] [--dry-run]
+    \\       tensorfold delta diff OLD NEW -o PACK.tfdelta [--json]
+    \\       tensorfold delta apply OLD PACK.tfdelta -o NEW [--expect SHA256] [--json]
     \\       tensorfold tfq3 MODEL [--out DIR] [--profile 4b|3.5b|3b] [--dry-run]
     \\       tensorfold log [list|show ID|follow] [PATH] [--json]   (the request journal, read-only)
     \\       tensorfold tune --catalog|--show|--reset|--verify-profile PATH [--json]
@@ -62,6 +64,7 @@ const usage =
     \\       tensorfold lanes MODEL PROMPTS.json [--solo] [--max-tokens N] [--no-drafts] [sampling as run] [--report PATH]
     \\                (every prompt through the lane core at once, or one at a time with --solo)
     \\       tensorfold config validate FILE
+    \\       tensorfold image <build|inspect|verify> [flags]
     \\       tensorfold doctor [--json] [--port PORT] [--cache-dir DIR] [--spill-dir DIR]
     \\       tensorfold update [--check] [--version VER] [--allow-prerelease] [--base-url URL] [--json]
     \\       tensorfold cluster init|join|pair|up|check|status

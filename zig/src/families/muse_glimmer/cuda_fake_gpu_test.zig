@@ -377,22 +377,27 @@ pub const FakeGpu = struct {
         const sub = constPtrAs(u16, argVal(u64, p, 1));
         const pw = constPtrAs(u16, argVal(u64, p, 2));
         const tap = argVal(u64, p, 5);
-        const ntaps: i32 = argVal(i32, p, 6);
+        const ntaps: usize = @intCast(argVal(i32, p, 6));
         const ti = argVal(i32, p, 7);
-        const nw = constPtrAs(u16, argVal(u64, p, 8));
-        const no = ptrAs(u16, argVal(u64, p, 9));
+        const nw_addr = argVal(u64, p, 8);
+        const no_addr = argVal(u64, p, 9);
         const h: usize = @intCast(argVal(i32, p, 10));
+        const post_eps = argVal(f32, p, 11);
+        const next_eps = argVal(f32, p, 12);
+        var next_cent = argVal(i32, p, 13) != 0;
+        if (g.faults.force_centered_final and !next_cent) next_cent = true;
         const dt: Dtype = if (argVal(i32, p, 14) != 0) .fp16 else .bf16;
-        std.debug.assert(argVal(u64, p, 3) == 0 and h <= 64);
+        std.debug.assert(argVal(u64, p, 3) == 0);
         g.fused_count += 1;
-        if (tap != 0) g.tap_count += 1;
-        // Shared row body (issue 11758): the tap write is the only difference from execPostNorm.
-        const write_tap = tap != 0 and ti >= 0 and ti < ntaps;
+        if (tap != 0 and ti >= 0) g.tap_count += 1;
         for (0..rows) |r| {
-            ref.postNormResidual(res[r * h ..][0..h], sub[r * h ..][0..h], pw[0..h], nw[0..h], no[r * h ..][0..h], argVal(f32, p, 11), argVal(f32, p, 12), argVal(i32, p, 13) != 0, dt);
-            if (write_tap) for (0..h) |d| {
-                ptrAs(u16, tap)[(r * @as(usize, @intCast(ntaps)) + @as(usize, @intCast(ti))) * h + d] = ref.store16(res[r * h + d], dt);
-            };
+            const tap_slice: ?[]u16 = if (tap != 0 and ti >= 0)
+                ptrAs(u16, tap)[(r * ntaps + @as(usize, @intCast(ti))) * h ..][0..h]
+            else
+                null;
+            const nw: ?[]const u16 = if (nw_addr != 0) constPtrAs(u16, nw_addr)[0..h] else null;
+            const no: ?[]u16 = if (no_addr != 0) ptrAs(u16, no_addr)[r * h ..][0..h] else null;
+            ref.postNormResidualFull(res[r * h ..][0..h], sub[r * h ..][0..h], pw[0..h], tap_slice, nw, no, post_eps, next_eps, next_cent, dt);
         }
     }
 

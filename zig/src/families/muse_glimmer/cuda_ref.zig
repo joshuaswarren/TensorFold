@@ -95,46 +95,6 @@ fn blockSum256(vals: []const f32) f32 {
     return total;
 }
 
-/// Serial 16-warp join matching the shared post-norm row body's reduce512 (issue 11758).
-fn warpSum512(partials: *const [512]f32) f32 {
-    var total: f32 = 0.0;
-    for (0..16) |w| total += warpSum32(partials[w * 32 ..][0..32].*);
-    return total;
-}
-
-fn passF32(v: f32, dt: Dtype) f32 {
-    _ = dt;
-    return v;
-}
-
-/// The row body's float4 path (bf16, hidden%4==0, hidden/4<=2048): thread t covers quads t+512k for k<4.
-fn blockSum512(comptime T: type, vals: []const T, dtype: Dtype, comptime dec: fn (T, Dtype) f32) f32 {
-    const n = vals.len;
-    var partials: [512]f32 = @splat(0.0);
-    if (dtype == .bf16 and (n & 3) == 0 and (n >> 2) <= 2048) {
-        const h4 = n >> 2;
-        for (0..512) |tid| {
-            for (0..4) |k| {
-                const i = tid + k * 512;
-                if (i < h4) {
-                    const s = vals[i * 4 ..][0..4];
-                    const v0 = dec(s[0], dtype);
-                    const v1 = dec(s[1], dtype);
-                    const v2 = dec(s[2], dtype);
-                    const v3 = dec(s[3], dtype);
-                    partials[tid] = @mulAdd(f32, v0, v0, @mulAdd(f32, v1, v1, @mulAdd(f32, v2, v2, @mulAdd(f32, v3, v3, partials[tid]))));
-                }
-            }
-        }
-    } else {
-        for (vals, 0..) |x, i| {
-            const v = dec(x, dtype);
-            partials[i & 511] = @mulAdd(f32, v, v, partials[i & 511]);
-        }
-    }
-    return warpSum512(&partials);
-}
-
 fn blockSum256_16(vals: []const u16, dtype: Dtype) f32 {
     var partials: [256]f32 = @splat(0.0);
     for (vals, 0..) |raw, i| {
@@ -197,6 +157,72 @@ pub fn centeredRmsNorm16(x: []const u16, w: []const u16, out: []u16, eps: f32, d
     rmsNorm16(x, w, out, eps, true, dtype);
 }
 
+/// Exact 512-thread (16-warp) reduction matching post_norm_residual_body reduce512.
+pub fn blockSum512(vals: anytype, dtype: Dtype) f32 {
+    const Elem = std.meta.Elem(@TypeOf(vals));
+    const val = struct {
+        inline fn f(x: Elem, dt: Dtype) f32 {
+            return if (Elem == f32) x else load16(x, dt);
+        }
+    }.f;
+    var partials: [512]f32 = @splat(0.0);
+    if (dtype == .bf16 and (vals.len & 3) == 0 and (vals.len >> 2) <= 2048) {
+        for (0..vals.len >> 2) |i| {
+            const s0 = val(vals[i * 4 + 0], dtype);
+            const s1 = val(vals[i * 4 + 1], dtype);
+            const s2 = val(vals[i * 4 + 2], dtype);
+            const s3 = val(vals[i * 4 + 3], dtype);
+            partials[i & 511] = @mulAdd(f32, s0, s0, @mulAdd(f32, s1, s1, @mulAdd(f32, s2, s2, @mulAdd(f32, s3, s3, partials[i & 511]))));
+        }
+    } else {
+        for (vals, 0..) |raw, i| {
+            const v = val(raw, dtype);
+            partials[i & 511] = @mulAdd(f32, v, v, partials[i & 511]);
+        }
+    }
+    var total: f32 = 0.0;
+    for (0..16) |w| total += warpSum32(partials[w * 32 ..][0..32].*);
+    return total;
+}
+
+pub fn rmsNormF32_512(x: []const f32, w: []const u16, out: []u16, eps: f32, centered: bool, dtype: Dtype) void {
+    const n = x.len;
+    const ss = blockSum512(x, dtype);
+    const inv: f32 = 1.0 / @sqrt(ss / @as(f32, @floatFromInt(n)) + eps);
+    for (0..n) |d| {
+        const wv = load16(w[d], dtype);
+        const scale = if (centered) 1.0 + wv else wv;
+        out[d] = store16((x[d] * inv) * scale, dtype);
+    }
+}
+
+/// Shared post-norm residual (mg_cuda::post_norm_residual_body); tap_out never alters residual or next_out.
+pub fn postNormResidualFull(
+    residual: []f32,
+    sublayer: []const u16,
+    post_w: []const u16,
+    tap_out: ?[]u16,
+    next_w: ?[]const u16,
+    next_out: ?[]u16,
+    post_eps: f32,
+    next_eps: f32,
+    next_centered: bool,
+    dtype: Dtype,
+) void {
+    const n = residual.len;
+    const ss_sub = blockSum512(sublayer, dtype);
+    const inv_sub: f32 = 1.0 / @sqrt(ss_sub / @as(f32, @floatFromInt(n)) + post_eps);
+    for (0..n) |d| {
+        const y = load16(sublayer[d], dtype);
+        const pw = 1.0 + load16(post_w[d], dtype);
+        const delta = round16((y * inv_sub) * pw, dtype);
+        const updated = round16(residual[d] + delta, dtype);
+        residual[d] = updated;
+        if (tap_out) |to| to[d] = store16(updated, dtype);
+    }
+    if (next_w) |nw| if (next_out) |no| rmsNormF32_512(residual, nw, no, next_eps, next_centered, dtype);
+}
+
 pub fn postNormResidual(
     residual: []f32,
     sublayer: []const u16,
@@ -208,28 +234,7 @@ pub fn postNormResidual(
     next_centered: bool,
     dtype: Dtype,
 ) void {
-    const n = residual.len;
-    // Shared 512-thread row body (issue 11758): dtype rounding on both adds, reduce512 order.
-    const ss_sub = blockSum512(u16, sublayer, dtype, load16);
-    const inv_sub: f32 = 1.0 / @sqrt(ss_sub / @as(f32, @floatFromInt(n)) + post_eps);
-    for (0..n) |d| {
-        const y = load16(sublayer[d], dtype);
-        const pw = 1.0 + load16(post_w[d], dtype);
-        const delta = round16((y * inv_sub) * pw, dtype);
-        residual[d] = round16(residual[d] + delta, dtype);
-    }
-    if (next_w) |nw| if (next_out) |no| {
-        postNormResidualNext(residual, nw, no, next_eps, next_centered, dtype);
-    };
-}
-
-/// Next-norm half of the shared post-norm row body: reduce512 order, not rmsNormF32's 256-thread one.
-pub fn postNormResidualNext(residual: []const f32, w: []const u16, out: []u16, eps: f32, centered: bool, dtype: Dtype) void {
-    const n = residual.len;
-    const ss = blockSum512(f32, residual, dtype, passF32);
-    const inv: f32 = 1.0 / @sqrt(ss / @as(f32, @floatFromInt(n)) + eps);
-    const bias: f32 = if (centered) 1.0 else 0.0;
-    for (0..n) |d| out[d] = store16((residual[d] * inv) * (bias + load16(w[d], dtype)), dtype);
+    postNormResidualFull(residual, sublayer, post_w, null, next_w, next_out, post_eps, next_eps, next_centered, dtype);
 }
 
 fn headWarpSs(head: []const u16, half: usize, dtype: Dtype) f32 {

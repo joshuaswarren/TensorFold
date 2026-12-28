@@ -48,13 +48,15 @@ Coverage includes:
   `TF_GLM_PROMPT_STEPS`, `TF_GLM_SHARED` (on unless `0`).
 - Nemotron and Nemotron Omni on CUDA: `TF_KV_PAGES`, with their existing default-on parser.
 - Gemma 4, Bienenelfe-1, Spark2.5, Dory and GLM on the core CUDA page adapter: `TF_KV_SHARE`, where the adapter is served.
-  On CUDA, only Spark2.5 (`spark2_5`) shares whole prompt pages by default, provided there is no usable
-  automatic SSD store and the cache can hold a page and a state. For an enabled cache the startup line gives
-  the prefix page and state limits or the reason for using copies.
+  On CUDA, Spark2.5 (`spark2_5`) and Kolibri-1 (`kolibri1`) share prompt pages by default, provided there is
+  no usable automatic SSD store and the cache can hold a page and a state. For an enabled cache the startup line
+  gives the prefix page and state limits or the reason for using copies.
   Both limits come from the copy budget left after stream admission, including any `--prompt-cache-gib`
   setting. The page store keeps sliding windows in that same budget and holds at most 64 states by default.
-  A smaller `--checkpoint-slots` caps the count. Sharing remains opt-in for Kolibri-1 (`kolibri1`) and
-  Kolibri 1.1 (`kolibri1_1`), whose variable-size index blocks need a separate budget calculation.
+  A smaller `--checkpoint-slots` caps the count. Kolibri-1 prices each state's worst-case exact tail (sliding
+  rings and the last partial page, at most five pages), so its turns resume at the saved row, and the startup
+  line says `share by default with exact tails`. Sharing remains opt-in for Kolibri 1.1 (`kolibri1_1`), whose
+  variable-size index blocks have no tail bound.
 
   Spark2.5 keeps automatic SSD spill where available so conversations can resume after a restart. The startup
   line reports `automatic SSD spill (#3619)` when the server chooses that path. Shared pages
@@ -117,8 +119,8 @@ Coverage includes:
 - Flash Next on Metal: `FLASHNEXT_NO_LONE` and `FLASHNEXT_NO_RESIDENCY`, presence probes that keep the lone lane
   and the residency hold off.
 - Qwen4 `TF_QWEN4_FAST_PROJ` reports both `0` and `1` for CUDA `qwen4_moe` and `qwen4_moe_text`.
-  With no override, eligible GB10 block-FP8 Qwen4-35B-A3B runs select fast aligned BF16 projections
-  with K ≥ 512 for one row and for target verification windows totaling 2–16 rows.
+  With no override, UTQ checkpoints select every fast projection. Eligible GB10 block-FP8 Qwen4-35B-A3B runs select
+  fast aligned BF16 projections with K ≥ 512 for one row and for target verification windows totaling 2–16 rows.
   The loader reports availability separately for one row, 2–8 verification rows and 9–16 verification rows. Other Qwen4 CUDA and Metal scopes report only `1`.
 - Qwen4 on Metal and CUDA: `TF_QWEN4_FUSED_ARGMAX` and `TF_QWEN4_LAZY_MAPS`, exact-1
   identical switches scoped to `qwen4`/`qwen4_text` on both backends and `qwen4_moe`/`qwen4_moe_text` on Metal only.
@@ -258,7 +260,9 @@ that each setting changed a reply. Each stable fallback is null. The release bac
 | `experimental` | `TF_DSV41_EXPERT_TOPP`, `TF_DSV41_OWN_PREFILL`, `TF_DSV41_PREFILL_PIECES`, `TF_DSV41_SLOTS`, `TF_DSV41_MHC_DEFER`, `TF_DSV41_DRAFTS`, `TF_DSV41_SAMPLING`, `TF_DSV41_IMAGES`, `TF_DSV41_BIAS_VL`, `TF_DSV41_ENGRAM_DIR`, `TF_DSV41_SCHEMA_PROMPT`, `TF_DSV41_TOOL_GRAMMAR`, `TF_DSV41_COPY_DRAFTER` |
 
 The DeepSeek-V4.1 Metal server also reads `TF_DSV41_PREFILL_PIECES`: there `1` runs a prompt in steps between the
-other streams' rounds ([environment](environment.md)); `stable` leaves it absent, so prompts run whole.
+other streams' rounds ([environment](environment.md)); `stable` leaves it absent, so prompts run in steps when more
+than one slot is served and whole with one. A prompt that asks for its rows (`prompt_logprobs`) runs whole either
+way.
 
 The pool settings have separate rows because each can be set independently. `NEEDS_POOL` forces pool geometry
 in the AOT asset planner; it does not select the served engine's pool. Its class is therefore `debug`.

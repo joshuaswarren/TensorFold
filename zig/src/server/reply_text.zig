@@ -34,11 +34,13 @@ pub const Openers = struct { calls: []const [2][]const u8, leads: []const []cons
 pub const shared_openers: Openers = .{ .calls = &calls, .leads = &leads };
 /// MiniMax-M3's servers also watch for its own block, which tool_minimax.zig rewrites as DSML once it closes.
 const mm_calls = calls ++ [_][2][]const u8{.{ "]<]minimax[>[<tool_call>", "]<]minimax[>[</tool_call>" }};
-const mm_leads = leads ++ [_][]const []const u8{&.{}};
+/// Its lead is the invoke tool_minimax.zig reads first: an opener without one is prose, which that rewrite keeps.
+const mm_leads = leads ++ [_][]const []const u8{&.{"]<]minimax[>[<invoke name=\""}};
 const mm_openers: Openers = .{ .calls = &mm_calls, .leads = &mm_leads };
 /// Mistral 5 servers also watch `[TOOL_CALLS]`, rewritten to `<tool_call>` by tool_mistral.zig.
 const mistral_calls = calls ++ [_][2][]const u8{.{ "[TOOL_CALLS]", "\x00" }};
-const mistral_openers: Openers = .{ .calls = &mistral_calls, .leads = &mm_leads };
+const bare_leads = leads ++ [_][]const []const u8{&.{}};
+const mistral_openers: Openers = .{ .calls = &mistral_calls, .leads = &bare_leads };
 /// The openers for a server's markers: family-specific blocks only where those markers are active.
 pub fn openersOf(m: Markers) Openers {
     return if (std.mem.eql(u8, m.close, mm_markers.close)) mm_openers else if (std.mem.eql(u8, m.close, mistral_markers.close)) mistral_openers else shared_openers;
@@ -289,12 +291,17 @@ pub fn hideInto(a: Allocator, out: *std.ArrayList(u8), text: []const u8, finishe
                 continue;
             },
         }
-        try out.appendSlice(a, text[pos..start.?]);
         const end = findTag(text, after, o.calls[which][1]) orelse {
-            // a finished reply's envelope that never closed is text, as tool_parse.parse keeps it in the content
+            // a finished reply's unclosed envelope is text, as tool_parse.parse keeps it; DSML's holds the rest
+            if (finished and std.mem.indexOf(u8, o.calls[which][0], "\u{ff5c}DSML\u{ff5c}") == null) {
+                search = after;
+                continue;
+            }
+            try out.appendSlice(a, text[pos..start.?]);
             if (finished) try out.appendSlice(a, text[start.?..]);
             return out.items;
         };
+        try out.appendSlice(a, text[pos..start.?]);
         // Final parsing may retain this envelope, so later prose must not overtake it.
         if (defer_closed) return out.items;
         pos = end + o.calls[which][1].len;
@@ -467,41 +474,8 @@ pub const Shown = struct {
     }
 };
 
-/// Decodes only new tokens with the previous chunk as context, so characters split across tokens stay whole.
-pub const Incremental = struct {
-    tokens: std.ArrayList(u32) = .empty,
-    text: std.ArrayList(u8) = .empty,
-    prefix: usize = 0,
-    read: usize = 0,
-    close: ?Close = null, // where the reasoning ends, once the close token has arrived
-    scanned: usize = 0, // tokens already searched for the close token: a pending close searches only newer ones
-
-    /// Where the reply's reasoning ends: the close token's bytes once it has arrived, or the text's spelling of it.
-    pub fn closeOf(inc: *Incremental, a: Allocator, decode: anytype, ctx: anytype, close_id: ?u32) !Close {
-        if (inc.close) |c| return c;
-        const c = try closeWhere(a, decode, ctx, inc.tokens.items, close_id, inc.scanned);
-        if (c != .pending) inc.close = c else inc.scanned = inc.tokens.items.len; // the token may still arrive
-        return c;
-    }
-
-    pub fn extend(inc: *Incremental, a: Allocator, ctx: anytype, decode: anytype, more: []const u32) ![]const u8 {
-        try inc.tokens.appendSlice(a, more);
-        const before = try decode(ctx, a, inc.tokens.items[inc.prefix..inc.read]);
-        const after = try decode(ctx, a, inc.tokens.items[inc.prefix..]);
-        const nb = charCount(before);
-        if (charCount(after) > nb and !std.mem.endsWith(u8, after, "\u{fffd}")) {
-            try inc.text.appendSlice(a, afterChars(after, nb));
-            inc.prefix = inc.read;
-            inc.read = inc.tokens.items.len;
-        }
-        return inc.text.items;
-    }
-
-    /// A character is still split across tokens, so streaming waits for the rest.
-    pub fn pending(inc: *const Incremental) bool {
-        return inc.tokens.items.len > 0 and inc.read < inc.tokens.items.len;
-    }
-};
+/// The reply so far as text: only whole characters, from each chunk's new tokens (fast_sse/detok.zig).
+pub const Incremental = @import("fast_sse/detok.zig").Incremental;
 
 /// The decode callback `Incremental.extend` takes: any tokenizer's text decode, as `decode(ctx, a, tokens)`.
 pub fn decodeText(t: anytype, a: Allocator, tokens: []const u32) ![]u8 {
@@ -591,6 +565,9 @@ test "reply text: MiniMax-M3's call opener is watched for only under MiniMax-M3'
     const mm = openersOf(mm_markers);
     try std.testing.expectEqualStrings("x = a[i", try hideInto(a, &out, "x = a[i]", false, false, mm));
     try std.testing.expectEqualStrings("Checking. ", try hideInto(a, &out, "Checking. ]<]minimax[>[<tool_call>]<]minimax[>[<invoke", false, false, mm));
+    // an opener with no invoke after it is prose, shown with what follows it; one an invoke may still follow waits
+    try std.testing.expectEqualStrings("Say ]<]minimax[>[<tool_call> hi", try hideInto(a, &out, "Say ]<]minimax[>[<tool_call> hi", false, false, mm));
+    try std.testing.expectEqualStrings("Say ", try hideInto(a, &out, "Say ]<]minimax[>[<tool_call>\n]<]minimax[>[<inv", false, false, mm));
 }
 /// ``{key: text}``: a streamed delta (role, content or reasoning_content).
 pub fn deltaOf(a: Allocator, key: []const u8, text: []const u8) Allocator.Error!Value {

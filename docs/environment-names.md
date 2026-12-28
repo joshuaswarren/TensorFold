@@ -5,6 +5,8 @@ Every environment variable the engine's Zig source reads, where it is read, and 
 
 `TF_DSV41_FORESPARK` uses a strict `0`/`1` contract in the DeepSeek draft-settings reader. Unset is off; blank, padded and word values are refused. Its joint-round scope is described in [Environment validation](environment.md).
 
+`TF_ERNIE55_BATCH_FFN` defaults to `1` for supported two-rank DSpark verification. Set `0` on both ranks to disable it. See [Environment validation](environment.md) for the hardware and weight requirements.
+
 ## How the list stays complete
 
 `python3 tools/zig/env_names.py` rebuilds the list from the source and fails when this page disagrees with it. It finds
@@ -268,6 +270,8 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TENSORFOLD_PREFILL_POLICY` | release, tool, test | other |
 | `TENSORFOLD_PREFILL_SHARE` | release, tool, test | other |
 | `TENSORFOLD_PREFILL_TOKENS` | release, tool, test | other |
+| `TENSORFOLD_PREFIX_TREE` | release, tool, test | other |
+| `TENSORFOLD_PREFIX_TREE_PAGES` | release, tool, test | other |
 | `TENSORFOLD_PREFIX_WAIT_MS` | release, tool, test | other |
 | `TENSORFOLD_PRESSURE_CACHE_PERCENT` | release, tool, test | other |
 | `TENSORFOLD_PRIORITY_AGE_MS` | release, tool, test | other |
@@ -300,6 +304,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_BF16_MATVEC_OUTPUTS` | release, tool, test | other |
 | `TF_BODY_FIXTURE` | release, tool, test | loads |
 | `TF_BODY_GATE_DUMP` | release, tool, test | logs-content |
+| `TF_BOOT_TRACE` | release, tool | logs |
 | `TF_CACHE_EVICT` | release, tool, test | other |
 | `TF_CACHE_WHY` | release, tool, test | other |
 | `TF_CANONICAL_ROPE` | release, tool, test | other |
@@ -476,6 +481,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_DSV41_KV_CHECK_POOL_TOKENS` | tool | other |
 | `TF_DSV41_KV_CHECK_TOPP` | tool | other |
 | `TF_DSV41_KV_NORM_STORE` | tool, test | other |
+| `TF_DSV41_KV_PLAN_PREVIEW` | tool, test | other |
 | `TF_DSV41_KV_SKIP_CLEAN_SYNC` | tool, test | other |
 | `TF_DSV41_KV_SPLIT` | tool, test | other |
 | `TF_DSV41_KV_SPLIT_COMPACT` | tool, test | other |

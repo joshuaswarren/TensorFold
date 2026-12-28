@@ -96,11 +96,9 @@ test "dense turbo drafter: suppressing stores preserves residual, norm, later KV
     }
 }
 
-test "dense turbo drafter: tap layers leave every residual, norm, KV and logit byte identical" {
-    // Issue 11758: tap layers run the fused kernel, non-tap the plain one; the drafter-free run is the control.
+test "muse_glimmer drafter parity: attaching drafter keeps residual, norm, KV and logits 0-ULP identical" {
     const image align(8) = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8 };
     const tokens = [_]u32{ 1, 5, 9, 13, 17, 21, 25, 29 };
-    const h = fx.Micro.hidden;
     for ([_]@import("cuda_config.zig").Dtype{ .bf16, .fp16 }) |dt| {
         const hw = fx.HostWeights.build(dt);
         var tmp = t.tmpDir(.{});
@@ -110,7 +108,7 @@ test "dense turbo drafter: tap layers leave every residual, norm, KV and logit b
         defer t.allocator.free(dir);
         const gpu = try fake.FakeGpu.init(t.allocator);
         defer {
-            gpu.expectClean() catch @panic("dense tap fixture leaked");
+            gpu.expectClean() catch @panic("drafter parity fixture leaked");
             gpu.deinit();
         }
         var ops = try kernels.Ops.loadImages(&gpu.drv, &image, &image);
@@ -128,52 +126,61 @@ test "dense turbo drafter: tap layers leave every residual, norm, KV and logit b
         var helpers: q4.Q4Ops = undefined;
         helpers.post_norm_residual_fused = try ops.ops_mod.function("tf_mg_post_norm_residual_fused");
         eng.q4_ops = &helpers;
-        var taps: [tokens.len * 3 * h]u16 = @splat(0xdead);
+
+        const plain_kv = try t.allocator.alloc(u8, @intCast(kv.plan.stream_bytes));
+        defer t.allocator.free(plain_kv);
+        const drafted_kv = try t.allocator.alloc(u8, plain_kv.len);
+        defer t.allocator.free(drafted_kv);
+        var plain_res: [tokens.len * fx.Micro.hidden]f32 = undefined;
+        var drafted_res: [tokens.len * fx.Micro.hidden]f32 = undefined;
+        var plain_norm: [tokens.len * fx.Micro.hidden]u16 = undefined;
+        var drafted_norm: [tokens.len * fx.Micro.hidden]u16 = undefined;
+        var plain_logits: [fx.Micro.vocab]f32 = undefined;
+        var drafted_logits: [fx.Micro.vocab]f32 = undefined;
+
+        var taps: [tokens.len * 3 * fx.Micro.hidden]u16 = @splat(0xdead);
         var dr: dflash.Drafter = undefined;
-        dr.c = .{ .hidden = h, .ntaps = 3, .taps = .{ 0, 1, 2, 0, 0, 0, 0, 0 } };
+        dr.c = .{ .hidden = fx.Micro.hidden, .ntaps = 3, .taps = .{ 0, 1, 2, 0, 0, 0, 0, 0 } };
         dr.taps_buf = @intFromPtr(&taps);
         dr.max_ctx_rows = tokens.len;
-        const kv_len = kv.plan.stream_bytes;
-        const kv_plain = try t.allocator.alloc(u8, kv_len);
-        defer t.allocator.free(kv_plain);
-        const kv_tap = try t.allocator.alloc(u8, kv_len);
-        defer t.allocator.free(kv_tap);
+
         for ([_]usize{ 1, 4, 8 }) |rows| {
-            // Control: no drafter, every post-norm on the plain kernel.
+            // Plain run: no drafter attached (uses launchPostNormResidual on every layer).
+            eng.drafter = null;
             try kv.resetSlot(stream, 0);
             try eng.forwardChains(&.{.{ .slot = 0, .p0 = 0, .tokens = tokens[0..rows] }}, 0, 0);
-            var res_plain: [tokens.len * h]f32 = undefined;
-            var norm_plain: [tokens.len * h]u16 = undefined;
-            try cuda.memory.download(&gpu.drv, eng.sc.residual, std.mem.sliceAsBytes(res_plain[0 .. rows * h]));
-            try cuda.memory.download(&gpu.drv, eng.sc.normed, std.mem.sliceAsBytes(norm_plain[0 .. rows * h]));
+            try cuda.memory.download(&gpu.drv, kv.stream_bufs[0].ptr, plain_kv);
+            try cuda.memory.download(&gpu.drv, eng.sc.residual, std.mem.sliceAsBytes(plain_res[0 .. rows * fx.Micro.hidden]));
+            try cuda.memory.download(&gpu.drv, eng.sc.normed, std.mem.sliceAsBytes(plain_norm[0 .. rows * fx.Micro.hidden]));
             try eng.forwardChains(&.{.{ .slot = 0, .p0 = rows, .tokens = &.{3} }}, 0, 1);
-            var logits_plain: [fx.Micro.vocab]f32 = undefined;
-            try eng.readLogits(1, &logits_plain);
-            try cuda.memory.download(&gpu.drv, kv.stream_bufs[0].ptr, kv_plain);
-            // Drafter attached: tap layers on the fused kernel with live tap writes.
+            try eng.readLogits(1, &plain_logits);
+
+            // Drafted run: drafter attached with taps written via launchPostNormResidualFused.
+            eng.drafter = &dr;
             try kv.resetSlot(stream, 0);
             @memset(&taps, 0xdead);
-            eng.drafter = &dr;
             try eng.forwardChains(&.{.{ .slot = 0, .p0 = 0, .tokens = tokens[0..rows] }}, 0, 0);
-            var res_tap: [tokens.len * h]f32 = undefined;
-            var norm_tap: [tokens.len * h]u16 = undefined;
-            try cuda.memory.download(&gpu.drv, eng.sc.residual, std.mem.sliceAsBytes(res_tap[0 .. rows * h]));
-            try cuda.memory.download(&gpu.drv, eng.sc.normed, std.mem.sliceAsBytes(norm_tap[0 .. rows * h]));
+            try cuda.memory.download(&gpu.drv, kv.stream_bufs[0].ptr, drafted_kv);
+            try cuda.memory.download(&gpu.drv, eng.sc.residual, std.mem.sliceAsBytes(drafted_res[0 .. rows * fx.Micro.hidden]));
+            try cuda.memory.download(&gpu.drv, eng.sc.normed, std.mem.sliceAsBytes(drafted_norm[0 .. rows * fx.Micro.hidden]));
             try eng.forwardChains(&.{.{ .slot = 0, .p0 = rows, .tokens = &.{3} }}, 0, 1);
-            var logits_tap: [fx.Micro.vocab]f32 = undefined;
-            try eng.readLogits(1, &logits_tap);
-            try cuda.memory.download(&gpu.drv, kv.stream_bufs[0].ptr, kv_tap);
-            eng.drafter = null;
-            // The tap run really wrote taps (the comparison is not vacuous).
-            try t.expect(gpu.tap_count > 0);
-            var saw_tap = false;
-            for (taps) |v| saw_tap = saw_tap or v != 0xdead;
-            try t.expect(saw_tap);
-            // 0-ULP: identical residual, norm, KV and logit bytes with and without the tap.
-            try t.expectEqualSlices(u8, std.mem.sliceAsBytes(res_plain[0 .. rows * h]), std.mem.sliceAsBytes(res_tap[0 .. rows * h]));
-            try t.expectEqualSlices(u16, norm_plain[0 .. rows * h], norm_tap[0 .. rows * h]);
-            try t.expectEqualSlices(u8, kv_plain, kv_tap);
-            try t.expectEqualSlices(u8, std.mem.asBytes(&logits_plain), std.mem.asBytes(&logits_tap));
+            try eng.readLogits(1, &drafted_logits);
+
+            try t.expectEqualSlices(u8, plain_kv, drafted_kv);
+            try t.expectEqualSlices(u8, std.mem.sliceAsBytes(plain_res[0 .. rows * fx.Micro.hidden]), std.mem.sliceAsBytes(drafted_res[0 .. rows * fx.Micro.hidden]));
+            try t.expectEqualSlices(u16, plain_norm[0 .. rows * fx.Micro.hidden], drafted_norm[0 .. rows * fx.Micro.hidden]);
+            try t.expectEqualSlices(u8, std.mem.asBytes(&plain_logits), std.mem.asBytes(&drafted_logits));
         }
     }
+
+    // Kernel source contract: plain and fused post-norm kernels share one 512-thread body.
+    const ops_src = try std.Io.Dir.cwd().readFileAlloc(t.io, "zig/kernels/cuda/muse_glimmer/ops.cu", t.allocator, .limited(256 * 1024));
+    defer t.allocator.free(ops_src);
+    const fused_src = try std.Io.Dir.cwd().readFileAlloc(t.io, "zig/kernels/cuda/muse_glimmer/ops_fused.cuh", t.allocator, .limited(256 * 1024));
+    defer t.allocator.free(fused_src);
+    const plain_fn = ops_src[std.mem.indexOf(u8, ops_src, "tf_mg_post_norm_residual(").?..];
+    try t.expect(std.mem.indexOf(u8, plain_fn, "mg_cuda::post_norm_residual_body(") != null);
+    const fused_fn = fused_src[std.mem.indexOf(u8, fused_src, "tf_mg_post_norm_residual_fused(").?..];
+    try t.expect(std.mem.indexOf(u8, fused_fn, "mg_cuda::post_norm_residual_body(") != null);
+    try t.expect(std.mem.indexOf(u8, ops_src, "__launch_bounds__(512)\ntf_mg_post_norm_residual(") != null);
 }

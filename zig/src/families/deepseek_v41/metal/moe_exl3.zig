@@ -24,6 +24,33 @@ pub fn encode(x: *const Ctx, e: mtl.ComputeEncoder, w: *const weights.Layer, m: 
     // the routed combine writes mout and, in the same launch, glue's hc_post of it into j.out
     const hc: lane.HcPost = .{ .res = xv(j.res), .post = xv(j.post), .comb = xv(j.comb), .out = xv(j.out) };
 
+    if (p.ozakiMoeSmall()) |om_s| {
+        const oml = lane.ozaki_moe_lane;
+        if (oml.classify(m.experts, c.hidden, c.expert_width, sh.topk)) |kinds| {
+            if (p.exact == null) if (p.ozakiSmall()) |oz_s| if (oml.decodeOverlapLayoutOk(m.m.shared[0], m.m.shared[2], m.m.shared[1], s.x3, R, c.hidden, c.expert_width, sh.topk)) {
+                ex.use(e, w.backing());
+                try g.mv(&x.p.glue, e, s.hn2, w.gate_w, s.logits, R, c.hidden, sh.experts, true);
+                const pw = try oml.decodeSharedRotEnc(oz_s, e, m.m.shared[0], m.m.shared[2], m.m.shared[1], s.hq2, R, c.hidden, c.expert_width, sh.topk, s.x3);
+                e.barrier();
+                if (fin) |mx| f.mixFinish(&x.p.fused, e, mx, R);
+                g.route(sh.route, e, rt, R, sh.topk, c.routed_scale);
+                try oml.decodeSharedPreSums(oz_s, e, m.m.shared[0], m.m.shared[2], pw, R, s.x3);
+                e.barrier();
+                try oml.decodeRestPrePostKinds(oz_s, om_s, e, m.m.shared[0], m.m.shared[2], m.m.shared[1], m.experts, s.hq2, s.picks, s.wts, s.sact, s.sactq, s.sout, s.mout, s.x3, R, c.hidden, c.expert_width, sh.topk, c.swiglu_limit, hc, kinds, pw);
+                return;
+            };
+            try g.mv(&x.p.glue, e, s.hn2, w.gate_w, s.logits, R, c.hidden, sh.experts, true);
+            try xx.gateUp(p, e, m.m.shared[0], m.m.shared[2], s.hq2, s.sact, s.sactq, R, c.swiglu_limit, s.x3);
+            if (fin) |mx| f.mixFinish(&x.p.fused, e, mx, R);
+            g.route(sh.route, e, rt, R, sh.topk, c.routed_scale);
+            e.barrier();
+            try x.x3Proj(e, m.m.shared[1], s.sactq, s.sout, false);
+            ex.use(e, w.backing());
+            try oml.decodeSequentialPost(om_s, e, s.hq2, m.experts, s.picks, s.wts, s.sout, s.mout, s.x3, R, c.hidden, c.expert_width, sh.topk, c.swiglu_limit, hc);
+            return;
+        }
+    }
+
     if (p.fast) |*fp| {
         if (lane.canFastExperts(m.experts, c.hidden, c.expert_width, sh.topk, R)) {
             const gate_args: gf.Args = .{
@@ -34,17 +61,18 @@ pub fn encode(x: *const Ctx, e: mtl.ComputeEncoder, w: *const weights.Layer, m: 
                 .bf16_w = 1,
             };
             if (lane.fastDecodeEligible(p, m.m.shared[0], m.m.shared[2], m.m.shared[1], s.x3, R, c.hidden, c.expert_width, sh.topk)) {
+                const oz_gu = p.ozakiSmall() != null and lane.x3_oz.small.eligible(m.m.shared[0], R) and lane.x3_oz.small.eligible(m.m.shared[2], R);
                 // Wave 1: layer mixSums (already encoded) + gate + shared w1, then one barrier.
                 const sv = try lane.fastDecodeSharedViews(m.m.shared[0], m.m.shared[1], s.x3, R, c.hidden, c.expert_width, sh.topk);
                 gf.encodeNoBarrier(&x.p.gate_fast, e, cv(gf.Ref, s.hn2), cv(gf.Ref, w.gate_w), cv(gf.Ref, s.logits), gate_args);
                 ex.use(e, w.backing());
-                try lane.fastDecodeSums(p, e, m.m.shared[0], s.hq2, sv.sg, R);
+                _ = try lane.fastDecodeSumsStart(p, e, m.m.shared[0], s.hq2, sv.sg, R, 0, oz_gu);
                 e.barrier();
 
-                // Wave 2: mix finish + route + shared w3, then one barrier.
+                // Wave 2: mix finish + route + shared w3, then one barrier (fused SwiGLU fixes rare rows).
                 if (fin) |mx| f.mixFinish(&x.p.fused, e, mx, R);
                 g.route(sh.route, e, rt, R, sh.topk, c.routed_scale);
-                try lane.fastDecodeSums(p, e, m.m.shared[2], s.hq2, sv.su, R);
+                _ = try lane.fastDecodeSumsStart(p, e, m.m.shared[2], s.hq2, sv.su, R, 1, oz_gu);
                 e.barrier();
 
                 lane.moeFastDecodeRestPost(p, e, m.m.shared[0], m.m.shared[2], m.m.shared[1], m.experts, s.hq2, s.picks, s.wts, s.sact, s.sactq, s.sout, s.mout, s.x3, R, c.hidden, c.expert_width, sh.topk, c.swiglu_limit, hc) catch |err| switch (err) {

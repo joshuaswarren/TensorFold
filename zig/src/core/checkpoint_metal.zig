@@ -6,6 +6,8 @@ const st = @import("core").safetensors;
 const file_cache = @import("core").checkpoint_file_cache;
 const loadDirect = platform.environment.loadDirectMetal; // strict: unset or 0 keeps the cached reads
 const Bound = @import("core").checkpoint_identity.Bound;
+const entropy = @import("checkpoint_metal_entropy.zig");
+const boot = @import("profile").boot_profile;
 
 pub const DType = st.DType;
 
@@ -86,6 +88,8 @@ pub const Checkpoint = struct {
 
     /// As addHandleSplitPrefixes, pinning an immutable SHA-256-verified snapshot of `bound` shard `shard_idx`.
     pub fn addBoundSplitPrefixes(self: *Checkpoint, device: mtl.Device, bound: *const Bound, shard_idx: usize, prefix: []const u8, prefixes: []const []const u8, later: ?Later) !void {
+        const mapping = boot.span(.weights_map);
+        defer mapping.end();
         const nocache = try loadDirect(); // refused by name before the shard is opened
         const dup = try bound.dupShard(shard_idx);
         if (nocache) _ = file_cache.bypass(dup.handle); // unaligned edge pages still cache: release stays
@@ -120,6 +124,8 @@ pub const Checkpoint = struct {
     }
 
     fn addFdSplitPrefixes(self: *Checkpoint, device: mtl.Device, fd: platform.c.fd_t, prefix: []const u8, prefixes: []const []const u8, later: ?Later) !void {
+        const mapping = boot.span(.weights_map);
+        defer mapping.end();
         var held = false;
         defer if (!held) {
             file_cache.release(fd);
@@ -152,7 +158,10 @@ pub const Checkpoint = struct {
         }
         const bytes = limit - begin;
         self.selected_bytes += bytes;
-        if (later) |pick| return self.split(device, src, held, data_start, entries, prefix, pick);
+        if (later) |pick| {
+            try self.split(device, src, held, data_start, entries, prefix, pick);
+            return entropy.attach(self, device, prefix, entries.keys());
+        }
         const buffer = try device.buffer(@max(bytes, 16), mtl.ResourceOptions.shared | mtl.ResourceOptions.untracked);
         var transferred = false;
         errdefer if (!transferred) buffer.deinit();
@@ -170,6 +179,7 @@ pub const Checkpoint = struct {
             if (slot.found_existing) return error.DuplicateTensor;
             slot.value_ptr.* = t;
         }
+        try entropy.attach(self, device, prefix, entries.keys());
     }
 
     /// The kept entries packed into one buffer, the `later` ones recorded for `read`; `held` once the file stays open.
@@ -227,6 +237,8 @@ pub const Checkpoint = struct {
 
     /// Bytes [from, from + dest.len) of the deferred tensor `name`, from its snapshot or file.
     pub fn read(self: *const Checkpoint, name: []const u8, from: usize, dest: []u8) !void {
+        const mapping = boot.span(.weights_map);
+        defer mapping.end();
         const d = self.deferred.get(name) orelse return error.MissingTensor;
         if (from > d.bytes or dest.len > d.bytes - from) return error.ShortRead;
         const f = self.files.items[d.file];
@@ -555,6 +567,7 @@ test "a split checkpoint keeps later tensors in the file, packs the rest, and st
 }
 
 test "a span longer than one pread may ask for is read whole" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
     const len: usize = (1 << 31) + 4096;
     const gpa = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});

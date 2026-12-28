@@ -1,9 +1,12 @@
 //! Replies written as messages to recipients: `<|start|>assistant to=R<|message|>body<|eom|>`, the last one `<|eot|>`.
 const std = @import("std");
+const api = @import("engine_api");
 const json = @import("json");
 const reply_code = @import("reply_code.zig");
 const reply_text = @import("reply_text.zig");
 const tool_specs = @import("tool_specs.zig");
+const tool_params = @import("tool_params.zig");
+const tool_closers = @import("tool_closers.zig");
 const Allocator = std.mem.Allocator;
 const Value = json.Value;
 const Split = reply_text.Split;
@@ -15,7 +18,7 @@ const ends = [_][]const u8{ "<|eom|>", "<|eot|>" };
 const closers = ends ++ [_][]const u8{start};
 const block = "<atem:function_calls>";
 const block_close = "</atem:function_calls>";
-const invoke = "<atem:invoke name=\"";
+const invoke_open = "<atem:invoke";
 const invoke_close = "</atem:invoke>";
 const parameter = "<atem:parameter name=\"";
 const parameter_close = "</atem:parameter>";
@@ -44,6 +47,39 @@ fn kindOf(header: []const u8) Kind {
     if (std.mem.eql(u8, r, "self")) return .reasoning;
     if (r.len == 0 or std.mem.eql(u8, r, "user") or std.mem.eql(u8, r, "commentary")) return .answer;
     return .call;
+}
+
+/// What a prompt leaves its reply to write next: a header, the rest of a thought, or an open message's text.
+pub const Place = enum { header, thought, text };
+
+/// The place after `lead`, the prompt from its last `<|start|>` (`Reading.of`).
+pub fn placeAfter(lead: []const u8) Place {
+    const m = findTag(lead, 0, message) orelse return if (std.mem.eql(u8, lead, "assistant")) .header else .text;
+    return if (kindOf(lead[0..m]) == .reasoning) .thought else .text;
+}
+
+/// `placeAfter` for a chat's rendered `prompt`.
+pub fn placeOf(a: Allocator, text: anytype, prompt: []const u32) Allocator.Error!Place {
+    return placeAfter((try Reading.of(a, text, prompt, &.{}, true)).lead);
+}
+
+/// What ends a thought early: the tokens the engine writes, the one that ends it, and the header it opened with.
+pub const Close = struct { tokens: []const u32 = &.{}, end: ?u32 = null, header: []const u32 = &.{} };
+
+/// `<|eom|><|start|>assistant`: the model writes the next header. None where `<|eom|>` ends the whole reply.
+pub fn thoughtClose(a: Allocator, text: anytype, eos: []const u32) !Close {
+    const end = text.tokenId(ends[0]) orelse return .{};
+    const next = text.tokenId(start) orelse return .{};
+    const open = text.tokenId(message) orelse return .{};
+    if (std.mem.indexOfScalar(u32, eos, end) != null) return .{};
+    const role = try text.encode(a, "assistant", false);
+    const to_self = try text.encode(a, " to=self", false);
+    if (role.len == 0 or to_self.len == 0) return .{};
+    return .{
+        .tokens = try std.mem.concat(a, u32, &.{ &.{ end, next }, role }),
+        .end = end,
+        .header = try std.mem.concat(a, u32, &.{ to_self, &.{open} }),
+    };
 }
 
 /// The template's attribute escapes (`esc_attr`) undone.
@@ -125,7 +161,7 @@ fn extractInline(a: Allocator, tail: []const u8, has_prose_before: bool, tools: 
             try out.appendSlice(a, between);
             has_prose = true;
         }
-        const close = findTag(tail, s + block.len, block_close);
+        const close = tool_closers.found(tool_closers.pastValues(tail, s + block.len, block_close, parameter, parameter_close, true));
         const block_end = if (close) |c| c + block_close.len else tail.len;
         const slice = tail[s..block_end];
         if (try calls(a, slice, "", tools, as)) |tc| {
@@ -145,22 +181,73 @@ fn extractInline(a: Allocator, tail: []const u8, has_prose_before: bool, tools: 
     return if (found_call) out.items else null;
 }
 
+/// Next `<atem:invoke` opening tag followed by whitespace or `>`; null: none.
+fn findInvoke(text: []const u8, from: usize) ?usize {
+    var p = from;
+    while (findTag(text, p, invoke_open)) |s| {
+        const next = s + invoke_open.len;
+        if (next >= text.len) return s;
+        const c = text[next];
+        if (c == ' ' or c == '\t' or c == '\r' or c == '\n' or c == '>') return s;
+        p = next;
+    }
+    return null;
+}
+
+/// Offered `name="..."` from the last attribute inside `<atem:invoke ...>`, tolerating stuttered prefixes.
+fn invokeTagName(a: Allocator, tag_inner: []const u8, tools: []const Value) Allocator.Error!?[]const u8 {
+    const attr = "name=\"";
+    const at = std.mem.lastIndexOf(u8, tag_inner, attr) orelse return null;
+    const val_start = at + attr.len;
+    const val_end = std.mem.indexOfScalarPos(u8, tag_inner, val_start, '"') orelse return null;
+    return offered(a, try unescape(a, tag_inner[val_start..val_end]), tools);
+}
+
 /// A call message as the `<tool_call>` markup tool_parse reads, a cut one left open; null: keep the model's text.
 pub fn calls(a: Allocator, body: []const u8, recipient: []const u8, tools: []const Value, end: End) Allocator.Error!?[]const u8 {
     if (tools.len == 0 or end == .stopped) return null; // no tools offered, or a stop string inside the call
     const cut = end == .cut;
     const lead = reply_text.pyLstrip(body);
-    if (!std.mem.startsWith(u8, lead, block) and !(cut and std.mem.startsWith(u8, block, lead))) return null;
+    const has_open = std.mem.startsWith(u8, lead, block) or
+        (recipient.len > 0 and std.mem.startsWith(u8, lead, invoke_open));
+    const cut_open = cut and (std.mem.startsWith(u8, block, lead) or
+        (recipient.len > 0 and std.mem.startsWith(u8, invoke_open, lead)));
+    if (!has_open and !cut_open) return null;
     var out: std.ArrayList(u8) = .empty;
     var pos: usize = 0;
-    while (findTag(body, pos, invoke)) |s| {
-        const q = std.mem.indexOfPos(u8, body, s + invoke.len, "\">") orelse break; // its name is still being written
-        const name = (try offered(a, try unescape(a, body[s + invoke.len .. q]), tools)) orelse return null;
-        const close = std.mem.indexOfPos(u8, body, q, invoke_close);
+    while (findInvoke(body, pos)) |s| {
+        const inner_start = s + invoke_open.len;
+        // Its tag is still being written unless another tag starts before '>'.
+        const gt = std.mem.indexOfScalarPos(u8, body, inner_start, '>') orelse {
+            if (std.mem.indexOfScalarPos(u8, body, inner_start, '<') != null) return null;
+            break;
+        };
+        const tag_inner = body[inner_start..gt];
+        if (std.mem.indexOfScalar(u8, tag_inner, '<') != null) return null;
+        const close = tool_closers.found(tool_closers.pastValues(
+            body,
+            gt + 1,
+            invoke_close,
+            parameter,
+            parameter_close,
+            !cut,
+        ));
         const stop = close orelse body.len;
+        const name = (try invokeTagName(a, tag_inner, tools)) orelse blk: {
+            if (std.mem.indexOf(u8, tag_inner, "name=\"") != null) return null;
+            const fallback = (try offered(a, recipient, tools)) orelse return null;
+            if (findTag(body[0..stop], gt + 1, parameter) == null) return null;
+            break :blk fallback;
+        };
         if (out.items.len > 0) try out.append(a, '\n');
+        // a value Qwen's XML cannot hold
+        if (!cut and std.ascii.findIgnoreCase(body[gt + 1 .. stop], "</parameter>") != null) {
+            try out.appendSlice(a, try jsonCall(a, name, body[0..stop], gt + 1, tools));
+            pos = if (close) |c| c + invoke_close.len else stop;
+            continue;
+        }
         try out.print(a, "<tool_call>\n<function={s}>\n", .{name});
-        var p = q + 2;
+        var p = gt + 1;
         while (findTag(body[0..stop], p, parameter)) |ps| {
             const pq = std.mem.indexOfPos(u8, body[0..stop], ps + parameter.len, "\">") orelse break; // a cut name
             const pe = std.mem.indexOfPos(u8, body[0..stop], pq + 2, parameter_close);
@@ -173,7 +260,8 @@ pub fn calls(a: Allocator, body: []const u8, recipient: []const u8, tools: []con
         if (close == null and cut) return out.items; // cut between its parameters
         try out.appendSlice(a, "</function>\n");
         pos = if (close) |c| c + invoke_close.len else stop;
-        if (cut and findTag(body, pos, invoke) == null and findTag(body, pos, block_close) == null) return out.items; // block open
+        // block open
+        if (cut and findInvoke(body, pos) == null and findTag(body, pos, block_close) == null) return out.items;
         try out.appendSlice(a, "</tool_call>");
     }
     if (out.items.len == 0 and cut and findTag(body, 0, block_close) == null) { // cut before its invoke names it
@@ -181,6 +269,22 @@ pub fn calls(a: Allocator, body: []const u8, recipient: []const u8, tools: []con
         return try std.fmt.allocPrint(a, "<tool_call>\n<function={s}>\n", .{name});
     }
     return if (out.items.len > 0) out.items else null;
+}
+
+/// One invoke as a JSON envelope, its values decoded by schema as tool_parse decodes the XML form's.
+fn jsonCall(a: Allocator, name: []const u8, body: []const u8, from: usize, tools: []const Value) Allocator.Error![]const u8 {
+    const schemas = try tool_params.schemas(a, tools);
+    const arguments = try json.newObject(a);
+    var p = from;
+    while (findTag(body, p, parameter)) |ps| {
+        const pq = std.mem.indexOfPos(u8, body, ps + parameter.len, "\">") orelse break;
+        const pe = std.mem.indexOfPos(u8, body, pq + 2, parameter_close) orelse body.len;
+        const key = reply_text.pyStrip(try unescape(a, body[ps + parameter.len .. pq]));
+        try arguments.put(a, key, try tool_params.decode(a, body[pq + 2 .. pe], try tool_params.schemaOf(&schemas, name, key, a), true));
+        p = @min(pe + parameter_close.len, body.len);
+    }
+    const object = try json.stringify(a, .{ .object = arguments }, .{ .ascii = false });
+    return std.fmt.allocPrint(a, "<tool_call>\n{{\"name\": {s}, \"arguments\": {s}}}\n</tool_call>", .{ try json.quote(a, name, .{ .ascii = false }), object });
 }
 
 /// The open message of a reply being read: its kind, recipient and body start, how far it was scanned and sent.
@@ -205,8 +309,13 @@ fn keep(a: Allocator, out: *std.ArrayList(u8), bytes: []const u8) Allocator.Erro
     out.appendSliceAssumeCapacity(bytes);
 }
 
-/// A message's new text since the last call, its end's whitespace held back (the finished reply strips it).
-fn grow(a: Allocator, out: *std.ArrayList(u8), o: *Open, text: []const u8) Allocator.Error!void {
+/// One message a split shows: the reply's bytes [start, end), and where they begin in the reasoning or the answer.
+pub const Part = struct { thought: bool = false, start: usize, end: usize, at: usize = 0 };
+
+/// A message's new text since the last call, its end's whitespace held back; `made`: no byte of the reply's own.
+fn grow(a: Allocator, st: *Reading.State, o: *Open, text: []const u8, made: bool) Allocator.Error!void {
+    const thought = o.kind == .reasoning;
+    const out = if (thought) &st.reasoning else &st.answer;
     const body = reply_text.pyRstrip(text);
     var piece = body[@min(o.sent, body.len)..];
     o.sent = @max(o.sent, body.len);
@@ -215,7 +324,10 @@ fn grow(a: Allocator, out: *std.ArrayList(u8), o: *Open, text: []const u8) Alloc
         if (piece.len == 0) return;
         o.begun = true;
         if (out.items.len > 0) try keep(a, out, "\n\n");
+        const from = o.b0 + body.len - piece.len;
+        if (!made) try st.parts.append(a, .{ .thought = thought, .start = from, .end = from, .at = out.items.len });
     }
+    if (!made) st.parts.items[st.parts.items.len - 1].end = o.b0 + o.sent;
     try keep(a, out, piece);
 }
 
@@ -226,6 +338,10 @@ pub const Reading = struct {
     tools: []const Value = &.{},
     /// Thinking on: `self` messages are the reasoning; off, they stay out of the reply.
     reasoning: bool = true,
+    /// What the request's grammar holds: under one, an answer's text may spell any marker and never holds a call.
+    holds: @FieldType(api.Structure, "holds") = .reply,
+    /// How the text of the last split ended.
+    end: End = .streaming,
     /// What a streamed reply's text gave so far: each call reads only the bytes after the last (the reply grows).
     st: State = .{},
 
@@ -237,6 +353,7 @@ pub const Reading = struct {
         first: bool = true, // the next header is the reply's first, which the prompt's lead begins
         reasoning: std.ArrayList(u8) = .empty,
         answer: std.ArrayList(u8) = .empty,
+        parts: std.ArrayList(Part) = .empty, // the messages both show, in the reply's order
         len: usize = 0, // the reply's length at the last call, and its last bytes (the same reply grew since)
         tail: [32]u8 = undefined,
         tail_n: usize = 0,
@@ -287,47 +404,67 @@ pub const Reading = struct {
 
     /// An answer message's text, extracting an inline `<atem:function_calls>` block when tools are offered.
     fn answerBody(r: *Reading, a: Allocator, o: *Open, text: []const u8, done: bool, as: End) Allocator.Error!void {
-        if (r.tools.len == 0) return grow(a, &r.st.answer, o, text);
+        if (r.tools.len == 0) return grow(a, &r.st, o, text, false);
         if (findBlock(text, done)) |at| {
-            try grow(a, &r.st.answer, o, text[0..at]);
+            try grow(a, &r.st, o, text[0..at], false);
             if (!done) return;
             if (try extractInline(a, text[at..], r.st.answer.items.len > 0, r.tools, as)) |rewritten| {
                 try keep(a, &r.st.answer, rewritten);
                 o.begun = true;
                 return;
             }
-            return grow(a, &r.st.answer, o, text);
+            return grow(a, &r.st, o, text, false);
         }
-        if (!done) return grow(a, &r.st.answer, o, text[0 .. text.len - reply_text.partialTag(text, block)]);
-        return grow(a, &r.st.answer, o, text);
+        if (!done) return grow(a, &r.st, o, text[0 .. text.len - reply_text.partialTag(text, block)], false);
+        return grow(a, &r.st, o, text, false);
     }
 
     /// An open message's text into the split: reasoning and answer as they grow, a call once closed or at the end.
     fn body(r: *Reading, a: Allocator, o: *Open, text: []const u8, done: bool, as: End) Allocator.Error!void {
         switch (o.kind) {
-            .reasoning => if (r.reasoning) try grow(a, &r.st.reasoning, o, text),
+            .reasoning => if (r.reasoning) try grow(a, &r.st, o, text, false),
             .answer => try r.answerBody(a, o, text, done, as),
-            .call => if (done and !o.begun) try grow(a, &r.st.answer, o, (try calls(a, text, o.recipient, r.tools, as)) orelse text),
+            .call => if (done and !o.begun) {
+                const made = try calls(a, text, o.recipient, r.tools, as);
+                try grow(a, &r.st, o, made orelse text, made != null);
+            },
         }
+    }
+
+    /// `text`, a slice of `reply`, as all the split shows of it.
+    fn only(r: *Reading, a: Allocator, reply: []const u8, text: []const u8) Allocator.Error!Split {
+        const at = @intFromPtr(text.ptr) -% @intFromPtr(reply.ptr);
+        r.st.parts.clearRetainingCapacity();
+        if (text.len > 0) try r.st.parts.append(a, .{ .start = at, .end = at + text.len });
+        return .{ .reasoning = "", .answer = text };
+    }
+
+    /// The messages `reply` shows, read from its start as the last split read its own text.
+    pub fn messages(r: *const Reading, a: Allocator, reply: []const u8) Allocator.Error![]const Part {
+        var over: Reading = .{ .lead = r.lead, .tools = r.tools, .reasoning = r.reasoning, .holds = r.holds };
+        _ = try over.split(a, reply, r.end);
+        return over.st.parts.items;
     }
 
     /// (reasoning, answer) so far; a stream holds back open headers, calls and partial markers, so each split grows.
     pub fn split(r: *Reading, a: Allocator, reply: []const u8, end: End) Allocator.Error!Split {
+        r.end = end;
+        if (r.holds == .answer) return r.only(a, reply, reply_text.pyStrip(reply));
         if (!r.grew(reply)) try r.restart(a);
         defer r.mark(reply);
         if (r.plain(reply, end)) |p| {
-            if (r.tools.len == 0) return .{ .reasoning = "", .answer = p };
+            if (r.tools.len == 0) return r.only(a, reply, p);
             if (findBlock(p, end != .streaming)) |at| {
-                const head = reply_text.pyRstrip(p[0..at]);
-                if (end == .streaming) return .{ .reasoning = "", .answer = head };
-                if (try extractInline(a, p[at..], head.len > 0, r.tools, end)) |rewritten| {
-                    const ans = if (head.len > 0) try std.mem.concat(a, u8, &.{ head, rewritten }) else rewritten;
+                const head = try r.only(a, reply, reply_text.pyRstrip(p[0..at]));
+                if (end == .streaming) return head;
+                if (try extractInline(a, p[at..], head.answer.len > 0, r.tools, end)) |rewritten| {
+                    const ans = if (head.answer.len > 0) try std.mem.concat(a, u8, &.{ head.answer, rewritten }) else rewritten;
                     return .{ .reasoning = "", .answer = ans };
                 }
             } else if (end == .streaming) {
-                return .{ .reasoning = "", .answer = reply_text.pyRstrip(p[0 .. p.len - reply_text.partialTag(p, block)]) };
+                return r.only(a, reply, reply_text.pyRstrip(p[0 .. p.len - reply_text.partialTag(p, block)]));
             }
-            return .{ .reasoning = "", .answer = p };
+            return r.only(a, reply, p);
         }
         const st = &r.st;
         while (true) {
@@ -342,6 +479,10 @@ pub const Reading = struct {
                 st.at = m + message.len;
             }
             const o = &st.open.?;
+            if (r.holds == .messages and o.kind == .answer) { // its grammar ends the reply, no marker does
+                try grow(a, st, o, reply[o.b0..], false);
+                break;
+            }
             var b1 = reply.len;
             var next = reply.len;
             var closed = false;
@@ -366,7 +507,7 @@ pub const Reading = struct {
         }
         if (!st.any and end != .streaming) { // no message markup at all; a header the reply was cut in is no answer
             const p = reply_text.pyStrip(reply);
-            return .{ .reasoning = "", .answer = if (std.mem.startsWith(u8, p, "to=")) "" else p };
+            return r.only(a, reply, if (std.mem.startsWith(u8, p, "to=")) "" else p);
         }
         return .{ .reasoning = st.reasoning.items, .answer = st.answer.items };
     }

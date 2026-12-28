@@ -20,6 +20,7 @@ pub const spiece = @import("spiece_load.zig");
 const Allocator = std.mem.Allocator;
 pub const Memo = @import("memo.zig").Memo;
 pub const split_barrier = @import("split_barrier.zig");
+pub const byte_join = @import("byte_join.zig");
 pub const eos = @import("checkpoint_eos"); // a shared module: std-only families read it too
 pub const identity = @import("identity.zig").identity; // what ids mean as loaded: what Recall keys its record by
 
@@ -109,7 +110,7 @@ pub const Tokenizer = struct {
     specials: std.StringHashMapUnmanaged(void) = .empty,
     memo: ?*Memo = null, // long segments' ids kept between encodes (null: each encode tokenizes everything)
     fast: ?fast_bpe.FastPath = null,
-
+    byte_pieces: ?byte_join.Pieces = null,
     pub fn deinit(t: *Tokenizer) void {
         t.vocab.deinit();
         t.id_to_token.deinit();
@@ -482,9 +483,9 @@ pub fn parse(a: Allocator, json: []const u8) Error!Tokenizer {
     try addTokens(&t, keep, scratch, added);
     t.unk_id = if (t.model.unk_token) |u| t.model.id(&t.vocab, u) else null;
     t.fast = fast_bpe.detect(&t.model, &t.vocab, t.normalizer, t.pre_tokenizer);
+    t.byte_pieces = try byte_join.build(&t, keep);
     return t;
 }
-
 /// Registers added tokens the way tokenizers' AddedVocabulary does: vocabulary ids first, then new ids past the model.
 fn addTokens(t: *Tokenizer, keep: Allocator, scratch: Allocator, list: std.json.Value) Error!void {
     if (list == .null) return;

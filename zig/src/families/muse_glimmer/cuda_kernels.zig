@@ -24,7 +24,6 @@ pub const images = struct {
 };
 
 pub const ops_threads: u32 = 256;
-// tf_mg_post_norm_residual shares the fused kernel's 512-thread row body (issue 11758).
 pub const post_norm_threads: u32 = 512;
 pub const attn_threads: u32 = 128;
 pub const attn_warps_per_block: u32 = attn_threads / 32;

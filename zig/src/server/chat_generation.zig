@@ -71,6 +71,7 @@ pub const Generation = struct {
     streamed: reply_text.Shown = .{}, // what content streamed, kept apart from the decode buffer that grows under slices
     streamed_reasoning: reply_text.Shown = .{},
     streaming_done: bool = false,
+    received: i96 = 0, // the request's arrival, which --trace-boot measures the first token from
     wrote_ns: ?i96 = null,
     first_ns: ?i96 = null,
     last_ns: ?i96 = null,
@@ -145,7 +146,7 @@ pub const Generation = struct {
         }
         if (landed == 0) return;
         const arrived = nowNs(g.srv.io);
-        if (g.first_ns == null) g.first_ns = arrived;
+        if (g.first_ns == null) g.first_ns = @import("boot_trace.zig").firstToken(g.received, arrived);
         g.last_ns = arrived;
         const sink = g.sink orelse return;
         if (sink.tokens) |tokens| {
@@ -538,7 +539,7 @@ pub const Generation = struct {
             .speculative = .{ .object = spec },
             .thinking = thinking,
             .effort = effort,
-            .probability_rows = if (g.lp) |l| .{ .tokens = content_tokens, .rows = l.rows.items, .thinking = g.thinking, .stops = g.stops, .closer = close, .sent = l.sent, .positions = l.positions, .opts = l.opts } else null,
+            .probability_rows = if (g.lp) |l| .{ .tokens = content_tokens, .rows = l.rows.items, .thinking = g.thinking, .stops = g.stops, .closer = close, .sent = l.sent, .positions = l.positions, .opts = l.opts, .recipient = g.recipient } else null,
             .prompt_rows = if (m.prompt_rows) |r| try a.dupe(api.LogprobRow, r) else null,
             .loop_stop = stopped,
             .reasoning_recovered = recovered,

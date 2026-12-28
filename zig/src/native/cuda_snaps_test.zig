@@ -164,6 +164,18 @@ test "snap hooks: a family's spare, trim and reuses reach the prompt cache, and 
     try std.testing.expectEqual(@as(usize, 3), qwen); // dense, MoE and Loop entry points
 }
 
+test "snap hooks: a family on shared pages whose states may give pages back lists them, or no prompt of it can be forked" {
+    const Snaps = @import("cuda_snaps.zig").Snaps;
+    const glm = @import("glm_cuda");
+    var glms: usize = 0;
+    inline for (@import("cuda_families.zig").registry) |F| if (comptime @hasDecl(F, "share_attach")) {
+        const v = Snaps(F, null).vtable;
+        try std.testing.expect(v.reclaimable == null or v.pool_pages != null); // kv_fork/forks.zig `supported`
+        if (comptime F == glm.native or F == glm.native_dsa) glms += @intFromBool(v.pool_pages != null);
+    };
+    try std.testing.expectEqual(@as(usize, 2), glms); // Flash, and the full model on its engine
+}
+
 test "request starts: snap_cut_invariant: message starts are on by default for invariant families, opt-in for the rest" {
     const snaps = @import("cuda_snaps.zig");
     // Nemotron/LFM-style: chunk-invariant, no switch; the step is prompt_rows or a declared snap_grid.
@@ -338,4 +350,47 @@ test "CUDA warm rules: Qwen3.5 uses 15ms warm with cold-cut guard; qualified opt
     try std.testing.expect(q_one.warm == .waits and !q_one.warm_usable and q_one.any_endpoint);
     const q_two = snaps.storeRules(Qualified, 2, Qualified.prompt_rows);
     try std.testing.expect(q_two.warm == .off and !q_two.any_endpoint);
+}
+
+test "CUDA warm rules: ERNIE 5.5's thinking chat past half the budget resumes each turn at the last one's history" {
+    const pc = api.prompt_cache;
+    const Room = struct {
+        fn bytes(_: *anyopaque, at: u32) u64 {
+            return at;
+        }
+        fn needed(_: *anyopaque, _: *const pc.Entry) bool {
+            return false;
+        }
+        const vtable: pc.Snapshots.VTable = .{ .bytes = bytes, .save = Held.save, .restore = Held.restore, .drop = Held.drop };
+    };
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const think: u32 = 50_000;
+    const ernie = @import("ernie5_5_cuda").native;
+    for ([_]bool{ true, false }) |prefix| { // false: no such template named, so the kept state never makes way
+        var rules = storeRules(ernie, 2, ernie.prompt_rows);
+        try std.testing.expect(rules.reasoning_strip_preserves_prefix);
+        rules.reasoning_strip_preserves_prefix = prefix;
+        // room for two states at 5,000 and 8,000, not for two past 7,000
+        var store = pc.Store.init(std.testing.allocator, .{ .ptr = &Held.one, .vtable = &Room.vtable }, rules, 14_000);
+        defer store.deinit();
+        store.reasoning_open_token = think;
+        store.reservation_guard = .{ .ctx = &Held.one, .needed = Room.needed, .exact = true };
+        defer store.reservation_guard = null;
+        var last: u32 = 0;
+        const turns = [_]u32{ 5_000, 8_000, 8_400, 8_800, 12_400 };
+        for (turns) |history| { // each turn's history, then the template's opening of the reply
+            const prompt = try a.alloc(u32, history + 5);
+            // every message opens alike
+            for (prompt, 0..) |*x, i| x.* = if (std.mem.indexOfScalar(u32, &turns, @intCast(i)) != null) 50_001 else @intCast(i + 1);
+            prompt[history + 4] = think;
+            const l = try store.lookupUser(a, prompt, @intCast(prompt.len), history, 0, 0, &.{}, &.{}, &.{});
+            const from: u32 = if (l.entry) |e| e.at else 0;
+            if (l.entry) |e| store.resumed(e, prompt, true);
+            for (l.marks) |m| _ = store.keep(prompt, m, null, &.{}, &.{});
+            try std.testing.expectEqual(if (!prefix and history > 8_000) 8_000 else last, from);
+            last = history;
+        }
+    }
 }

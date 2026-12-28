@@ -44,8 +44,6 @@ __device__ __forceinline__ float norm_weight(const uint16_t* w, int idx, int cen
 
 }  // namespace mg_cuda
 
-#include "muse_glimmer/ops_fused.cuh"
-
 // Gather embeddings and apply weightless RMSNorm (embed_norm) into FP32 residual rows.
 extern "C" __global__ void __launch_bounds__(256)
 tf_mg_embed_lookup(const uint16_t* __restrict__ table, const uint32_t* __restrict__ ids,
@@ -94,18 +92,6 @@ tf_mg_rmsnorm(const void* __restrict__ x, int x_is_f32, const uint16_t* __restri
         const float normed = __fmul_rn(__fmul_rn(v, inv), scale);
         out[base + d] = mg_cuda::store_f16_or_bf16(normed, is_fp16);
     }
-}
-
-// Post-sublayer centered RMSNorm into FP32 residual (+ optional next norm); shared 512-thread row body (issue 11758).
-extern "C" __global__ void __launch_bounds__(512)
-tf_mg_post_norm_residual(float* __restrict__ residual, const uint16_t* __restrict__ sublayer,
-                         const uint16_t* __restrict__ post_w, const uint16_t* __restrict__ next_w,
-                         uint16_t* __restrict__ next_out, int hidden, float post_eps,
-                         float next_eps, int next_centered, int is_fp16) {
-    __shared__ float scratch[16];
-    mg_cuda::post_norm_residual_row(scratch, residual, sublayer, post_w, nullptr, 0.0f, nullptr, 0,
-                                    -1, next_w, next_out, hidden, post_eps, next_eps, next_centered,
-                                    is_fp16, nullptr, 0, 0);
 }
 
 // Per-head weightless QK-norm (Q scaled by qk_scale), NeoX RoPE/NoPE, and verbatim KV cache write.
@@ -321,6 +307,19 @@ tf_mg_argmax_f32(const float* __restrict__ logits, uint32_t* __restrict__ out_to
         out_nonfinite[row] = nf;
         out_tokens[row] = nf ? 0u : bi;
     }
+}
+
+#include "muse_glimmer/ops_fused.cuh"
+
+// Post-sublayer centered RMSNorm added into BF16/FP16-rounded residual via the shared 512-thread body.
+extern "C" __global__ void __launch_bounds__(512)
+tf_mg_post_norm_residual(float* __restrict__ residual, const uint16_t* __restrict__ sublayer,
+                         const uint16_t* __restrict__ post_w, const uint16_t* __restrict__ next_w,
+                         uint16_t* __restrict__ next_out, int hidden, float post_eps,
+                         float next_eps, int next_centered, int is_fp16) {
+    mg_cuda::post_norm_residual_body(residual, sublayer, post_w, nullptr, 0.0f, nullptr, 0, -1,
+                                     next_w, next_out, hidden, post_eps, next_eps, next_centered, is_fp16,
+                                     nullptr, 1, 0);
 }
 
 #include "muse_glimmer/ops_topk.cuh"
