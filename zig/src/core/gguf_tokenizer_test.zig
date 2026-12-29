@@ -138,6 +138,47 @@ fn buildSpmScoreTokGguf(gpa: std.mem.Allocator) ![]u8 {
     return b.buf.toOwnedSlice(gpa);
 }
 
+test "GGUF tokenizer: unknown_token_id drives Unigram fallback and JSON export" {
+    const a = t.allocator;
+    var b = try Builder.init(a, 0, 5);
+    defer b.deinit();
+    try b.kvString("tokenizer.ggml.model", "t5");
+    try b.kvBool("tokenizer.ggml.add_space_prefix", false);
+    try b.kvArrayHeader("tokenizer.ggml.tokens", .string, 3);
+    for ([_][]const u8{ "<pad>", "a", "<unk>" }) |piece| try b.string(piece);
+    try b.kvArrayHeader("tokenizer.ggml.scores", .float32, 3);
+    for (0..3) |_| try b.int(u32, 0);
+    try b.kvU32("tokenizer.ggml.unknown_token_id", 2);
+    try b.alignData(32);
+
+    var doc = try g.Document.parse(a, b.buf.items, .{});
+    defer doc.deinit();
+    var tok = try tc.Tokenizer.fromDocument(a, &doc);
+    defer tok.deinit();
+    const ids = try tok.encodePlain(a, "a?a");
+    defer a.free(ids);
+    try t.expectEqualSlices(u32, &.{ 1, 2, 1 }, ids);
+
+    const json = (try tc.toHfTokenizerJson(a, &doc)).?;
+    defer a.free(json);
+    try t.expect(std.mem.indexOf(u8, json, "\"unk_id\":2") != null);
+}
+
+test "GGUF tokenizer: an out-of-vocabulary unknown_token_id cannot fall back to the legacy key" {
+    const a = t.allocator;
+    var b = try Builder.init(a, 0, 3);
+    defer b.deinit();
+    try b.kvArrayHeader("tokenizer.ggml.tokens", .string, 1);
+    try b.string("<unk>");
+    try b.kvU32("tokenizer.ggml.unk_token_id", 0);
+    try b.kvU32("tokenizer.ggml.unknown_token_id", 1);
+    try b.alignData(32);
+
+    var doc = try g.Document.parse(a, b.buf.items, .{});
+    defer doc.deinit();
+    try t.expectError(error.TokenIdOutsideVocabulary, tc.readMetadata(&doc));
+}
+
 test "GGUF tokenizer: ByteLevel BPE merges, special splitting, encodePlain and HF JSON bridge" {
     const gpa = t.allocator;
     const bytes = try buildGpt2TokGguf(gpa);
@@ -186,6 +227,7 @@ test "GGUF tokenizer: SentencePiece score-ranked BPE merges, tie-breaking and <0
     defer gpa.free(bytes);
     var doc = try g.Document.parse(gpa, bytes, .{});
     defer doc.deinit();
+    try t.expectEqual(@as(?u32, 0), (try tc.readMetadata(&doc)).unk_id);
 
     // Score-ranked SPM BPE returns null from toHfTokenizerJson so exact tie semantics run natively.
     try t.expectEqual(@as(?[]u8, null), try tc.toHfTokenizerJson(gpa, &doc));

@@ -77,6 +77,7 @@ pub fn readMetadata(doc: *const g.Document) !Metadata {
         chat_template = ct.string;
     }
 
+    const legacy_unk = try optTokenId(doc, "tokenizer.ggml.unk_token_id", tokens.len);
     const spm_default = kind != .gpt2;
     return .{
         .model_kind = kind,
@@ -87,7 +88,7 @@ pub fn readMetadata(doc: *const g.Document) !Metadata {
         .eos_id = if (view.eos) |id| @intCast(id) else null,
         .eot_id = try optTokenId(doc, "tokenizer.ggml.eot_token_id", tokens.len),
         .eom_id = try optTokenId(doc, "tokenizer.ggml.eom_token_id", tokens.len),
-        .unk_id = try optTokenId(doc, "tokenizer.ggml.unk_token_id", tokens.len),
+        .unk_id = if (view.unk) |id| @intCast(id) else legacy_unk,
         .pad_id = try optTokenId(doc, "tokenizer.ggml.padding_token_id", tokens.len),
         .add_bos = view.add_bos orelse (kind == .llama_merges or kind == .llama_scores),
         .add_eos = view.add_eos orelse false,

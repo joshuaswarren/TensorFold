@@ -75,6 +75,7 @@ pub const Tokenizer = struct {
     merges: ?meta.Array,
     bos: ?u64,
     eos: ?u64,
+    unk: ?u64,
     add_bos: ?bool,
     add_eos: ?bool,
 };
@@ -93,6 +94,7 @@ pub fn tokenizer(doc: anytype) !Tokenizer {
         .merges = try array(doc.get("tokenizer.ggml.merges"), .string),
         .bos = try integer(doc.get("tokenizer.ggml.bos_token_id")),
         .eos = try integer(doc.get("tokenizer.ggml.eos_token_id")),
+        .unk = try integer(doc.get("tokenizer.ggml.unknown_token_id")),
         .add_bos = try boolean(doc.get("tokenizer.ggml.add_bos_token")),
         .add_eos = try boolean(doc.get("tokenizer.ggml.add_eos_token")),
     };
@@ -101,6 +103,7 @@ pub fn tokenizer(doc: anytype) !Tokenizer {
         if (out.types) |a| if (a.len != tokens.len) return error.TokenizerLengthMismatch;
         if (out.bos) |id| if (id >= tokens.len) return error.TokenIdOutsideVocabulary;
         if (out.eos) |id| if (id >= tokens.len) return error.TokenIdOutsideVocabulary;
+        if (out.unk) |id| if (id >= tokens.len) return error.TokenIdOutsideVocabulary;
     }
     return out;
 }
