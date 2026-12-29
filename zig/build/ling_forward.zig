@@ -47,6 +47,20 @@ pub fn steps(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
         .imports = &.{ .{ .name = "metal", .module = metal_mod }, .{ .name = "ling_checkpoint", .module = ling_ck }, .{ .name = "ling_rows", .module = ling_rows }, .{ .name = "ling_forward", .module = ling_forward }, .{ .name = "ling_mla", .module = ling_mla } },
     }) });
     b.step("tf-ling-forward", "Build the native Ling bf16 full-forward diagnostic").dependOn(&b.addInstallArtifact(ling_forward_tool, .{}).step);
+    const moe_probe = b.addExecutable(.{ .name = "ling-moe-probe", .root_module = b.createModule(.{
+        .root_source_file = b.path("zig/ling_metal_moe_probe.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "metal", .module = metal_mod },
+            .{ .name = "ling_checkpoint", .module = ling_ck },
+            .{ .name = "ling_rows", .module = ling_rows },
+            .{ .name = "ling_moe", .module = ling_moe },
+            .{ .name = "kimi_kernels", .module = ling_kernels },
+        },
+    }) });
+    b.step("tf-ling-moe-probe", "Build the synthetic-checkpoint Ling MoE launch probe").dependOn(&b.addInstallArtifact(moe_probe, .{}).step);
     const python = b.graph.environ_map.get("TF_LING_PYTHON") orelse "python3";
     const full_check = b.addSystemCommand(&.{ python, "tools/zig/ling_forward_check.py", "--binary" });
     full_check.addArtifactArg(ling_forward_tool);

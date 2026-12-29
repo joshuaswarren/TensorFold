@@ -4,6 +4,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 
 ## Unreleased
 
+- Ling Metal: the bf16 diagnostics MoE runs each picked routed expert once over all of its rows instead of once per pick, with byte-identical combined output (part of #3622). Thanks to @joshuaswarren.
+
 - hip: support building the native server with the Windows HIP SDK (#12357). Thanks to @kirakkk.
 
 - Vulkan: Q4 projections whose grid exceeds the device's workgroup X limit now run in whole-row batches instead of failing with BadGroupCount; the reduction per output is unchanged (#12287). Thanks to @joshuaswarren.

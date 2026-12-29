@@ -17,6 +17,7 @@ pub const Moe = struct {
     experts: mtl.Buffer,
     routed: mtl.Buffer,
     shared: mtl.Buffer,
+    gather: mtl.Buffer,
     gate: mtl.Buffer,
     up: mtl.Buffer,
     activation: mtl.Buffer,
@@ -41,6 +42,7 @@ pub const Moe = struct {
             .experts = try rows.buffer(r * 8 * hidden * 2),
             .routed = try rows.buffer(r * hidden * 2),
             .shared = try rows.buffer(r * hidden * 2),
+            .gather = try rows.buffer(r * hidden * 2),
             .gate = try rows.buffer(r * inter * 2),
             .up = try rows.buffer(r * inter * 2),
             .activation = try rows.buffer(r * inter * 2),
@@ -68,15 +70,50 @@ pub const Moe = struct {
         cb.commit();
         cb.wait();
         if (cb.failure() != null) return error.GpuFailed;
-        for (0..n) |t| for (0..8) |j| {
-            const at = t * 8 + j;
-            const id = self.ids.slice(i32, n * 8)[at];
+        // Group the downloaded picks by expert: an expert runs once over the rows
+        // that picked it, not once per pick. `where` maps each pick slot to its
+        // row in the sorted experts output, so the combine below is unchanged.
+        const pairs: usize = @as(usize, n) * 8;
+        const ids = self.ids.slice(i32, pairs);
+        const wh = self.where.slice(u32, pairs);
+        var counts: [128]u32 = std.mem.zeroes([128]u32);
+        for (ids) |id| {
             if (id < 0 or id >= 128) return error.InvalidExpert;
-            const expert = try std.fmt.allocPrint(rows.allocator, "{s}experts.{d}.", .{ prefix, id });
+            counts[@intCast(id)] += 1;
+        }
+        const member = try rows.allocator.alloc(u32, pairs);
+        defer rows.allocator.free(member);
+        var first: [128]u32 = undefined;
+        var next: [128]u32 = undefined;
+        var total: u32 = 0;
+        for (0..128) |ex| {
+            first[ex] = total;
+            next[ex] = total;
+            total += counts[ex];
+        }
+        for (ids, 0..) |id, at| {
+            const row = next[@intCast(id)];
+            next[@intCast(id)] = row + 1;
+            wh[at] = row;
+            member[row] = @intCast(at / 8);
+        }
+        const row_bytes = self.hidden * 2;
+        const x_base = x.off / 2;
+        const src = x.buf.slice(u16, x_base + n * self.hidden)[x_base..];
+        const gathered = self.gather.slice(u16, n * self.hidden);
+        for (0..128) |ex| {
+            const count = counts[ex];
+            if (count == 0) continue;
+            const expert = try std.fmt.allocPrint(rows.allocator, "{s}experts.{d}.", .{ prefix, ex });
             defer rows.allocator.free(expert);
-            try rows.mlp(model, expert, x.at(t * self.hidden * 2), .{ .buf = self.experts, .off = at * self.hidden * 2 }, .{ .buf = self.gate }, .{ .buf = self.up }, .{ .buf = self.activation }, 1, self.hidden, self.inter);
-            self.where.slice(u32, n * 8)[at] = @intCast(at);
-        };
+            const at = first[ex];
+            if (count == 1) {
+                try rows.mlp(model, expert, x.at(member[at] * row_bytes), .{ .buf = self.experts, .off = at * row_bytes }, .{ .buf = self.gate }, .{ .buf = self.up }, .{ .buf = self.activation }, 1, self.hidden, self.inter);
+            } else {
+                for (member[at .. at + count], 0..) |t, i| @memcpy(gathered[i * self.hidden ..][0..self.hidden], src[t * self.hidden ..][0..self.hidden]);
+                try rows.mlp(model, expert, .{ .buf = self.gather }, .{ .buf = self.experts, .off = at * row_bytes }, .{ .buf = self.gate }, .{ .buf = self.up }, .{ .buf = self.activation }, count, self.hidden, self.inter);
+            }
+        }
         const shared = try std.mem.concat(rows.allocator, u8, &.{ prefix, "shared_experts." });
         defer rows.allocator.free(shared);
         try rows.mlp(model, shared, x, .{ .buf = self.shared }, .{ .buf = self.gate }, .{ .buf = self.up }, .{ .buf = self.activation }, n, self.hidden, self.inter);
