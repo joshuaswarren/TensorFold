@@ -96,6 +96,36 @@ test "GGUF: metadata prefix reuse keeps entries, suffix validation and tensor po
     try t.expect(!failing.has_induced_failure);
 }
 
+test "GGUF: both indexes fit one allocation each and retain physical tensor order" {
+    const count = 97;
+    var b = Fixture.init(count, count);
+    var buf: [16]u8 = undefined;
+    for (0..count) |i| {
+        const name = try std.fmt.bufPrint(&buf, "weight.{d}", .{i});
+        b.kv(name, .{ .uint32 = @intCast(i) });
+    }
+    for (0..count) |i| {
+        const name = try std.fmt.bufPrint(&buf, "weight.{d}", .{i});
+        b.tensor(name, &.{8}, .f32, (count - 1 - i) * 32);
+    }
+    b.finish(32, count * 32);
+
+    // Two descriptor arrays and two hash tables, with no intermediate growth allocations.
+    var budget = t.FailingAllocator.init(t.allocator, .{ .fail_index = 4 });
+    var doc = try g.Document.parse(budget.allocator(), b.slice(), .{});
+    defer doc.deinit();
+    try t.expect(!budget.has_induced_failure);
+    for (0..count) |i| {
+        const name = try std.fmt.bufPrint(&buf, "weight.{d}", .{i});
+        const row = count - 1 - i;
+        try t.expectEqual(@as(u32, @intCast(i)), doc.get(name).?.uint32);
+        try t.expectEqualStrings(name, doc.tensors[row].name);
+        const tensor = doc.getTensor(name).?;
+        try t.expectEqual(row * 32, tensor.offset);
+        try t.expectEqualSlices(u8, b.slice()[b.len - (i + 1) * 32 ..][0..32], tensor.bytes);
+    }
+}
+
 test "GGUF: architecture scoped config, dimensions, rope, norm and complete tokenizer views" {
     var b = Fixture.init(0, 28);
     b.kv("general.architecture", .{ .string = "test" });

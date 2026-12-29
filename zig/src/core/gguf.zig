@@ -120,6 +120,9 @@ pub const Document = struct {
         var c = cursor(bytes, limits);
         c.unsupported = unsupported;
         c.pos = h.metadata_resume;
+        // Bound eager reservations even when callers raise the limits; getOrPut can still grow past them.
+        const defaults: Limits = .{};
+        try keys.ensureTotalCapacity(gpa, @intCast(@min(h.metadata, defaults.metadata_entries)));
         for (metadata, 0..) |*m, i| {
             m.* = if (i < cached.len) cached[i] else try entry(&c);
             const pos = try keys.getOrPut(gpa, m.key);
@@ -136,6 +139,7 @@ pub const Document = struct {
                 return a.offset < b.offset;
             }
         }.less);
+        try names.ensureTotalCapacity(gpa, @intCast(@min(h.tensors, defaults.tensors)));
         var end: usize = 0;
         for (tensors, 0..) |t, i| {
             if (t.offset < end) return error.OverlappingTensors;
