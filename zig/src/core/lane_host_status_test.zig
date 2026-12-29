@@ -131,6 +131,71 @@ test "status at one request's finished event still counts the other request runn
     try std.testing.expectEqual(Reason.cancelled, second.wait());
 }
 
+// A cancel publishes the job's exit before its event fires, the same order `finishDone` keeps.
+test "status at a request's cancelled event no longer counts the job that just ended" {
+    const gpa = std.testing.allocator;
+    var cfg = try lanes.Config.init(gpa, .{ .exact_width = 8, .gpu_tokens = true, .hidden_rows = true }, 8, 7);
+    defer cfg.deinit(gpa);
+    var target: lanes.fake.Fake = .{ .gpa = gpa, .prefill_chunks = 2 };
+    defer target.deinit();
+    var clock: lanes.fake.FixedClock = .{};
+    var core = lanes.Engine.init(gpa, &cfg, target.stepped(), clock.clock());
+    defer core.deinit();
+    var host = LaneHost.init(gpa, std.testing.io, &core, .{ .lanes = 2 });
+    try host.start();
+    defer host.stop();
+    const Watch = struct {
+        engine: Engine = undefined,
+        mutex: std.Io.Mutex = .init,
+        done: ?Reason = null,
+        running_at_cancel: usize = 1,
+        fill_at_cancel: bool = true,
+
+        fn event(ctx: *anyopaque, _: Id, e: *const Event) void {
+            const w: *@This() = @ptrCast(@alignCast(ctx));
+            w.mutex.lockUncancelable(std.testing.io);
+            defer w.mutex.unlock(std.testing.io);
+            switch (e.*) {
+                .finished => |f| {
+                    var status: api.Status = .{};
+                    w.engine.status(&status, &.{}); // the poll that raced with this cancellation
+                    w.running_at_cancel = status.running;
+                    w.fill_at_cancel = status.fill_tokens_left != null;
+                    w.done = f.reason;
+                },
+                else => {},
+            }
+        }
+        fn wait(w: *@This()) Reason {
+            while (true) {
+                w.mutex.lockUncancelable(std.testing.io);
+                const d = w.done;
+                w.mutex.unlock(std.testing.io);
+                if (d) |r| return r;
+                std.Io.sleep(std.testing.io, .fromMilliseconds(1), .awake) catch {};
+            }
+        }
+    };
+    var watch: Watch = .{};
+    watch.engine = host.engine();
+    const long: Request = .{ .prompt = &short_prompt, .max_tokens = 100000 };
+    try watch.engine.submit(1, &long, .{ .ctx = &watch, .event = Watch.event });
+    // The request must first be visible as running, like the polling client that hit #12477.
+    while (true) {
+        var status: api.Status = .{};
+        watch.engine.status(&status, &.{});
+        if (status.running == 1) break;
+        std.Io.sleep(std.testing.io, .fromMilliseconds(1), .awake) catch {};
+    }
+    watch.engine.cancel(1);
+    try std.testing.expectEqual(Reason.cancelled, watch.wait());
+    try std.testing.expectEqual(@as(usize, 0), watch.running_at_cancel); // it left `admitted` before the event
+    try std.testing.expect(!watch.fill_at_cancel); // and its fill progress with it
+    var status: api.Status = .{};
+    watch.engine.status(&status, &.{});
+    try std.testing.expectEqual(@as(u32, 0), status.running); // the host is idle: nothing is listed
+}
+
 test "status polls through a cancellation, a failed admission and a requeue stay sane" {
     const gpa = std.testing.allocator;
     var cfg = try lanes.Config.init(gpa, .{ .exact_width = 8, .gpu_tokens = true, .hidden_rows = true }, 8, 7);
